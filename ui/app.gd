@@ -1,0 +1,3174 @@
+extends Control
+
+var PoolSimulationScene: Script:
+	get:
+		if not _resources_cache.has("pool"):
+			_resources_cache["pool"] = ResourceLoader.load_threaded_get("res://gameplay/physics/pool_simulation.gd") if ResourceLoader.has_cached("res://gameplay/physics/pool_simulation.gd") else load("res://gameplay/physics/pool_simulation.gd")
+		return _resources_cache["pool"]
+var TouchScrollContainerScene: Script:
+	get:
+		if not _resources_cache.has("scroll"):
+			_resources_cache["scroll"] = ResourceLoader.load_threaded_get("res://ui/touch_scroll_container.gd") if ResourceLoader.has_cached("res://ui/touch_scroll_container.gd") else load("res://ui/touch_scroll_container.gd")
+		return _resources_cache["scroll"]
+const GAME_TITLE := "MIDNIGHT RUNOUT"
+var ICON: Texture2D:
+	get:
+		if not _resources_cache.has("icon"):
+			_resources_cache["icon"] = ResourceLoader.load_threaded_get("res://assets/icons/midnight_runout_icon.png") if ResourceLoader.has_cached("res://assets/icons/midnight_runout_icon.png") else load("res://assets/icons/midnight_runout_icon.png")
+		return _resources_cache["icon"]
+var BACKDROP: Texture2D:
+	get:
+		if not _resources_cache.has("backdrop"):
+			_resources_cache["backdrop"] = ResourceLoader.load_threaded_get("res://assets/environments/night_lounge.png") if ResourceLoader.has_cached("res://assets/environments/night_lounge.png") else load("res://assets/environments/night_lounge.png")
+		return _resources_cache["backdrop"]
+var NPC_ATLAS_A: Texture2D:
+	get:
+		if not _resources_cache.has("npc_a"):
+			_resources_cache["npc_a"] = load("res://assets/characters/npc_atlas_a.png")
+		return _resources_cache["npc_a"]
+var NPC_ATLAS_B: Texture2D:
+	get:
+		if not _resources_cache.has("npc_b"):
+			_resources_cache["npc_b"] = load("res://assets/characters/npc_atlas_b.png")
+		return _resources_cache["npc_b"]
+var NPC_ATLAS_C: Texture2D:
+	get:
+		if not _resources_cache.has("npc_c"):
+			_resources_cache["npc_c"] = load("res://assets/characters/npc_atlas_c.png")
+		return _resources_cache["npc_c"]
+var NPC_ATLAS_D: Texture2D:
+	get:
+		if not _resources_cache.has("npc_d"):
+			_resources_cache["npc_d"] = load("res://assets/characters/npc_atlas_d.png")
+		return _resources_cache["npc_d"]
+var CUE_ATLAS: Texture2D:
+	get:
+		if not _resources_cache.has("cue"):
+			_resources_cache["cue"] = load("res://assets/cues/cue_atlas_premium.png")
+		return _resources_cache["cue"]
+var CUE_ATLAS_PRO_2: Texture2D:
+	get:
+		if not _resources_cache.has("cue2"):
+			_resources_cache["cue2"] = load("res://assets/cues/cue_atlas_professional_2.png")
+		return _resources_cache["cue2"]
+
+var _resources_cache := {}
+const EDITOR_ADMIN_UNLOCK_CODE := "MIDNIGHT-TESTE-60"
+
+const COLOR_BG := Color("#07091a")
+const COLOR_PANEL := Color("#17152b")
+const COLOR_PANEL_LIGHT := Color("#242044")
+const COLOR_CYAN := Color("#36d8e8")
+const COLOR_GOLD := Color("#d7a84a")
+const COLOR_TEXT := Color("#f0f2f8")
+const COLOR_MUTED := Color("#a9a8bf")
+const MATCH_DIFFICULTIES := [
+	{"id": &"beginner", "label": "Iniciante"},
+	{"id": &"easy", "label": "Fácil"},
+	{"id": &"normal", "label": "Médio"},
+	{"id": &"hard", "label": "Difícil"},
+	{"id": &"professional", "label": "Profissional"},
+	{"id": &"master", "label": "Mestre"},
+]
+const SPECIAL_MODES := [
+	{"id": &"nine_ball", "name": "BOLA 9 WPA", "subtitle": "Ordem e estratégia", "description": "Acerte primeiro a menor bola ativa. Uma combinação legal que encaçape a 9 vence; três faltas consecutivas perdem a partida.", "reward": 110},
+	{"id": &"mode_61", "name": "MODO 61", "subtitle": "Some o valor das bolas", "description": "Cada bola vale seu número. Branca transfere pontos ao rival; sem bola numérica, sai a maior da mesa.", "reward": 140},
+	{"id": &"time_attack", "name": "TIME ATTACK", "subtitle": "75 segundos", "description": "Duelo por pontos com 75 segundos no seu relógio. Cada bola legal vale 100; vence a maior pontuação.", "reward": 130},
+	{"id": &"precision", "name": "DESAFIO DE PRECISÃO", "subtitle": "4 alvos • 6 tacadas", "description": "Corrida contra o rival: seja o primeiro a encaçapar quatro alvos, com no máximo seis tacadas.", "reward": 100},
+	{"id": &"trick_shot", "name": "TRICK SHOT", "subtitle": "3 alvos • 3 tentativas", "description": "Use efeito e tabelas para marcar três alvos antes do rival. Faltas não pontuam.", "reward": 150},
+	{"id": &"arcade", "name": "ARCADE COMBO", "subtitle": "Meta: 1.500 pontos", "description": "Corrida até 1.500 pontos: bolas legais consecutivas multiplicam o combo; uma falta zera a sequência.", "reward": 165},
+]
+
+var screen: StringName = &"splash"
+var game: PoolSimulation
+var safe_root: MarginContainer
+var status_label: Label
+var turn_label: Label
+var group_label: Label
+var modal: Control
+var current_mode: StringName = &"quick_match"
+var current_region: Dictionary = GameContent.REGIONS[0]
+var current_cue: Dictionary = GameContent.cues()[0]
+var current_npc: Dictionary = GameContent.npc("n00")
+var pull_label: Label
+var spin_button: Button
+var powerup_button: Button
+var aim_left_button: Button
+var aim_right_button: Button
+var _match_table_slot: Control
+var _match_play_area := Rect2()
+var _match_layout_revision: int = 0
+var mode_stats_label: Label
+var mode_61_hud: Mode61HUD
+var ball_drawer: PocketedBallDrawer
+var _dialogue_region: Dictionary = {}
+var _dialogue_npc: Dictionary = {}
+var _dialogue_lines: Array = []
+var _dialogue_index: int = 0
+var _dialogue_speaker_label: Label
+var _dialogue_body_label: Label
+var _dialogue_progress_label: Label
+var _dialogue_next_button: Button
+var _dialogue_portrait: TextureRect
+var _dialogue_tween: Tween
+var _last_random_npc_id: String = ""
+var _group_notice: Control
+var _lan_status_label: Label
+var _lan_address_input: LineEdit
+var selected_match_difficulty: StringName = &"normal"
+var _selected_difficulty_active := false
+var story_match_active := false
+var tournament_match_active := false
+var _tournament_automated_test := false
+var _editor_story_unlock_all := false
+
+func _ready() -> void:
+	ResourceLoader.load_threaded_request("res://gameplay/physics/pool_simulation.gd")
+	ResourceLoader.load_threaded_request("res://ui/touch_scroll_container.gd")
+	ResourceLoader.load_threaded_request("res://assets/icons/midnight_runout_icon.png")
+	ResourceLoader.load_threaded_request("res://assets/environments/night_lounge.png")
+	ResourceLoader.load_threaded_request("res://assets/characters/npc_atlas_a.png")
+	ResourceLoader.load_threaded_request("res://assets/characters/npc_atlas_b.png")
+	ResourceLoader.load_threaded_request("res://assets/characters/npc_atlas_c.png")
+	ResourceLoader.load_threaded_request("res://assets/characters/npc_atlas_d.png")
+	ResourceLoader.load_threaded_request("res://assets/cues/cue_atlas_premium.png")
+	ResourceLoader.load_threaded_request("res://assets/cues/cue_atlas_professional_2.png")
+	
+	set_process_unhandled_key_input(true)
+	selected_match_difficulty = _normalize_match_difficulty(StringName(SaveService.data.settings.get("match_difficulty", "normal")))
+	if not get_viewport().size_changed.is_connected(_on_viewport_size_changed):
+		get_viewport().size_changed.connect(_on_viewport_size_changed)
+	if not MonetizationService.purchase_completed.is_connected(_on_purchase_completed):
+		MonetizationService.purchase_completed.connect(_on_purchase_completed)
+		MonetizationService.purchase_failed.connect(_on_monetization_message)
+		MonetizationService.purchase_pending.connect(_on_monetization_message)
+		MonetizationService.reward_completed.connect(_on_reward_completed)
+		MonetizationService.store_updated.connect(_on_store_updated)
+	if not LanMultiplayer.status_changed.is_connected(_on_lan_status_changed):
+		LanMultiplayer.status_changed.connect(_on_lan_status_changed)
+		LanMultiplayer.match_started.connect(_on_lan_match_started)
+		LanMultiplayer.opponent_disconnected.connect(_on_lan_opponent_disconnected)
+		LanMultiplayer.state_received.connect(_on_lan_state_received)
+		LanMultiplayer.remote_shot_received.connect(_on_lan_remote_shot)
+		LanMultiplayer.remote_cue_placement_received.connect(_on_lan_remote_cue_placement)
+	TranslationServer.set_locale(String(SaveService.data.settings.language))
+	var launch_args := OS.get_cmdline_args() + OS.get_cmdline_user_args()
+	if launch_args.has("visual-test-menu") or launch_args.has("--visual-test-menu"):
+		show_main_menu()
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-editor-admin") or launch_args.has("--visual-test-editor-admin"):
+		show_main_menu()
+		show_settings()
+		screen = &"editor_admin"
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-tournament-selection") or launch_args.has("--visual-test-tournament-selection"):
+		show_tournament_mode_selection()
+		screen = &"tournament_selection"
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-tournament-draw") or launch_args.has("--visual-test-tournament-draw"):
+		_prepare_tournament_visual_state(&"groups")
+		show_tournament_draw()
+		screen = &"tournament_draw"
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-tournament-groups") or launch_args.has("--visual-test-tournament-groups"):
+		_prepare_tournament_visual_state(&"groups")
+		show_tournament_groups()
+		screen = &"tournament_groups"
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-tournament-bracket") or launch_args.has("--visual-test-tournament-bracket"):
+		_prepare_tournament_visual_state(&"bracket")
+		show_tournament_bracket()
+		screen = &"tournament_bracket"
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-tournament-champion") or launch_args.has("--visual-test-tournament-champion"):
+		_prepare_tournament_visual_state(&"champion")
+		show_tournament_champion()
+		screen = &"tournament_champion"
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-tournament-eliminated") or launch_args.has("--visual-test-tournament-eliminated"):
+		_prepare_tournament_visual_state(&"eliminated")
+		show_tournament_eliminated()
+		screen = &"tournament_eliminated"
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("tournament-integration-smoke") or launch_args.has("--tournament-integration-smoke"):
+		await _run_tournament_integration_smoke()
+		return
+	if launch_args.has("ui-translation-smoke") or launch_args.has("--ui-translation-smoke"):
+		show_main_menu()
+		await _run_translation_refresh_smoke()
+		return
+	if launch_args.has("visual-test-spin") or launch_args.has("--visual-test-spin"):
+		show_match()
+		show_spin_selector.call_deferred()
+		return
+	if launch_args.has("visual-test-match") or launch_args.has("--visual-test-match"):
+		show_match()
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-rolling") or launch_args.has("--visual-test-rolling"):
+		show_match()
+		await _run_rolling_visual_test(launch_args)
+		return
+	if launch_args.has("watch-spin-test") or launch_args.has("--watch-spin-test"):
+		await _run_watch_spin_test()
+		return
+	if launch_args.has("watch-cue-attributes") or launch_args.has("--watch-cue-attributes"):
+		await _run_watch_cue_attributes()
+		return
+	if launch_args.has("visual-test-mode61") or launch_args.has("--visual-test-mode61"):
+		_start_special_mode(&"mode_61")
+		game.point_rules.scores = [34, 42]
+		game.point_rules.current_player = 1
+		game._sync_point_race_scores()
+		_on_point_race_changed([34, 42], 1, 1, 12, [12], "FALTAM 19 PONTOS")
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("watch-master-match") or launch_args.has("--watch-master-match"):
+		await _run_watch_master_match()
+		return
+	if launch_args.has("visual-test-corner-aim") or launch_args.has("--visual-test-corner-aim"):
+		show_match()
+		var cue: Variant = game.balls[0]
+		game.aim_angle = cue.position.direction_to(Vector2(50, 0)).angle()
+		game.queue_redraw()
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-regions") or launch_args.has("--visual-test-regions"):
+		show_regions()
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-shop") or launch_args.has("--visual-test-shop"):
+		show_shop()
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-powerups") or launch_args.has("--visual-test-powerups"):
+		show_powerup_shop()
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-coins") or launch_args.has("--visual-test-coins"):
+		show_coin_store()
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-dialogue") or launch_args.has("--visual-test-dialogue"):
+		show_region_story(GameContent.REGIONS[0])
+		_show_npc_dialogue(GameContent.REGIONS[0], GameContent.npc("n00"))
+		await get_tree().create_timer(1.6).timeout
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("pc-input-smoke") or launch_args.has("--pc-input-smoke"):
+		show_match()
+		game._opening_player_override = 0
+		game.new_match()
+		await _run_pc_input_smoke_test()
+		return
+	if launch_args.has("special-rival-smoke") or launch_args.has("--special-rival-smoke"):
+		_start_special_mode(&"arcade")
+		await _run_special_rival_smoke_test()
+		return
+	if launch_args.has("mode61-smoke") or launch_args.has("--mode61-smoke"):
+		_start_special_mode(&"mode_61")
+		await _run_mode_61_smoke_test()
+		return
+	if launch_args.has("visual-test-modes") or launch_args.has("--visual-test-modes"):
+		show_modes()
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-online") or launch_args.has("--visual-test-online"):
+		show_lan_lobby()
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-special") or launch_args.has("--visual-test-special"):
+		_start_special_mode(&"arcade")
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-drawer") or launch_args.has("--visual-test-drawer"):
+		show_match()
+		for ball_number in [1, 9, 3, 11, 8, 14]:
+			ball_drawer.add_ball(ball_number)
+		await get_tree().create_timer(0.32).timeout
+		await _capture_visual_if_requested(launch_args)
+		return
+	show_splash()
+	await get_tree().create_timer(1.15).timeout
+	if screen == &"splash":
+		show_main_menu()
+
+func _capture_visual_if_requested(launch_args: Array) -> void:
+	if not launch_args.has("capture-ui") and not launch_args.has("--capture-ui"):
+		return
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var image := get_viewport().get_texture().get_image()
+	image.save_png("res://.tooling/capture-%s.png" % String(screen))
+	get_tree().quit()
+
+func _prepare_tournament_visual_state(target: StringName) -> void:
+	TournamentManager.persistence_enabled = false
+	TournamentManager.create_tournament(&"mode_61", 32, 61061)
+	if target == &"groups":
+		var opening_match := TournamentManager.current_human_match()
+		TournamentManager.begin_human_match(String(opening_match.match_id))
+		TournamentManager.record_human_result(true, 61, 37)
+		return
+	if target == &"eliminated":
+		for loss_index in range(3):
+			var losing_match := TournamentManager.current_human_match()
+			TournamentManager.begin_human_match(String(losing_match.match_id))
+			TournamentManager.record_human_result(false, 38 + loss_index, 61)
+		return
+	for group_win in range(3):
+		var group_match := TournamentManager.current_human_match()
+		TournamentManager.begin_human_match(String(group_match.match_id))
+		TournamentManager.record_human_result(true, 61, 31 + group_win * 4)
+	if target == &"bracket":
+		return
+	var safety_counter := 0
+	while String(TournamentManager.state.status) == "active" and safety_counter < 4:
+		var knockout_match := TournamentManager.current_human_match()
+		if knockout_match.is_empty():
+			break
+		TournamentManager.begin_human_match(String(knockout_match.match_id))
+		TournamentManager.record_human_result(true, 61, 48)
+		safety_counter += 1
+
+func _run_tournament_integration_smoke() -> void:
+	_tournament_automated_test = true
+	TournamentManager.persistence_enabled = false
+	var passed := true
+	for mode_id in [&"eight_ball", &"nine_ball", &"mode_61"]:
+		TournamentManager.create_tournament(mode_id, 32, 73000 + String(mode_id).length())
+		var match_data := TournamentManager.current_human_match()
+		_start_tournament_match(String(match_data.match_id))
+		var configured: bool = game != null and game.game_mode == mode_id and tournament_match_active
+		if mode_id == &"mode_61" and game != null:
+			game.point_rules.scores = [61, 44]
+		_finish_tournament_match(true, 3)
+		var recorded: bool = String(TournamentManager.match_by_id(String(match_data.match_id)).status) == TournamentManager.MATCH_FINISHED
+		passed = passed and configured and recorded
+		_close_modal()
+		await get_tree().process_frame
+	if passed:
+		print("TOURNAMENT INTEGRATION SMOKE: PASS • 8 Ball, 9 Ball e 61")
+		_finish_pc_smoke(0)
+	else:
+		push_error("TOURNAMENT INTEGRATION SMOKE: FAIL")
+		_finish_pc_smoke(1)
+
+func _run_translation_refresh_smoke() -> void:
+	# Reproduz a notificacao que acontece ao salvar o idioma nos ajustes.
+	# O log do Godot detecta qualquer mutacao indevida da arvore durante o teste.
+	var original_locale := TranslationServer.get_locale()
+	var test_locale := "en" if original_locale != "en" else "pt_BR"
+	TranslationServer.set_locale(test_locale)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	TranslationServer.set_locale(original_locale)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if screen == &"menu" and safe_root != null and is_instance_valid(safe_root):
+		print("UI TRANSLATION SMOKE: PASS")
+		_finish_pc_smoke(0)
+	else:
+		push_error("UI TRANSLATION SMOKE: FAIL - menu nao foi reconstruido")
+		_finish_pc_smoke(1)
+
+func _run_rolling_visual_test(launch_args: Array) -> void:
+	# Cenário visual reproduzível: uma listrada lenta cruza o pano enquanto o
+	# número e a faixa percorrem a superfície matemática da esfera.
+	game._ai_analysis_token += 1
+	game._opening_draw_visible = false
+	game._opening_placement_active = false
+	game.ball_in_hand = false
+	game.controls_locked = true
+	game._rack_shot_number = 1
+	for ball in game.balls:
+		ball.pocketed = ball.number != 10
+	var test_ball: Variant = game._ball_by_number(10)
+	if launch_args.has("capture-ui") or launch_args.has("--capture-ui"):
+		var surface_texture: Texture2D = game._create_ball_surface_texture(10)
+		surface_texture.get_image().save_png("res://.tooling/capture-ball10-surface.png")
+	test_ball.pocketed = false
+	test_ball.position = Vector2(185, 250)
+	test_ball.previous_position = test_ball.position
+	game._prepare_ball_shot(test_ball, Vector2.RIGHT, 175.0, Vector2(0.08, 0.18))
+	game._shot_active = true
+	game.motion_changed.emit(true)
+	var capture_delays: Array[float] = [0.03, 0.14, 0.14]
+	for frame_index in range(3):
+		await get_tree().create_timer(capture_delays[frame_index]).timeout
+		if launch_args.has("capture-ui") or launch_args.has("--capture-ui"):
+			await get_tree().process_frame
+			var image := get_viewport().get_texture().get_image()
+			image.save_png("res://.tooling/capture-rolling-%d.png" % (frame_index + 1))
+	if launch_args.has("capture-ui") or launch_args.has("--capture-ui"):
+		game._shot_active = false
+		test_ball.pocketed = true
+		var cue_ball: Variant = game._ball_by_number(0)
+		cue_ball.pocketed = false
+		cue_ball.position = Vector2(360, 250)
+		cue_ball.previous_position = cue_ball.position
+		game._reset_ball_motion(cue_ball)
+		game.controls_locked = false
+		game.aim_angle = -0.22
+		game.queue_redraw()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var cue_image := get_viewport().get_texture().get_image()
+		cue_image.save_png("res://.tooling/capture-cue-antialias.png")
+		game.controls_locked = true
+		for ball in game.balls:
+			ball.pocketed = ball.number < 9
+		for striped_number in range(9, 16):
+			var striped_ball: Variant = game._ball_by_number(striped_number)
+			striped_ball.pocketed = false
+			striped_ball.position = Vector2(350.0 + float(striped_number - 9) * 48.0, 250.0)
+			striped_ball.previous_position = striped_ball.position
+			striped_ball.orientation = (Quaternion(Vector3.RIGHT, -PI * 0.5 + float(striped_number - 9) * 0.32) * Quaternion(Vector3.UP, float(striped_number - 9) * 0.18)).normalized()
+			striped_ball.previous_orientation = striped_ball.orientation
+			game._reset_ball_motion(striped_ball)
+		game._sync_ball_3d_visuals()
+		game.queue_redraw()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var striped_image := get_viewport().get_texture().get_image()
+		striped_image.save_png("res://.tooling/capture-striped-lighting.png")
+		get_tree().quit()
+
+func _run_watch_spin_test() -> void:
+	# Diagnóstico observável com a física autoritativa. As quatro tacadas usam
+	# a branca real da partida e permitem comparar avanço, recuo e efeito lateral.
+	current_mode = &"practice"
+	show_match()
+	game._ai_analysis_token += 1
+	game._opening_draw_visible = false
+	game._opening_placement_active = false
+	game.ball_in_hand = false
+	game.controls_locked = true
+	game.physics_debug_enabled = true
+	var log_file := FileAccess.open("res://.tooling/watch-spin-test.jsonl", FileAccess.WRITE)
+	await get_tree().create_timer(2.0).timeout
+	var results: Array[Dictionary] = []
+	results.append(await _run_spin_collision_case("EFEITO PARA FRENTE", Vector2(0.0, 0.88), true, log_file))
+	results.append(await _run_spin_collision_case("EFEITO PARA TRÁS", Vector2(0.0, -0.88), false, log_file))
+	results.append(await _run_spin_cushion_case("EFEITO LATERAL DIREITO", 0.92, 1.0, log_file))
+	results.append(await _run_spin_cushion_case("EFEITO LATERAL ESQUERDO", -0.92, -1.0, log_file))
+	var passed := results.all(func(result: Dictionary) -> bool: return bool(result.get("passed", false)))
+	var summary := "SPIN CONFIRMADO: 4/4 testes físicos aprovados" if passed else "SPIN: foi encontrada uma divergência"
+	game.status_changed.emit(summary)
+	print(summary, " • ", results)
+	if log_file != null:
+		log_file.store_line(JSON.stringify({"event":"summary", "passed":passed, "results":results}))
+		log_file.close()
+	await get_tree().create_timer(7.0).timeout
+	get_tree().quit(0 if passed else 1)
+
+func _run_watch_cue_attributes() -> void:
+	current_mode = &"practice"
+	show_match()
+	game._ai_analysis_token += 1
+	game._opening_draw_visible = false
+	game._opening_placement_active = false
+	game.ball_in_hand = false
+	game.controls_locked = true
+	game.physics_debug_enabled = true
+	var starter: Dictionary = GameContent.cues()[0]
+	var best: Dictionary = GameContent.cues()[-1]
+	var log_file := FileAccess.open("res://.tooling/watch-cue-attributes.jsonl", FileAccess.WRITE)
+	await get_tree().create_timer(1.8).timeout
+	await _show_cue_aim_comparison(starter, "TACO INICIAL", log_file)
+	await _show_cue_aim_comparison(best, "TACO LENDÁRIO", log_file)
+	var starter_result := await _run_cue_attribute_shot(starter, "TACO INICIAL", log_file)
+	var best_result := await _run_cue_attribute_shot(best, "TACO LENDÁRIO", log_file)
+	var passed := (
+		float(best_result.launch_speed) > float(starter_result.launch_speed) + 180.0
+		and float(best_result.applied_spin) > float(starter_result.applied_spin) + 0.20
+		and float(best_result.aim_distance) > float(starter_result.aim_distance) + 500.0
+		and float(best_result.fine_aim_degrees) < float(starter_result.fine_aim_degrees)
+		and float(best_result.minimum_speed) < float(starter_result.minimum_speed)
+	)
+	var summary := "ATRIBUTOS CONFIRMADOS: 4/4 afetam a jogabilidade" if passed else "ATRIBUTOS: comparação encontrou divergência"
+	game.status_changed.emit(summary)
+	print(summary, " • inicial=", starter_result, " • lendário=", best_result)
+	if log_file != null:
+		log_file.store_line(JSON.stringify({"event":"summary", "passed":passed, "starter":starter_result, "best":best_result}))
+		log_file.close()
+	await get_tree().create_timer(7.0).timeout
+	get_tree().quit(0 if passed else 1)
+
+func _show_cue_aim_comparison(cue_data: Dictionary, tier_label: String, log_file: FileAccess) -> void:
+	game.configure_content(cue_data, current_region)
+	var setup := _prepare_spin_test_table(true)
+	var cue: Variant = setup[0]
+	var target: Variant = setup[1]
+	cue.position = Vector2(210, 250)
+	cue.previous_position = cue.position
+	target.position = Vector2(850, 250)
+	target.previous_position = target.position
+	game.aim_angle = 0.0
+	game.shot_power = 0.72
+	game.queue_redraw()
+	var effects := game.cue_attribute_effects()
+	var message := "%s • MIRA %.0f px • CONTROLE %.3f°" % [tier_label, float(effects.aim_line_distance), rad_to_deg(game.player_aim_step())]
+	game.status_changed.emit(message)
+	if log_file != null:
+		log_file.store_line(JSON.stringify({"event":"aim", "tier":tier_label, "cue":String(cue_data.name), "aim_distance":effects.aim_line_distance, "fine_aim_degrees":rad_to_deg(game.player_aim_step())}))
+		log_file.flush()
+	await get_tree().create_timer(3.0).timeout
+
+func _run_cue_attribute_shot(cue_data: Dictionary, tier_label: String, log_file: FileAccess) -> Dictionary:
+	game.configure_content(cue_data, current_region)
+	var setup := _prepare_spin_test_table(false)
+	var cue: Variant = setup[0]
+	cue.position = Vector2(220, 250)
+	cue.previous_position = cue.position
+	var requested_spin := Vector2(0.72, 0.0)
+	var applied_spin := game._cue_strike_spin(requested_spin)
+	var launch_speed := game._cue_shot_speed(1.0)
+	var effects := game.cue_attribute_effects()
+	var result := {
+		"tier": tier_label,
+		"cue": String(cue_data.name),
+		"launch_speed": launch_speed,
+		"applied_spin": applied_spin.length(),
+		"aim_distance": effects.aim_line_distance,
+		"fine_aim_degrees": rad_to_deg(game.player_aim_step()),
+		"minimum_speed": game._cue_shot_speed(0.0),
+	}
+	game.status_changed.emit("%s • mesma força: %.0f px/s • spin aplicado %.2f" % [tier_label, launch_speed, applied_spin.length()])
+	game._prepare_ball_shot(cue, Vector2.RIGHT, launch_speed, applied_spin)
+	game._shot_active = true
+	game.motion_changed.emit(true)
+	print("CUE ATTRIBUTE TEST • ", result)
+	if log_file != null:
+		log_file.store_line(JSON.stringify({"event":"shot", "result":result}))
+		log_file.flush()
+	await get_tree().create_timer(1.0).timeout
+	game._shot_active = false
+	game._reset_ball_motion(cue)
+	await get_tree().create_timer(2.2).timeout
+	return result
+
+func _prepare_spin_test_table(include_target: bool) -> Array:
+	game._shot_active = false
+	game._first_hit = -1
+	game._pocketed_this_shot.clear()
+	game._rail_after_contact = false
+	game._rail_balls.clear()
+	for ball in game.balls:
+		ball.pocketed = ball.number != 0 and not (include_target and ball.number == 1)
+		game._reset_ball_motion(ball)
+	var cue: Variant = game._ball_by_number(0)
+	var target: Variant = game._ball_by_number(1)
+	cue.pocketed = false
+	cue.position = Vector2(260, 250)
+	cue.previous_position = cue.position
+	if include_target:
+		target.pocketed = false
+		target.position = Vector2(520, 250)
+		target.previous_position = target.position
+	game.queue_redraw()
+	return [cue, target]
+
+func _run_spin_collision_case(label: String, spin: Vector2, expect_forward: bool, log_file: FileAccess) -> Dictionary:
+	var setup := _prepare_spin_test_table(true)
+	var cue: Variant = setup[0]
+	game.status_changed.emit("%s: observe a branca depois do contato" % label)
+	await get_tree().create_timer(1.4).timeout
+	game._prepare_ball_shot(cue, Vector2.RIGHT, 640.0, spin)
+	var launch_angular: Vector3 = cue.angular_velocity
+	game._shot_active = true
+	game.motion_changed.emit(true)
+	var elapsed := 0.0
+	while elapsed < 2.0 and game._first_hit != 1:
+		await get_tree().process_frame
+		elapsed += get_process_delta_time()
+	var contact_x: float = cue.position.x
+	var velocity_after_contact: Vector2 = cue.velocity
+	var observe_time := 0.0
+	while observe_time < 0.62:
+		await get_tree().process_frame
+		observe_time += get_process_delta_time()
+	var displacement: float = cue.position.x - contact_x
+	var passed := game._first_hit == 1 and (displacement > 8.0 if expect_forward else displacement < -8.0)
+	var action := "avançou" if displacement >= 0.0 else "recuou"
+	var result := {
+		"case": label,
+		"passed": passed,
+		"spin": spin,
+		"launch_angular": launch_angular,
+		"velocity_after_contact": velocity_after_contact,
+		"cue_displacement_after_contact": displacement,
+	}
+	game._shot_active = false
+	game._reset_ball_motion(cue)
+	game.status_changed.emit("%s: branca %s %.1f px • %s" % [label, action, absf(displacement), "PASSOU" if passed else "FALHOU"])
+	print("SPIN TEST • ", result)
+	if log_file != null:
+		log_file.store_line(JSON.stringify(result))
+		log_file.flush()
+	await get_tree().create_timer(2.4).timeout
+	return result
+
+func _run_spin_cushion_case(label: String, side_spin: float, expected_x_sign: float, log_file: FileAccess) -> Dictionary:
+	var setup := _prepare_spin_test_table(false)
+	var cue: Variant = setup[0]
+	# Longe da caçapa central: a trajetória precisa atingir borracha contínua.
+	cue.position = Vector2(330, 310)
+	cue.previous_position = cue.position
+	game.status_changed.emit("%s: observe a saída da tabela" % label)
+	game.queue_redraw()
+	await get_tree().create_timer(1.4).timeout
+	game._prepare_ball_shot(cue, Vector2.UP, 610.0, Vector2(side_spin, 0.0))
+	var launch_angular: Vector3 = cue.angular_velocity
+	game._shot_active = true
+	game.motion_changed.emit(true)
+	var elapsed := 0.0
+	var bounced := false
+	while elapsed < 2.0:
+		await get_tree().process_frame
+		elapsed += get_process_delta_time()
+		if cue.velocity.y > 20.0:
+			bounced = true
+			break
+	var rebound_x: float = cue.velocity.x
+	var rebound_position: Vector2 = cue.position
+	var observe_time := 0.0
+	while observe_time < 0.55:
+		await get_tree().process_frame
+		observe_time += get_process_delta_time()
+	var lateral_displacement: float = cue.position.x - rebound_position.x
+	var passed := bounced and signf(lateral_displacement) == expected_x_sign and absf(lateral_displacement) > 6.0
+	var direction_label := "esquerda" if lateral_displacement < 0.0 else "direita"
+	var result := {
+		"case": label,
+		"passed": passed,
+		"spin": Vector2(side_spin, 0.0),
+		"launch_angular": launch_angular,
+		"rebound_velocity_x": rebound_x,
+		"lateral_displacement_after_cushion": lateral_displacement,
+	}
+	game._shot_active = false
+	game._reset_ball_motion(cue)
+	game.status_changed.emit("%s: desviou %.1f px para %s • %s" % [label, absf(lateral_displacement), direction_label, "PASSOU" if passed else "FALHOU"])
+	print("SPIN TEST • ", result)
+	if log_file != null:
+		log_file.store_line(JSON.stringify(result))
+		log_file.flush()
+	await get_tree().create_timer(2.4).timeout
+	return result
+
+func _run_pc_input_smoke_test() -> void:
+	var opening_wait := 0.0
+	while opening_wait < 3.2 and game._opening_draw_visible:
+		await get_tree().process_frame
+		opening_wait += get_process_delta_time()
+	if game.ball_in_hand:
+		game._finish_ball_in_hand_placement()
+	var cue: Variant = game.balls[0]
+	var cue_screen: Vector2 = game._table_to_screen(cue.position)
+	var cue_direction := Vector2.RIGHT.rotated(game.aim_angle)
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = cue_screen - cue_direction * 110.0
+	get_viewport().push_input(press, true)
+	await get_tree().process_frame
+	var drag := InputEventMouseMotion.new()
+	drag.position = press.position - cue_direction * 210.0
+	drag.relative = -cue_direction * 210.0
+	get_viewport().push_input(drag, true)
+	await get_tree().process_frame
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.position = drag.position
+	get_viewport().push_input(release, true)
+	await get_tree().process_frame
+	if game.controls_locked and cue.velocity.length() > 200.0:
+		print("PC INPUT SMOKE: PASS • mouse atravessou o HUD e iniciou a tacada")
+		_finish_pc_smoke(0)
+	else:
+		push_error("PC INPUT SMOKE: FAIL • o HUD bloqueou o gesto do mouse")
+		_finish_pc_smoke(1)
+
+func _run_watch_master_match() -> void:
+	# Observable diagnostic match: the local side is driven at a human-readable
+	# pace while the opponent uses the production Master controller unchanged.
+	selected_match_difficulty = &"master"
+	_start_special_mode(&"mode_61")
+	game._opening_player_override = 0
+	game.new_match()
+	var player_driver := PoolAI.new()
+	player_driver.configure(&"master", &"strategic")
+	player_driver.configure_quality(&"high")
+	player_driver.set_deterministic_seed(6102026)
+	game.ai.set_deterministic_seed(6192026)
+	var log_file := FileAccess.open("res://.tooling/watch-master-match-final.jsonl", FileAccess.WRITE)
+	var shot_index := 0
+	var rival_shot_was_active := false
+	await get_tree().create_timer(2.5).timeout
+	while is_inside_tree() and not game._mode_finished and shot_index < 160:
+		if game._shot_active:
+			if game.point_rules.current_player == 1 and not rival_shot_was_active:
+				rival_shot_was_active = true
+				shot_index += 1
+				_watch_log_decision(log_file, shot_index, "MESTRE", game.ai)
+			await get_tree().process_frame
+			continue
+		rival_shot_was_active = false
+		if game.point_rules.current_player != 0 or game.controls_locked or game._opening_draw_visible:
+			await get_tree().create_timer(0.08).timeout
+			continue
+		var legal_numbers: Array[int] = game.point_rules.legal_targets(game.balls)
+		if game.ball_in_hand:
+			var cue_ball: Variant = game._ball_by_number(0)
+			if cue_ball != null:
+				cue_ball.position = player_driver.choose_ball_in_hand_position(game.balls, legal_numbers, PoolSimulation.BALL_RADIUS, game._ai_context())
+				cue_ball.previous_position = cue_ball.position
+				game.queue_redraw()
+				await get_tree().create_timer(0.75).timeout
+				game._finish_ball_in_hand_placement()
+		var shot := player_driver.choose_shot(game.balls, legal_numbers, PoolSimulation.BALL_RADIUS, game._ai_context())
+		shot_index += 1
+		_watch_log_decision(log_file, shot_index, "CODEX", player_driver)
+		game.aim_angle = Vector2(shot.direction).angle()
+		game.shot_power = float(shot.power)
+		game.selected_spin = Vector2(shot.spin)
+		game.status_changed.emit("CODEX: observando a mesa e preparando a tacada...")
+		game.queue_redraw()
+		await get_tree().create_timer(1.05).timeout
+		if game._mode_finished or game.point_rules.current_player != 0 or game.controls_locked:
+			continue
+		await game._animate_ai_cue(Vector2(shot.direction), 0.58)
+		game.shoot()
+		await get_tree().create_timer(0.18).timeout
+	if log_file != null:
+		log_file.store_line(JSON.stringify({
+			"event": "finished",
+			"shots": shot_index,
+			"scores": game.point_rules.scores,
+			"winner": game.point_rules.winner,
+		}))
+		log_file.close()
+	print("WATCH MASTER FINISHED • shots=", shot_index, " scores=", game.point_rules.scores, " winner=", game.point_rules.winner)
+	await get_tree().create_timer(10.0).timeout
+	get_tree().quit()
+
+func _watch_log_decision(log_file: FileAccess, shot_index: int, side: String, controller: PoolAI) -> void:
+	if controller.last_result == null or controller.last_result.selected == null:
+		return
+	var selected: AIShotCandidate = controller.last_result.selected
+	var alternatives: Array[Dictionary] = []
+	for candidate in controller.planner.last_candidates.slice(0, mini(10, controller.planner.last_candidates.size())):
+		alternatives.append(candidate.to_dictionary())
+	var record := {
+		"event": "shot",
+		"index": shot_index,
+		"side": side,
+		"scores": game.point_rules.scores.duplicate(),
+		"selected": selected.to_dictionary(),
+		"alternatives": alternatives,
+		"balls": game.balls.map(func(ball: Variant) -> Dictionary: return {"number": ball.number, "position": ball.position, "pocketed": ball.pocketed}),
+	}
+	if log_file != null:
+		log_file.store_line(JSON.stringify(record))
+		log_file.flush()
+	print("WATCH SHOT ", shot_index, " • ", side, " • bola ", selected.object_number, " • ", selected.shot_type, " • chance ", snappedf(selected.success_probability, 0.001), " • força ", snappedf(selected.power, 0.001))
+
+func _finish_pc_smoke(exit_code: int) -> void:
+	AudioService.stop_all()
+	var tree := get_tree()
+	tree.create_timer(0.06).timeout.connect(tree.quit.bind(exit_code))
+	queue_free()
+
+func _run_special_rival_smoke_test() -> void:
+	var opening_wait := 0.0
+	while opening_wait < 3.2 and game._opening_draw_visible:
+		await get_tree().process_frame
+		opening_wait += get_process_delta_time()
+	if not game._special_rival_active:
+		game._start_special_rival_turn()
+	var elapsed := 0.0
+	while elapsed < 2.5 and not game._special_rival_physical_shot:
+		await get_tree().process_frame
+		elapsed += get_process_delta_time()
+	if game._special_rival_physical_shot and game._maximum_ball_speed() > 40.0:
+		print("SPECIAL RIVAL SMOKE: PASS • NPC animou e executou uma tacada física")
+		_finish_pc_smoke(0)
+	else:
+		push_error("SPECIAL RIVAL SMOKE: FAIL • NPC não colocou a bola em movimento")
+		_finish_pc_smoke(1)
+
+func _run_mode_61_smoke_test() -> void:
+	game._ai_analysis_token += 1
+	game._opening_draw_visible = false
+	game.point_rules.current_player = 0
+	game.point_rules.scores = [49, 20]
+	game._first_hit = 12
+	game._pocketed_this_shot = [12]
+	game._rail_after_contact = true
+	game._finish_point_race_player_shot(false)
+	await get_tree().process_frame
+	var victory_ok := game._mode_finished and game.point_rules.scores[0] == 61 and modal != null
+	_restart_match()
+	await get_tree().process_frame
+	var restart_ok := game.point_rules.scores == [0, 0] and mode_61_hud != null and mode_61_hud.score_texts_for_test() == PackedStringArray(["0", "0"])
+	_return_to_menu()
+	_start_special_mode(&"mode_61")
+	await get_tree().process_frame
+	var reentry_ok := game.point_rules.scores == [0, 0] and current_mode == &"mode_61"
+	if victory_ok and restart_ok and reentry_ok:
+		print("MODE 61 SMOKE: PASS • vitória, reinício, menu e nova partida sem placar antigo")
+		_finish_pc_smoke(0)
+	else:
+		push_error("MODE 61 SMOKE: FAIL • fluxo de estado ou HUD inconsistente")
+		_finish_pc_smoke(1)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready():
+		if screen == &"menu":
+			# TranslationServer notifica a arvore enquanto ela ainda pode estar
+			# processando o sinal de um botao. Reconstruir a tela nesse instante
+			# tenta remover/adicionar filhos com o parent bloqueado pelo Godot.
+			show_main_menu.call_deferred()
+
+func _on_viewport_size_changed() -> void:
+	var window := get_window()
+	if window != null:
+		var window_size := Vector2(window.size)
+		var current_aspect := window_size.x / maxf(1.0, window_size.y)
+		var base_aspect := 1280.0 / 720.0
+		var target_scale := current_aspect / base_aspect if current_aspect > base_aspect else 1.0
+		if not is_equal_approx(window.content_scale_factor, target_scale):
+			window.content_scale_factor = target_scale
+
+	# Com stretch expand, proporcoes como 18:9, 19.5:9 e 20:9 ganham area
+	# logica extra em vez de barras pretas. Reaplica as margens sem esticar o HUD.
+	_apply_safe_margins()
+	if screen == &"match":
+		_match_layout_revision += 1
+		_settle_match_layout.call_deferred(_match_layout_revision)
+
+func _settle_match_layout(revision: int) -> void:
+	# Orientation changes and desktop resizing can emit many events in a row.
+	# Apply only the final settled geometry so the table does not keep jumping.
+	await get_tree().create_timer(0.12).timeout
+	if revision == _match_layout_revision and screen == &"match":
+		_sync_match_play_area(true)
+
+func _clear_screen() -> void:
+	for child in get_children():
+		remove_child(child)
+		child.queue_free()
+	game = null
+	modal = null
+	pull_label = null
+	spin_button = null
+	powerup_button = null
+	aim_left_button = null
+	aim_right_button = null
+	_match_table_slot = null
+	_match_play_area = Rect2()
+	_match_layout_revision = 0
+	ball_drawer = null
+	mode_61_hud = null
+	_lan_status_label = null
+	_lan_address_input = null
+	var background := TextureRect.new()
+	background.texture = BACKDROP
+	background.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	background.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(background)
+	var shade := ColorRect.new()
+	shade.color = Color(0.015, 0.018, 0.055, 0.78)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(shade)
+	var glow_left := ColorRect.new()
+	glow_left.color = Color(0.12, 0.02, 0.28, 0.28)
+	glow_left.position = Vector2.ZERO
+	glow_left.size = Vector2(260, 10000)
+	glow_left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(glow_left)
+	var glow_right := ColorRect.new()
+	glow_right.color = Color(0.0, 0.35, 0.45, 0.16)
+	glow_right.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	glow_right.offset_left = -190.0
+	glow_right.offset_right = 0.0
+	glow_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(glow_right)
+	safe_root = MarginContainer.new()
+	safe_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_apply_safe_margins()
+	add_child(safe_root)
+	_animate_screen_in.call_deferred()
+
+func _animate_screen_in() -> void:
+	if safe_root == null or not is_instance_valid(safe_root):
+		return
+	safe_root.modulate = Color(1, 1, 1, 0)
+	var tween := create_tween()
+	tween.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_property(safe_root, "modulate", Color.WHITE, 0.28)
+
+func _apply_safe_margins() -> void:
+	if safe_root == null:
+		return
+	var viewport_size := get_viewport_rect().size
+	var base_margin := clampf(minf(viewport_size.x, viewport_size.y) * 0.035, 18.0, 38.0)
+	var safe_margins := _display_safe_margins(viewport_size)
+	safe_root.add_theme_constant_override("margin_left", int(maxf(base_margin, safe_margins.x)))
+	safe_root.add_theme_constant_override("margin_top", int(maxf(base_margin, safe_margins.y)))
+	safe_root.add_theme_constant_override("margin_right", int(maxf(base_margin, safe_margins.z)))
+	safe_root.add_theme_constant_override("margin_bottom", int(maxf(base_margin, safe_margins.w)))
+
+func _display_safe_margins(viewport_size: Vector2) -> Vector4:
+	if DisplayServer.get_name() == "headless":
+		return Vector4.ZERO
+	var window_size := Vector2(DisplayServer.window_get_size())
+	var safe_area := Rect2(DisplayServer.get_display_safe_area())
+	if window_size.x <= 0.0 or window_size.y <= 0.0 or safe_area.size.x <= 0.0 or safe_area.size.y <= 0.0:
+		return Vector4.ZERO
+	var factor := viewport_size / window_size
+	var left := maxf(0.0, safe_area.position.x * factor.x)
+	var top := maxf(0.0, safe_area.position.y * factor.y)
+	var right := maxf(0.0, (window_size.x - safe_area.end.x) * factor.x)
+	var bottom := maxf(0.0, (window_size.y - safe_area.end.y) * factor.y)
+	return Vector4(left, top, right, bottom)
+
+func _is_compact_layout() -> bool:
+	var viewport_size := get_viewport_rect().size
+	return viewport_size.x < 1100.0 or viewport_size.y < 680.0
+
+func show_splash() -> void:
+	screen = &"splash"
+	_clear_screen()
+	var center := VBoxContainer.new()
+	center.alignment = BoxContainer.ALIGNMENT_CENTER
+	center.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	center.position = Vector2(-240, -245)
+	center.size = Vector2(480, 490)
+	center.add_theme_constant_override("separation", 10)
+	safe_root.add_child(center)
+	var icon := TextureRect.new()
+	icon.texture = ICON
+	icon.custom_minimum_size = Vector2(300, 300)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	center.add_child(icon)
+	center.add_child(_label(GAME_TITLE, 40, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	center.add_child(_label(tr(&"tagline"), 18, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+
+func show_main_menu() -> void:
+	screen = &"menu"
+	tournament_match_active = false
+	_clear_screen()
+	current_cue = GameContent.cue(String(SaveService.data.selected_cue))
+	current_region = GameContent.region(String(SaveService.data.selected_region))
+	if not _is_story_region_unlocked(current_region):
+		current_region = GameContent.furthest_unlocked_region(SaveService.data.defeated_npcs)
+		SaveService.data.selected_region = String(current_region.id)
+	current_npc = GameContent.npcs_for_region(String(current_region.id))[0]
+	var compact_layout := _is_compact_layout()
+	var menu_scroll = TouchScrollContainerScene.new()
+	menu_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	safe_root.add_child(menu_scroll)
+	var root_box := VBoxContainer.new()
+	root_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_box.add_theme_constant_override("separation", 18)
+	menu_scroll.add_child(root_box)
+	var top_bar := HBoxContainer.new()
+	top_bar.custom_minimum_size.y = 58
+	top_bar.add_theme_constant_override("separation", 12)
+	root_box.add_child(top_bar)
+	var mini_icon := TextureRect.new()
+	mini_icon.texture = ICON
+	mini_icon.custom_minimum_size = Vector2(52, 52)
+	mini_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	mini_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	top_bar.add_child(mini_icon)
+	var title_box := VBoxContainer.new()
+	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_bar.add_child(title_box)
+	title_box.add_child(_label(GAME_TITLE, 24 if compact_layout else 30, COLOR_TEXT))
+	title_box.add_child(_label("NIGHT CIRCUIT  /  TEMPORADA 01", 11, COLOR_CYAN))
+	top_bar.add_child(_currency_chip())
+	top_bar.add_child(_button("OFICINA", show_shop, false, 132))
+	top_bar.add_child(_button("AJUSTES", show_settings, false, 132))
+
+	var layout: BoxContainer
+	if compact_layout:
+		layout = VBoxContainer.new()
+	else:
+		layout = HBoxContainer.new()
+	layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_theme_constant_override("separation", 18)
+	root_box.add_child(layout)
+	var hero := _panel()
+	hero.custom_minimum_size.x = 0 if compact_layout else 660
+	hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	layout.add_child(hero)
+	var hero_box := VBoxContainer.new()
+	hero_box.add_theme_constant_override("separation", 10)
+	hero.add_child(hero_box)
+	hero_box.add_child(_label("●  CIRCUITO NOTURNO", 13, COLOR_GOLD))
+	var hero_title := _label("CONQUISTE A CIDADE,\nUMA MESA POR VEZ.", 38, COLOR_TEXT)
+	hero_title.add_theme_constant_override("line_spacing", 2)
+	hero_box.add_child(hero_title)
+	var hero_copy := _label("Seis distritos. Sessenta rivais. Uma final apagada — e cada vitória devolve uma parte da verdade.", 15, COLOR_MUTED)
+	hero_copy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hero_box.add_child(hero_copy)
+	var cue_stage := _panel()
+	cue_stage.custom_minimum_size.y = 128
+	hero_box.add_child(cue_stage)
+	var cue_stage_box := VBoxContainer.new()
+	cue_stage.add_child(cue_stage_box)
+	var cue_header := HBoxContainer.new()
+	cue_stage_box.add_child(cue_header)
+	var equipped_label := _label("TACO EQUIPADO  /  %s" % String(current_cue.rarity), 12, COLOR_CYAN)
+	equipped_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cue_header.add_child(equipped_label)
+	cue_header.add_child(_label(String(current_cue.name).to_upper(), 16, COLOR_GOLD))
+	cue_stage_box.add_child(_cue_preview(current_cue, Vector2(420 if compact_layout else 570, 82)))
+	var progress_header := HBoxContainer.new()
+	hero_box.add_child(progress_header)
+	var region_progress := _label("PROGRESSO  •  %s" % String(current_region.name).to_upper(), 13, COLOR_TEXT)
+	region_progress.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	progress_header.add_child(region_progress)
+	var district_progress := GameContent.region_progress(current_region, SaveService.data.defeated_npcs)
+	progress_header.add_child(_label("%d / 10 RIVAIS" % district_progress, 13, COLOR_GOLD))
+	hero_box.add_child(_stat_bar("", float(district_progress) / 10.0))
+	var continue_button := _button("CONTINUAR HISTÓRIA  →", show_regions, true)
+	continue_button.custom_minimum_size.y = 60
+	hero_box.add_child(continue_button)
+	var content := VBoxContainer.new()
+	content.custom_minimum_size.x = 0 if compact_layout else 430
+	content.add_theme_constant_override("separation", 11)
+	layout.add_child(content)
+	content.add_child(_label("JOGAR AGORA", 24, COLOR_TEXT))
+	content.add_child(_label("Escolha uma experiência", 13, COLOR_MUTED))
+	content.add_child(_difficulty_selector_panel("DIFICULDADE DA IA", "Somente na Partida Rápida."))
+	var quick := _button("PARTIDA RÁPIDA  ›\n%s  •  %s" % [String(current_region.room), String(current_npc.name)], func() -> void: _start_region_match(current_region, false), false)
+	quick.custom_minimum_size.y = 98
+	content.add_child(quick)
+	var practice := _button("PRÁTICA LIVRE  ›\nMira, força, efeito e controle", func() -> void: _start_region_match(current_region, true), false)
+	practice.custom_minimum_size.y = 98
+	content.add_child(practice)
+	var modes := _button("MODOS ESPECIAIS  ›\nModo 61, Bola 9, Time Attack e mais", show_modes, false)
+	modes.custom_minimum_size.y = 98
+	content.add_child(modes)
+	var tournament := _button("TORNEIO  ›\nGrupos, mata-mata e final", show_tournament, true)
+	tournament.custom_minimum_size.y = 98
+	content.add_child(tournament)
+	var lan_versus := _button("VERSUS DIRETO  ›\nOnline por IP ou na mesma rede Wi-Fi", show_lan_lobby, true)
+	lan_versus.custom_minimum_size.y = 98
+	content.add_child(lan_versus)
+	var bottom := HBoxContainer.new()
+	bottom.add_theme_constant_override("separation", 12)
+	var footer_spacer := Control.new()
+	footer_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.add_child(footer_spacer)
+	bottom.alignment = BoxContainer.ALIGNMENT_END
+	content.add_child(bottom)
+	bottom.add_child(_button("CRÉDITOS", show_credits, false, 150))
+	bottom.add_child(_button("SAIR", show_quit_confirmation, false, 150))
+
+func _start_mode(mode: StringName) -> void:
+	story_match_active = false
+	current_mode = mode
+	_selected_difficulty_active = mode in [&"nine_ball", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade"]
+	show_match()
+
+func _start_special_mode(mode: StringName) -> void:
+	story_match_active = false
+	current_mode = mode
+	_selected_difficulty_active = true
+	current_region = GameContent.region(String(SaveService.data.selected_region))
+	current_npc = _pick_random_npc(current_region)
+	show_match()
+
+func show_lan_lobby() -> void:
+	screen = &"lan_lobby"
+	_clear_screen()
+	if LanMultiplayer.active:
+		LanMultiplayer.disconnect_session()
+	var root_box := VBoxContainer.new()
+	root_box.add_theme_constant_override("separation", 16)
+	safe_root.add_child(root_box)
+	var top := HBoxContainer.new()
+	root_box.add_child(top)
+	var back_button := _button("‹  MENU", _leave_lan_lobby, false, 130)
+	back_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	top.add_child(back_button)
+	var heading := _label("VERSUS • CONEXÃO DIRETA", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(heading)
+	var top_spacer := Control.new()
+	top_spacer.custom_minimum_size.x = 130
+	top.add_child(top_spacer)
+	root_box.add_child(_label("Jogue na mesma rede Wi-Fi ou pela internet. O anfitrião cria a mesa; o convidado entra com IP ou domínio.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	var columns := HBoxContainer.new()
+	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	columns.add_theme_constant_override("separation", 18)
+	root_box.add_child(columns)
+	var host_panel := _panel()
+	host_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	columns.add_child(host_panel)
+	var host_box := VBoxContainer.new()
+	host_box.add_theme_constant_override("separation", 14)
+	host_panel.add_child(host_box)
+	host_box.add_child(_label("CRIAR PARTIDA", 26, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	host_box.add_child(_label("Você joga como Jogador 1. A opção online tenta configurar o roteador automaticamente.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	host_box.add_child(_label("SEU IP LOCAL", 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	host_box.add_child(_label("%s:%d" % [LanMultiplayer.get_local_address(), LanMultiplayer.DEFAULT_PORT], 29, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	var host_spacer := Control.new()
+	host_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	host_box.add_child(host_spacer)
+	host_box.add_child(_button("CRIAR SALA ONLINE", _host_online_game, true))
+	host_box.add_child(_button("CRIAR SOMENTE NA REDE LOCAL", _host_lan_game, false))
+	var join_panel := _panel()
+	join_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	columns.add_child(join_panel)
+	var join_box := VBoxContainer.new()
+	join_box.add_theme_constant_override("separation", 14)
+	join_panel.add_child(join_box)
+	join_box.add_child(_label("ENTRAR NA PARTIDA", 26, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	join_box.add_child(_label("Digite o endereço enviado pelo anfitrião. A porta é opcional.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	_lan_address_input = LineEdit.new()
+	_lan_address_input.placeholder_text = "IP, domínio ou IP:porta"
+	_lan_address_input.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_DEFAULT
+	_lan_address_input.custom_minimum_size.y = 60
+	_lan_address_input.add_theme_font_size_override("font_size", 22)
+	_lan_address_input.text_submitted.connect(func(_value: String) -> void: _join_lan_game())
+	join_box.add_child(_lan_address_input)
+	var join_spacer := Control.new()
+	join_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	join_box.add_child(join_spacer)
+	join_box.add_child(_button("CONECTAR", _join_lan_game, true))
+	_lan_status_label = _label("Pronto para criar ou entrar em uma sala.", 16, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	root_box.add_child(_lan_status_label)
+	root_box.add_child(_label("Usa UDP %d. Em CGNAT, o host online pode exigir encaminhamento manual ou uma VPN em malha." % LanMultiplayer.DEFAULT_PORT, 12, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+
+func _host_lan_game() -> void:
+	LanMultiplayer.host_game()
+
+func _leave_lan_lobby() -> void:
+	LanMultiplayer.disconnect_session()
+	show_main_menu()
+
+func _host_online_game() -> void:
+	LanMultiplayer.host_internet_game()
+
+func _join_lan_game() -> void:
+	if _lan_address_input != null:
+		LanMultiplayer.join_game(_lan_address_input.text)
+
+func _on_lan_status_changed(message: String, is_error: bool) -> void:
+	if _lan_status_label != null and is_instance_valid(_lan_status_label):
+		_lan_status_label.text = message
+		_lan_status_label.modulate = Color("#ff7b82") if is_error else COLOR_CYAN
+
+func _on_lan_match_started(player: int) -> void:
+	story_match_active = false
+	current_mode = &"lan_versus"
+	_selected_difficulty_active = false
+	current_region = GameContent.region(String(SaveService.data.selected_region))
+	current_npc = GameContent.npcs_for_region(String(current_region.id))[0]
+	LanMultiplayer.local_player = player
+	show_match()
+
+func _on_lan_state_received(state: Dictionary) -> void:
+	if current_mode == &"lan_versus" and game != null:
+		game.apply_network_state(state)
+
+func _on_lan_remote_shot(angle: float, power: float, spin: Vector2, cue_id: String) -> void:
+	if current_mode == &"lan_versus" and game != null:
+		game.perform_remote_shot(angle, power, spin, GameContent.cue(cue_id))
+
+func _on_lan_remote_cue_placement(requested_position: Vector2) -> void:
+	if current_mode == &"lan_versus" and game != null:
+		game.perform_remote_cue_placement(requested_position)
+
+func _on_lan_opponent_disconnected() -> void:
+	if screen != &"match" or current_mode != &"lan_versus" or modal != null:
+		return
+	var dialog := _modal_panel(Vector2(470, 280))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 16)
+	dialog.add_child(box)
+	box.add_child(_label("CONEXÃO ENCERRADA", 28, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("O outro jogador saiu ou perdeu a conexão de rede.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_button("VOLTAR AO MENU", _return_to_menu, true))
+
+func show_modes() -> void:
+	screen = &"modes"
+	_clear_screen()
+	var root_box := VBoxContainer.new()
+	root_box.add_theme_constant_override("separation", 14)
+	safe_root.add_child(root_box)
+	var top := HBoxContainer.new()
+	root_box.add_child(top)
+	var modes_back := _button("‹  MENU", show_main_menu, false, 130)
+	modes_back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	top.add_child(modes_back)
+	var heading := _label("MODOS ESPECIAIS", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(heading)
+	top.add_child(_currency_chip())
+	root_box.add_child(_label("Seis desafios jogáveis, cada um com mesa, objetivo e condição de vitória próprios.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	root_box.add_child(_difficulty_selector_panel("DIFICULDADE DO RIVAL", "Vale para os seis modos abaixo, todos disputados contra a IA."))
+	var scroll = TouchScrollContainerScene.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_box.add_child(scroll)
+	var grid := GridContainer.new()
+	grid.columns = 1 if _is_compact_layout() else 3
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 14)
+	scroll.add_child(grid)
+	for mode_data in SPECIAL_MODES:
+		var card := _panel()
+		card.custom_minimum_size = Vector2(0 if _is_compact_layout() else 355, 245)
+		grid.add_child(card)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 9)
+		card.add_child(box)
+		box.add_child(_label(String(mode_data.name), 23, COLOR_CYAN))
+		box.add_child(_label(String(mode_data.subtitle), 15, COLOR_GOLD))
+		var description := _label(String(mode_data.description), 15, COLOR_MUTED)
+		description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		description.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		box.add_child(description)
+		box.add_child(_label("RECOMPENSA  %d" % int(mode_data.reward), 14, COLOR_GOLD))
+		box.add_child(_button("JOGAR AGORA", func() -> void: _start_special_mode(mode_data.id), true))
+
+func show_tournament() -> void:
+	TournamentManager.recover_interrupted_match()
+	if TournamentManager.has_tournament():
+		show_tournament_resume()
+	else:
+		show_tournament_mode_selection()
+
+func show_tournament_mode_selection() -> void:
+	var root_box := _tournament_screen_root("NOVO TORNEIO", show_main_menu)
+	root_box.add_child(_label("ESCOLHA A MODALIDADE", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	var introduction := _label("A modalidade escolhida permanece durante toda a competição: fase de grupos, mata-mata e final.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	introduction.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root_box.add_child(introduction)
+	var scroll = TouchScrollContainerScene.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_box.add_child(scroll)
+	var grid := GridContainer.new()
+	grid.columns = 1 if _is_compact_layout() else 3
+	grid.add_theme_constant_override("h_separation", 18)
+	grid.add_theme_constant_override("v_separation", 18)
+	scroll.add_child(grid)
+	var tournament_modes: Array[Dictionary] = [
+		{"id": &"eight_ball", "label": "8 BALL", "subtitle": "Clássico competitivo", "description": "Grupos e eliminatórias usando integralmente as regras atuais do 8 Ball."},
+		{"id": &"nine_ball", "label": "9 BALL", "subtitle": "Ordem e pressão", "description": "Todos os confrontos seguem a ordem legal e a vitória pela bola 9."},
+		{"id": &"mode_61", "label": "61", "subtitle": "Corrida por pontos", "description": "Cada bola soma seu número. O primeiro participante a alcançar 61 vence."},
+	]
+	for mode_data in tournament_modes:
+		var card := _panel()
+		card.custom_minimum_size = Vector2(0 if _is_compact_layout() else 350, 300)
+		grid.add_child(card)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 13)
+		card.add_child(box)
+		box.add_child(_label(String(mode_data.label), 34, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_label(String(mode_data.subtitle).to_upper(), 14, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+		var description := _label(String(mode_data.description), 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+		description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		description.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		box.add_child(description)
+		box.add_child(_label("32 PARTICIPANTES  •  8 GRUPOS  •  OITAVAS  •  FINAL", 12, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_button("CRIAR TORNEIO", Callable(self, "_create_tournament_from_ui").bind(StringName(mode_data.id)), true))
+
+func _create_tournament_from_ui(game_mode: StringName) -> void:
+	if TournamentManager.create_tournament(game_mode, 32):
+		show_tournament_draw()
+
+func show_tournament_resume() -> void:
+	if not TournamentManager.has_tournament():
+		show_tournament_mode_selection()
+		return
+	var root_box := _tournament_screen_root("TORNEIO", show_main_menu)
+	var tournament_state: Dictionary = TournamentManager.state
+	var completed := String(tournament_state.status) == "completed"
+	root_box.add_child(_label("TORNEIO CONCLUÍDO" if completed else "TORNEIO EM ANDAMENTO", 31, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	root_box.add_child(_label("%s  •  %d PARTICIPANTES  •  %s" % [String(tournament_state.mode_label), tournament_state.participants.size(), TournamentManager.stage_label(String(tournament_state.get("current_stage", tournament_state.phase)))], 15, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	var summary_panel := _panel()
+	summary_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_box.add_child(summary_panel)
+	var summary_box := VBoxContainer.new()
+	summary_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	summary_box.add_theme_constant_override("separation", 14)
+	summary_panel.add_child(summary_box)
+	var campaign := TournamentManager.player_campaign()
+	summary_box.add_child(_label("SUA CAMPANHA", 18, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	summary_box.add_child(_label("%d partidas  •  %d vitórias  •  %d derrotas" % [int(campaign.played), int(campaign.wins), int(campaign.losses)], 21, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	if not completed:
+		var next_match := TournamentManager.current_human_match()
+		if not next_match.is_empty():
+			var opponent := TournamentManager.opponent_for_match(next_match)
+			summary_box.add_child(_label("PRÓXIMO: VOCÊ × %s" % String(opponent.get("name", "RIVAL")).to_upper(), 17, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	root_box.add_child(_button("CONTINUAR", show_tournament_hub, true))
+	if not tournament_state.bracket_rounds.is_empty():
+		root_box.add_child(_button("VER CHAVE", show_tournament_bracket, false))
+	root_box.add_child(_button("EXCLUIR TORNEIO", _confirm_delete_tournament, false))
+
+func show_tournament_draw() -> void:
+	if not TournamentManager.has_tournament():
+		show_tournament_mode_selection()
+		return
+	var root_box := _tournament_screen_root("SORTEIO DOS GRUPOS", show_tournament_resume)
+	root_box.add_child(_label("SORTEIO CONCLUÍDO", 30, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	root_box.add_child(_label("Os participantes foram distribuídos sem repetição. Todos jogam contra todos dentro do grupo.", 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	var scroll = TouchScrollContainerScene.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_box.add_child(scroll)
+	var groups_row := HBoxContainer.new()
+	groups_row.add_theme_constant_override("separation", 18)
+	scroll.add_child(groups_row)
+	var reveal_cards: Array[Control] = []
+	var groups: Array = TournamentManager.state.groups
+	for group_data: Dictionary in groups:
+		var card := _panel()
+		card.custom_minimum_size = Vector2(520 if not _is_compact_layout() else 330, 380)
+		card.modulate = Color(1, 1, 1, 0)
+		groups_row.add_child(card)
+		reveal_cards.append(card)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 10)
+		card.add_child(box)
+		box.add_child(_label(String(group_data.name), 27, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+		var participant_ids: Array = group_data.participant_ids
+		for participant_value: Variant in participant_ids:
+			_add_tournament_identity(box, String(participant_value), COLOR_TEXT)
+	root_box.add_child(_button("VER FASE DE GRUPOS  →", show_tournament_groups, true))
+	var reveal_tween := create_tween()
+	for card in reveal_cards:
+		reveal_tween.tween_property(card, "modulate", Color.WHITE, 0.24)
+		reveal_tween.tween_interval(0.07)
+
+func show_tournament_hub() -> void:
+	if not TournamentManager.has_tournament():
+		show_tournament_mode_selection()
+		return
+	var tournament_state: Dictionary = TournamentManager.state
+	if String(tournament_state.status) == "completed":
+		if String(tournament_state.champion_id) == TournamentManager.HUMAN_ID:
+			show_tournament_champion()
+		else:
+			show_tournament_eliminated()
+	elif String(tournament_state.phase) == "groups":
+		show_tournament_groups()
+	else:
+		show_tournament_bracket()
+
+func show_tournament_groups() -> void:
+	if not TournamentManager.has_tournament():
+		show_tournament_mode_selection()
+		return
+	var root_box := _tournament_screen_root("FASE DE GRUPOS  •  %s" % String(TournamentManager.state.mode_label), show_tournament_resume)
+	_add_tournament_next_match(root_box)
+	var scroll = TouchScrollContainerScene.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_box.add_child(scroll)
+	var groups_layout: BoxContainer
+	if _is_compact_layout():
+		groups_layout = VBoxContainer.new()
+	else:
+		groups_layout = HBoxContainer.new()
+	groups_layout.add_theme_constant_override("separation", 16)
+	scroll.add_child(groups_layout)
+	var groups: Array = TournamentManager.state.groups
+	for group_data: Dictionary in groups:
+		var card := _panel()
+		card.custom_minimum_size = Vector2(0 if _is_compact_layout() else 570, 390)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		groups_layout.add_child(card)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 8)
+		card.add_child(box)
+		box.add_child(_label(String(group_data.name), 24, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+		var table := GridContainer.new()
+		table.columns = 7
+		table.add_theme_constant_override("h_separation", 8)
+		table.add_theme_constant_override("v_separation", 7)
+		box.add_child(table)
+		for header in ["POS", "JOGADOR", "J", "V", "D", "PTS", "SITUAÇÃO"]:
+			table.add_child(_label(header, 11, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		var standings := TournamentManager.group_standings(String(group_data.id))
+		for standing in standings:
+			var finished := bool(standing.get("qualified", false)) or int(standing.played) >= 3
+			var status_text := "CLASSIFICADO" if bool(standing.get("qualified", false)) else ("ELIMINADO" if finished else "EM DISPUTA")
+			var row_color := COLOR_CYAN if status_text == "CLASSIFICADO" else (Color("#ff7b82") if status_text == "ELIMINADO" else COLOR_MUTED)
+			table.add_child(_label(str(int(standing.position)), 13, row_color, HORIZONTAL_ALIGNMENT_CENTER))
+			table.add_child(_label(String(standing.name), 13, COLOR_TEXT))
+			table.add_child(_label(str(int(standing.played)), 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+			table.add_child(_label(str(int(standing.wins)), 13, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+			table.add_child(_label(str(int(standing.losses)), 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+			table.add_child(_label(str(int(standing.points)), 13, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+			table.add_child(_label(status_text, 10, row_color, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_label("Vitória = %d pontos  •  Desempate: vitórias, confronto direto e desempenho" % int(TournamentManager.state.win_points), 11, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+
+func show_tournament_bracket() -> void:
+	if not TournamentManager.has_tournament():
+		show_tournament_mode_selection()
+		return
+	var root_box := _tournament_screen_root("CHAVE DO TORNEIO  •  %s" % String(TournamentManager.state.mode_label), show_tournament_hub if String(TournamentManager.state.status) == "completed" else show_tournament_resume)
+	if String(TournamentManager.state.get("current_stage", "")) == "final" and String(TournamentManager.state.status) != "completed":
+		var final_banner := _panel()
+		root_box.add_child(final_banner)
+		var final_box := VBoxContainer.new()
+		final_box.add_theme_constant_override("separation", 4)
+		final_banner.add_child(final_box)
+		final_box.add_child(_label("◆  FINAL DO TORNEIO  ◆", 28, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		final_box.add_child(_label("Uma partida decide o campeão de %s." % String(TournamentManager.state.mode_label), 14, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+		_animate_tournament_highlight.call_deferred(final_banner)
+	_add_tournament_next_match(root_box)
+	var scroll = TouchScrollContainerScene.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_box.add_child(scroll)
+	var bracket := HBoxContainer.new()
+	bracket.add_theme_constant_override("separation", 22)
+	scroll.add_child(bracket)
+	var rounds: Array = TournamentManager.state.bracket_rounds
+	if rounds.is_empty():
+		bracket.add_child(_label("A chave será formada quando a fase de grupos terminar.", 18, COLOR_MUTED))
+	var visible_round_ids: Array[String] = []
+	for round_data: Dictionary in rounds:
+		visible_round_ids.append(String(round_data.id))
+		var round_panel := _panel()
+		round_panel.custom_minimum_size = Vector2(330, 0)
+		bracket.add_child(round_panel)
+		var round_box := VBoxContainer.new()
+		round_box.add_theme_constant_override("separation", 13)
+		round_panel.add_child(round_box)
+		round_box.add_child(_label(String(round_data.label), 21, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+		var match_ids: Array = round_data.match_ids
+		for match_value: Variant in match_ids:
+			var match_data := TournamentManager.match_by_id(String(match_value))
+			var match_panel := _panel()
+			match_panel.custom_minimum_size.y = 124
+			round_box.add_child(match_panel)
+			var match_box := VBoxContainer.new()
+			match_box.add_theme_constant_override("separation", 4)
+			match_panel.add_child(match_box)
+			_add_tournament_bracket_row(match_box, String(match_data.player_a), match_data)
+			_add_tournament_bracket_row(match_box, String(match_data.player_b), match_data)
+			var match_status := "AGUARDANDO" if String(match_data.status) != TournamentManager.MATCH_FINISHED else "%d × %d" % [int(match_data.score_a), int(match_data.score_b)]
+			match_box.add_child(_label(match_status, 11, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var bracket_blueprint: Array[Dictionary] = [
+		{"id":"round_of_16", "matches":8},
+		{"id":"quarterfinal", "matches":4},
+		{"id":"semifinal", "matches":2},
+		{"id":"final", "matches":1},
+	]
+	for future_round in bracket_blueprint:
+		if visible_round_ids.has(String(future_round.id)):
+			continue
+		var future_panel := _panel()
+		future_panel.custom_minimum_size = Vector2(300, 0)
+		bracket.add_child(future_panel)
+		var future_box := VBoxContainer.new()
+		future_box.add_theme_constant_override("separation", 13)
+		future_panel.add_child(future_box)
+		future_box.add_child(_label(TournamentManager.stage_label(String(future_round.id)), 20, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+		for _future_match_index in range(int(future_round.matches)):
+			var future_match_panel := _panel()
+			future_match_panel.custom_minimum_size.y = 88
+			future_box.add_child(future_match_panel)
+			var future_match_box := VBoxContainer.new()
+			future_match_box.alignment = BoxContainer.ALIGNMENT_CENTER
+			future_match_panel.add_child(future_match_box)
+			future_match_box.add_child(_label("A DEFINIR", 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+			future_match_box.add_child(_label("Vencedores da fase anterior", 10, Color("#737389"), HORIZONTAL_ALIGNMENT_CENTER))
+	if String(TournamentManager.state.status) == "completed":
+		root_box.add_child(_button("VER RESULTADO", show_tournament_hub, true))
+
+func show_tournament_eliminated() -> void:
+	var root_box := _tournament_screen_root("RESULTADO DO TORNEIO", show_main_menu)
+	var campaign := TournamentManager.player_campaign()
+	root_box.add_child(_label("VOCÊ FOI ELIMINADO", 35, Color("#ff7b82"), HORIZONTAL_ALIGNMENT_CENTER))
+	var eliminated_stage := String(campaign.eliminated_stage)
+	var detail := "%s  •  %s" % [String(TournamentManager.state.mode_label), TournamentManager.stage_label(eliminated_stage)]
+	if eliminated_stage == "groups":
+		detail += "  •  %dº NO GRUPO" % int(campaign.group_position)
+	root_box.add_child(_label(detail, 16, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	var champion := TournamentManager.participant(String(TournamentManager.state.champion_id))
+	var champion_panel := _panel()
+	root_box.add_child(champion_panel)
+	var champion_box := VBoxContainer.new()
+	champion_box.add_theme_constant_override("separation", 8)
+	champion_panel.add_child(champion_box)
+	champion_box.add_child(_label("CAMPEÃO DO TORNEIO", 15, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	_add_tournament_identity(champion_box, String(champion.get("id", "")), COLOR_GOLD)
+	champion_box.add_child(_label("Sua campanha: %d partidas  •  %d vitórias  •  %d derrotas" % [int(campaign.played), int(campaign.wins), int(campaign.losses)], 16, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	_add_tournament_campaign_results(root_box)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 10)
+	root_box.add_child(actions)
+	actions.add_child(_button("VER CHAVE", show_tournament_bracket, true))
+	actions.add_child(_button("NOVO TORNEIO", _start_new_tournament, false))
+	actions.add_child(_button("MENU PRINCIPAL", show_main_menu, false))
+
+func show_tournament_champion() -> void:
+	var root_box := _tournament_screen_root("CAMPEÃO", show_main_menu)
+	var trophy_panel := _panel()
+	trophy_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_box.add_child(trophy_panel)
+	var trophy_box := VBoxContainer.new()
+	trophy_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	trophy_box.add_theme_constant_override("separation", 8)
+	trophy_panel.add_child(trophy_box)
+	trophy_box.add_child(_label("🏆", 72, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	trophy_box.add_child(_label("CAMPEÃO DO TORNEIO", 38, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	trophy_box.add_child(_label("VOCÊ  •  %s" % String(TournamentManager.state.mode_label), 23, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	var campaign := TournamentManager.player_campaign()
+	trophy_box.add_child(_label("%d partidas  •  %d vitórias  •  %d derrotas" % [int(campaign.played), int(campaign.wins), int(campaign.losses)], 17, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	var defeated_names: Array[String] = []
+	var defeated_ids: Array = campaign.opponents_defeated
+	for opponent_value: Variant in defeated_ids:
+		var opponent := TournamentManager.participant(String(opponent_value))
+		defeated_names.append(String(opponent.get("name", opponent_value)))
+	if not defeated_names.is_empty():
+		var path_label := _label("TRAJETÓRIA  •  %s" % "  →  ".join(defeated_names), 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+		path_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		trophy_box.add_child(path_label)
+	_animate_tournament_highlight.call_deferred(trophy_panel)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 10)
+	root_box.add_child(actions)
+	actions.add_child(_button("VER CHAVE", show_tournament_bracket, true))
+	actions.add_child(_button("NOVO TORNEIO", _start_new_tournament, false))
+	actions.add_child(_button("MENU PRINCIPAL", show_main_menu, false))
+
+func _tournament_screen_root(title_text: String, back_action: Callable) -> VBoxContainer:
+	screen = &"tournament"
+	_clear_screen()
+	var root_box := VBoxContainer.new()
+	root_box.add_theme_constant_override("separation", 13)
+	safe_root.add_child(root_box)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 10)
+	root_box.add_child(top)
+	top.add_child(_button("‹  VOLTAR", back_action, false, 145))
+	var heading := _label(title_text, 25 if _is_compact_layout() else 29, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(heading)
+	top.add_child(_currency_chip())
+	return root_box
+
+func _add_tournament_next_match(parent: VBoxContainer) -> void:
+	var match_data := TournamentManager.current_human_match()
+	if match_data.is_empty():
+		return
+	var opponent := TournamentManager.opponent_for_match(match_data)
+	var panel := _panel()
+	parent.add_child(panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	panel.add_child(box)
+	box.add_child(_label("PRÓXIMA PARTIDA  •  %s" % TournamentManager.stage_label(String(match_data.stage)), 14, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var versus := HBoxContainer.new()
+	versus.alignment = BoxContainer.ALIGNMENT_CENTER
+	versus.add_theme_constant_override("separation", 16)
+	box.add_child(versus)
+	versus.add_child(_label("VOCÊ", 21, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	versus.add_child(_label("×", 24, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	versus.add_child(_label(String(opponent.get("name", "RIVAL")).to_upper(), 21, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_button("JOGAR", Callable(self, "_start_tournament_match").bind(String(match_data.match_id)), true))
+
+func _add_tournament_identity(parent: VBoxContainer, participant_id: String, name_color: Color) -> void:
+	var participant_data := TournamentManager.participant(participant_id)
+	if participant_data.is_empty():
+		return
+	var row := HBoxContainer.new()
+	row.custom_minimum_size.y = 62
+	row.add_theme_constant_override("separation", 12)
+	parent.add_child(row)
+	if bool(participant_data.get("is_human", false)):
+		var player_icon := TextureRect.new()
+		player_icon.texture = ICON
+		player_icon.custom_minimum_size = Vector2(54, 54)
+		player_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		player_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		row.add_child(player_icon)
+	else:
+		row.add_child(_portrait(int(participant_data.get("portrait", 0)), Vector2(54, 54)))
+	var identity := VBoxContainer.new()
+	identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(identity)
+	identity.add_child(_label(String(participant_data.name), 18, name_color))
+	var subtitle := "JOGADOR HUMANO" if bool(participant_data.is_human) else "%s  •  IA %s" % [String(participant_data.personality).to_upper(), String(participant_data.difficulty).to_upper()]
+	identity.add_child(_label(subtitle, 11, COLOR_MUTED))
+
+func _add_tournament_bracket_row(parent: VBoxContainer, participant_id: String, match_data: Dictionary) -> void:
+	var participant_data := TournamentManager.participant(participant_id)
+	var finished := String(match_data.status) == TournamentManager.MATCH_FINISHED
+	var won := finished and String(match_data.winner_id) == participant_id
+	var row_color := COLOR_GOLD if won else (Color("#737389") if finished else (COLOR_CYAN if participant_id == TournamentManager.HUMAN_ID else COLOR_TEXT))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 7)
+	parent.add_child(row)
+	if bool(participant_data.get("is_human", false)):
+		var player_icon := TextureRect.new()
+		player_icon.texture = ICON
+		player_icon.custom_minimum_size = Vector2(32, 32)
+		player_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		player_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		row.add_child(player_icon)
+	else:
+		row.add_child(_portrait(int(participant_data.get("portrait", 0)), Vector2(32, 32)))
+	var name_label := _label(String(participant_data.get("name", "A DEFINIR")), 14, row_color)
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(name_label)
+	if won:
+		row.add_child(_label("VENCEU", 10, COLOR_GOLD))
+
+func _add_tournament_campaign_results(parent: VBoxContainer) -> void:
+	var results := TournamentManager.human_matches().filter(func(match_data: Dictionary) -> bool: return String(match_data.status) == TournamentManager.MATCH_FINISHED)
+	if results.is_empty():
+		return
+	var scroll = TouchScrollContainerScene.new()
+	scroll.custom_minimum_size.y = 125
+	parent.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", 5)
+	scroll.add_child(list)
+	list.add_child(_label("RESULTADOS DA CAMPANHA", 13, COLOR_CYAN))
+	for match_data: Dictionary in results:
+		var opponent := TournamentManager.opponent_for_match(match_data)
+		var won := String(match_data.winner_id) == TournamentManager.HUMAN_ID
+		list.add_child(_label("%s  •  %s  •  %d × %d  •  %s" % [TournamentManager.stage_label(String(match_data.stage)), String(opponent.get("name", "RIVAL")), int(match_data.score_a) if String(match_data.player_a) == TournamentManager.HUMAN_ID else int(match_data.score_b), int(match_data.score_b) if String(match_data.player_a) == TournamentManager.HUMAN_ID else int(match_data.score_a), "VITÓRIA" if won else "DERROTA"], 12, COLOR_GOLD if won else COLOR_MUTED))
+
+func _start_tournament_match(match_id: String) -> void:
+	var match_data := TournamentManager.match_by_id(match_id)
+	if match_data.is_empty() or not TournamentManager.begin_human_match(match_id):
+		return
+	var opponent := TournamentManager.opponent_for_match(match_data)
+	current_npc = GameContent.npc(String(opponent.get("npc_id", opponent.get("id", "n00"))))
+	current_region = GameContent.region(String(opponent.get("region_id", "velvet")))
+	current_mode = StringName(TournamentManager.state.mode)
+	story_match_active = false
+	tournament_match_active = true
+	_selected_difficulty_active = false
+	show_match()
+
+func _finish_tournament_match(player_won: bool, pocketed_count: int) -> void:
+	var finished_match := TournamentManager.current_human_match().duplicate(true)
+	if finished_match.is_empty():
+		tournament_match_active = false
+		return
+	var human_score := 1 if player_won else 0
+	var opponent_score := 0 if player_won else 1
+	if current_mode == &"mode_61" and game != null:
+		var point_result := game.get_point_race_result()
+		var scores: Array = point_result.get("scores", [human_score, opponent_score])
+		human_score = int(scores[0])
+		opponent_score = int(scores[1])
+	if not _tournament_automated_test:
+		SaveService.record_match(player_won, pocketed_count, 0)
+	TournamentManager.record_human_result(player_won, human_score, opponent_score)
+	tournament_match_active = false
+	var dialog := _modal_panel(Vector2(570, 470))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 13)
+	dialog.add_child(box)
+	box.add_child(_label("VITÓRIA" if player_won else "DERROTA", 38, COLOR_GOLD if player_won else Color("#ff7b82"), HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label(TournamentManager.stage_label(String(finished_match.stage)), 15, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("PLACAR  •  %d × %d" % [human_score, opponent_score], 21, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	var continuation := "Você segue vivo na competição." if player_won else ("A classificação ainda depende das partidas restantes." if String(finished_match.stage) == "groups" else "Sua campanha terminou, mas o torneio continuou até definir o campeão.")
+	var continuation_label := _label(continuation, 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	continuation_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(continuation_label)
+	box.add_child(_button("CONTINUAR TORNEIO", _continue_tournament_after_match, true))
+	box.add_child(_button("MENU PRINCIPAL", _return_to_menu, false))
+
+func _continue_tournament_after_match() -> void:
+	_close_modal()
+	show_tournament_hub()
+
+func _confirm_delete_tournament() -> void:
+	var dialog := _modal_panel(Vector2(470, 290))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	dialog.add_child(box)
+	box.add_child(_label("EXCLUIR TORNEIO?", 26, Color("#ff7b82"), HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("Todo o progresso desta competição será removido. Seu progresso geral permanece intacto.", 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_button("EXCLUIR", _delete_tournament_from_ui, false))
+	box.add_child(_button("CANCELAR", _close_modal, true))
+
+func _delete_tournament_from_ui() -> void:
+	_close_modal()
+	TournamentManager.delete_tournament()
+	show_tournament_mode_selection()
+
+func _start_new_tournament() -> void:
+	TournamentManager.delete_tournament()
+	show_tournament_mode_selection()
+
+func _animate_tournament_highlight(control: Control) -> void:
+	if not is_instance_valid(control):
+		return
+	control.modulate = Color(1, 1, 1, 0.35)
+	var tween := create_tween()
+	tween.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_property(control, "modulate", Color.WHITE, 0.48)
+
+func _start_region_match(region_data: Dictionary, practice: bool) -> void:
+	if not _is_story_region_unlocked(region_data):
+		return
+	var entry := 0 if practice else int(region_data.entry)
+	if entry > 0 and not SaveService.spend_coins(entry):
+		show_not_enough_coins()
+		return
+	current_region = region_data
+	current_npc = GameContent.npcs_for_region(String(region_data.id))[0] if practice else _pick_random_npc(region_data)
+	SaveService.data.selected_region = String(region_data.id)
+	SaveService.save_now()
+	story_match_active = false
+	current_mode = &"practice" if practice else &"quick_match"
+	_selected_difficulty_active = not practice
+	show_match()
+
+func _start_npc_match(region_data: Dictionary, npc_data: Dictionary) -> void:
+	if not _is_story_region_unlocked(region_data):
+		return
+	if not _editor_story_unlock_all and int(region_data.entry) > 0 and not SaveService.spend_coins(int(region_data.entry)):
+		show_not_enough_coins()
+		return
+	current_region = region_data
+	current_npc = npc_data
+	story_match_active = true
+	current_mode = StringName(npc_data.get("match_mode", &"eight_ball"))
+	_selected_difficulty_active = false
+	if not _editor_story_unlock_all:
+		SaveService.data.selected_region = String(region_data.id)
+		SaveService.save_now()
+	show_match()
+
+func show_regions() -> void:
+	screen = &"regions"
+	_clear_screen()
+	var root_box := VBoxContainer.new()
+	root_box.add_theme_constant_override("separation", 14)
+	safe_root.add_child(root_box)
+	var top := HBoxContainer.new()
+	root_box.add_child(top)
+	var story_back := _button("‹  MENU", show_main_menu, false, 130)
+	story_back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	top.add_child(story_back)
+	var heading := _label("MODO HISTÓRIA • LIGA MIDNIGHT", 28, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(heading)
+	top.add_child(_currency_chip())
+	var scroll = TouchScrollContainerScene.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_box.add_child(scroll)
+	var cards := HBoxContainer.new()
+	cards.add_theme_constant_override("separation", 14)
+	scroll.add_child(cards)
+	for region_data in GameContent.REGIONS:
+		var unlocked := _is_story_region_unlocked(region_data)
+		var progress := GameContent.region_progress(region_data, SaveService.data.defeated_npcs)
+		var card := _panel()
+		card.custom_minimum_size = Vector2(295, 600)
+		cards.add_child(card)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 7)
+		card.add_child(box)
+		box.add_child(_portrait(int(region_data.portrait), Vector2(225, 190)))
+		box.add_child(_label(String(region_data.name).to_upper(), 20, Color(String(region_data.accent)), HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_label(String(region_data.room), 16, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_label("10 RIVAIS • %d/10 VENCIDOS" % progress, 17, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_label(String(region_data.difficulty_label), 13, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		var quote_text := String(region_data.story) if unlocked else "Complete o capítulo anterior para revelar este trecho da investigação."
+		var quote := _label(quote_text, 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+		quote.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		quote.custom_minimum_size.y = 125
+		box.add_child(quote)
+		if unlocked:
+			var access_text := "SESSÃO DE TESTE • SEM SALVAR" if _editor_story_unlock_all else "SEM TAXA DE ENTRADA • BÔNUS FINAL %d" % int(region_data.completion_bonus)
+			box.add_child(_label(access_text, 14, COLOR_CYAN if _editor_story_unlock_all else COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+			box.add_child(_button("ENTRAR NO CAPÍTULO", Callable(self, "show_region_story").bind(region_data), true))
+		else:
+			var previous_region: Dictionary = GameContent.REGIONS[maxi(GameContent.region_index(region_data) - 1, 0)]
+			box.add_child(_label("CONCLUA OS 10 RIVAIS DE %s" % String(previous_region.name).to_upper(), 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+			var locked_button := _button("CAPÍTULO BLOQUEADO", func() -> void: return)
+			locked_button.disabled = true
+			box.add_child(locked_button)
+
+func show_region_story(region_data: Dictionary) -> void:
+	if not _is_story_region_unlocked(region_data):
+		show_regions()
+		return
+	screen = &"story"
+	current_region = region_data
+	if not _editor_story_unlock_all:
+		SaveService.data.selected_region = String(region_data.id)
+		SaveService.save_now()
+	_clear_screen()
+	var root_box := VBoxContainer.new()
+	root_box.add_theme_constant_override("separation", 12)
+	safe_root.add_child(root_box)
+	var top := HBoxContainer.new()
+	root_box.add_child(top)
+	top.add_child(_button("‹  REGIÕES", show_regions, false, 150))
+	var heading := _label("%s • %s" % [String(region_data.name).to_upper(), String(region_data.story_title)], 26, Color(String(region_data.accent)), HORIZONTAL_ALIGNMENT_CENTER)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(heading)
+	top.add_child(_currency_chip())
+	var story := _label(String(region_data.story), 16, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	story.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	story.custom_minimum_size.y = 80
+	root_box.add_child(story)
+	var progress_text := "SESSÃO ADMINISTRATIVA • TODOS OS RIVAIS DISPONÍVEIS • PROGRESSO NÃO SERÁ SALVO" if _editor_story_unlock_all else "PROGRESSO DO DISTRITO  •  %d/10 RIVAIS VENCIDOS  •  VENÇA TODOS PARA AVANÇAR" % GameContent.region_progress(region_data, SaveService.data.defeated_npcs)
+	root_box.add_child(_label(progress_text, 13, COLOR_CYAN if _editor_story_unlock_all else COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var scroll = TouchScrollContainerScene.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_box.add_child(scroll)
+	var roster := HBoxContainer.new()
+	roster.add_theme_constant_override("separation", 12)
+	scroll.add_child(roster)
+	var region_npcs := GameContent.npcs_for_region(String(region_data.id))
+	for npc_data in region_npcs:
+		var npc_index: int = int(npc_data.rank) - 1
+		var previous_defeated: bool = _editor_story_unlock_all or npc_index == 0 or bool(SaveService.data.defeated_npcs.has(String(region_npcs[npc_index - 1].id)))
+		var defeated: bool = SaveService.data.defeated_npcs.has(String(npc_data.id))
+		var card := _panel()
+		card.custom_minimum_size = Vector2(240, 500)
+		roster.add_child(card)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 7)
+		card.add_child(box)
+		box.add_child(_portrait(int(npc_data.portrait), Vector2(190, 165)))
+		box.add_child(_label("RIVAL %d • %s" % [int(npc_data.rank), String(npc_data.mode_label)], 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_label(String(npc_data.name), 20, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_label(String(npc_data.personality).to_upper(), 11, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+		var dialogue := _label("“%s”" % String(npc_data.intro), 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+		dialogue.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dialogue.custom_minimum_size.y = 95
+		box.add_child(dialogue)
+		var displayed_reward := EconomyBalance.rematch_reward(int(npc_data.reward)) if defeated else int(npc_data.reward)
+		box.add_child(_label("Prêmio %d moedas%s" % [displayed_reward, " • revanche" if defeated else ""], 13, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		if defeated:
+			box.add_child(_button("REVANCHE", Callable(self, "_show_npc_dialogue").bind(region_data, npc_data), false))
+		elif previous_defeated:
+			box.add_child(_button("OUVIR E ENFRENTAR", Callable(self, "_show_npc_dialogue").bind(region_data, npc_data), true))
+		else:
+			var locked := _button("VENÇA O RIVAL ANTERIOR", func() -> void: return)
+			locked.disabled = true
+			box.add_child(locked)
+
+func _show_npc_dialogue(region_data: Dictionary, npc_data: Dictionary) -> void:
+	if modal != null:
+		return
+	_dialogue_region = region_data
+	_dialogue_npc = npc_data
+	_dialogue_lines = npc_data.conversation
+	_dialogue_index = 0
+	var dialog_panel := _modal_panel(Vector2(920, 500))
+	var layout := HBoxContainer.new()
+	layout.add_theme_constant_override("separation", 26)
+	dialog_panel.add_child(layout)
+	var identity := VBoxContainer.new()
+	identity.custom_minimum_size.x = 285
+	identity.add_theme_constant_override("separation", 9)
+	layout.add_child(identity)
+	_dialogue_portrait = _portrait(int(npc_data.portrait), Vector2(265, 315))
+	identity.add_child(_dialogue_portrait)
+	identity.add_child(_label(String(npc_data.name), 26, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	identity.add_child(_label(String(npc_data.personality).to_upper(), 12, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	var dialogue_reward := EconomyBalance.rematch_reward(int(npc_data.reward)) if SaveService.data.defeated_npcs.has(String(npc_data.id)) else int(npc_data.reward)
+	identity.add_child(_label("RIVAL %d • %s • PRÊMIO %d" % [int(npc_data.rank), String(npc_data.mode_label), dialogue_reward], 13, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var conversation := VBoxContainer.new()
+	conversation.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	conversation.add_theme_constant_override("separation", 14)
+	layout.add_child(conversation)
+	conversation.add_child(_label("CAPÍTULO  •  %s" % String(region_data.story_title), 14, Color(String(region_data.accent))))
+	conversation.add_child(_label("CONVERSA PRÉ-PARTIDA  •  %s" % String(region_data.room).to_upper(), 24, COLOR_TEXT))
+	var bubble := PanelContainer.new()
+	bubble.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var bubble_style := StyleBoxFlat.new()
+	bubble_style.bg_color = Color(COLOR_PANEL_LIGHT, 0.84)
+	bubble_style.border_color = Color(String(region_data.accent), 0.58)
+	bubble_style.set_border_width_all(1)
+	bubble_style.set_corner_radius_all(18)
+	bubble_style.content_margin_left = 24
+	bubble_style.content_margin_right = 24
+	bubble_style.content_margin_top = 22
+	bubble_style.content_margin_bottom = 22
+	bubble.add_theme_stylebox_override("panel", bubble_style)
+	conversation.add_child(bubble)
+	var speech_box := VBoxContainer.new()
+	speech_box.add_theme_constant_override("separation", 13)
+	bubble.add_child(speech_box)
+	_dialogue_speaker_label = _label("", 14, COLOR_GOLD)
+	speech_box.add_child(_dialogue_speaker_label)
+	_dialogue_body_label = _label("", 20, COLOR_TEXT)
+	_dialogue_body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_dialogue_body_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	speech_box.add_child(_dialogue_body_label)
+	_dialogue_progress_label = _label("", 16, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	speech_box.add_child(_dialogue_progress_label)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 10)
+	conversation.add_child(actions)
+	actions.add_child(_button("AGORA NÃO", _close_modal, false))
+	actions.add_child(_button("PULAR DIÁLOGO", _skip_npc_dialogue, false, 170))
+	_dialogue_next_button = _button("CONTINUAR  ›", _advance_npc_dialogue, true, 220)
+	actions.add_child(_dialogue_next_button)
+	_render_npc_dialogue_page()
+
+func _render_npc_dialogue_page() -> void:
+	var line: Dictionary = _dialogue_lines[_dialogue_index]
+	var is_player := String(line.speaker) == "VOCÊ"
+	_dialogue_speaker_label.text = "VOCÊ" if is_player else String(_dialogue_npc.name).to_upper()
+	_dialogue_speaker_label.modulate = COLOR_CYAN if is_player else COLOR_GOLD
+	_dialogue_body_label.text = "“%s”" % String(line.text)
+	_dialogue_body_label.visible_characters = 0
+	_dialogue_portrait.modulate = Color(0.58, 0.66, 0.82, 0.72) if is_player else Color.WHITE
+	var dots := ""
+	for index in range(_dialogue_lines.size()):
+		dots += "●  " if index == _dialogue_index else ("•  " if index < _dialogue_index else "○  ")
+	_dialogue_progress_label.text = dots.strip_edges()
+	_dialogue_next_button.text = "ACEITAR DESAFIO" if _dialogue_index == _dialogue_lines.size() - 1 else "CONTINUAR  ›"
+	if _dialogue_tween != null and _dialogue_tween.is_valid():
+		_dialogue_tween.kill()
+	_dialogue_tween = create_tween()
+	_dialogue_tween.tween_property(_dialogue_body_label, "visible_characters", _dialogue_body_label.text.length(), clampf(_dialogue_body_label.text.length() * 0.018, 0.45, 1.5))
+
+func _advance_npc_dialogue() -> void:
+	if _dialogue_body_label.visible_characters >= 0 and _dialogue_body_label.visible_characters < _dialogue_body_label.text.length():
+		_dialogue_body_label.visible_characters = -1
+		if _dialogue_tween != null and _dialogue_tween.is_valid():
+			_dialogue_tween.kill()
+		return
+	_dialogue_index += 1
+	if _dialogue_index >= _dialogue_lines.size():
+		var region_data := _dialogue_region
+		var npc_data := _dialogue_npc
+		_close_modal()
+		_start_npc_match(region_data, npc_data)
+		return
+	_render_npc_dialogue_page()
+
+func _skip_npc_dialogue() -> void:
+	var region_data := _dialogue_region
+	var npc_data := _dialogue_npc
+	_close_modal()
+	_start_npc_match(region_data, npc_data)
+
+func show_shop(focus_id: String = "") -> void:
+	screen = &"shop"
+	_clear_screen()
+	var focus := GameContent.cue(focus_id if not focus_id.is_empty() else String(SaveService.data.selected_cue))
+	var root_box := VBoxContainer.new()
+	root_box.add_theme_constant_override("separation", 10)
+	safe_root.add_child(root_box)
+	var top := HBoxContainer.new()
+	root_box.add_child(top)
+	top.add_child(_button("‹  MENU", show_main_menu, false, 130))
+	var heading := _label("OFICINA NEON", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(heading)
+	top.add_child(_currency_chip())
+	root_box.add_child(_workshop_tabs(&"cues"))
+	var content := HBoxContainer.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.add_theme_constant_override("separation", 14)
+	root_box.add_child(content)
+	var catalog = TouchScrollContainerScene.new()
+	catalog.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	catalog.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	catalog.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	content.add_child(catalog)
+	var grid := GridContainer.new()
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var viewport_width := get_viewport_rect().size.x
+	grid.columns = 2 if viewport_width < 1050.0 else (3 if viewport_width < 1450.0 else 4)
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 12)
+	catalog.add_child(grid)
+	for cue_data in GameContent.cues():
+		var owned: bool = SaveService.data.unlocked_cues.has(String(cue_data.id))
+		var selected: bool = String(SaveService.data.selected_cue) == String(cue_data.id)
+		var card := _panel()
+		card.custom_minimum_size = Vector2(178, 278)
+		grid.add_child(card)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 5)
+		card.add_child(box)
+		box.add_child(_cue_preview(cue_data, Vector2(145, 78)))
+		box.add_child(_label(String(cue_data.name), 16, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_label(String(cue_data.rarity), 11, Color(String(cue_data.accent)), HORIZONTAL_ALIGNMENT_CENTER))
+		if selected:
+			box.add_child(_label("EQUIPADO", 12, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+		elif owned:
+			box.add_child(_label("ADQUIRIDO", 12, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+		else:
+			box.add_child(_label("%d MOEDAS" % int(cue_data.price), 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_button("VER ATRIBUTOS", Callable(self, "show_shop").bind(String(cue_data.id)), String(cue_data.id) == String(focus.id), 135))
+		if owned and not selected:
+			box.add_child(_button("EQUIPAR TACO", Callable(self, "_equip_cue").bind(String(cue_data.id)), true, 135))
+		elif selected:
+			var using_button := _button("EM USO", func() -> void: return, true, 135)
+			using_button.disabled = true
+			box.add_child(using_button)
+
+	var detail_scroll = TouchScrollContainerScene.new()
+	detail_scroll.custom_minimum_size.x = 330
+	detail_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	content.add_child(detail_scroll)
+	var detail := _panel()
+	detail.custom_minimum_size.x = 310
+	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail_scroll.add_child(detail)
+	var detail_box := VBoxContainer.new()
+	detail_box.add_theme_constant_override("separation", 9)
+	detail.add_child(detail_box)
+	detail_box.add_child(_cue_preview(focus, Vector2(285, 170)))
+	detail_box.add_child(_label(String(focus.name), 26, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	detail_box.add_child(_label(String(focus.rarity), 13, Color(String(focus.accent)), HORIZONTAL_ALIGNMENT_CENTER))
+	detail_box.add_child(_label("COLEÇÃO  %d / %d" % [SaveService.data.unlocked_cues.size(), GameContent.cues().size()], 12, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	var description := _label(String(focus.description), 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	description.custom_minimum_size.y = 78
+	detail_box.add_child(description)
+	detail_box.add_child(_attribute_row("FORÇA", float(focus.power)))
+	detail_box.add_child(_attribute_row("MIRA", float(focus.aim)))
+	detail_box.add_child(_attribute_row("EFEITO", float(focus.spin)))
+	detail_box.add_child(_attribute_row("CONTROLE", float(focus.control)))
+	var focus_owned: bool = SaveService.data.unlocked_cues.has(String(focus.id))
+	var focus_selected: bool = String(SaveService.data.selected_cue) == String(focus.id)
+	if focus_selected:
+		var equipped := _button("TACO EQUIPADO", func() -> void: return, true)
+		equipped.disabled = true
+		detail_box.add_child(equipped)
+	elif focus_owned:
+		detail_box.add_child(_button("EQUIPAR AGORA", Callable(self, "_equip_cue").bind(String(focus.id)), true))
+	else:
+		detail_box.add_child(_button("COMPRAR • %d MOEDAS" % int(focus.price), func() -> void:
+			if SaveService.buy_cue(String(focus.id), int(focus.price)):
+				show_shop(String(focus.id))
+			else:
+				show_not_enough_coins()
+		, true))
+
+func _equip_cue(cue_id: String) -> void:
+	if SaveService.select_cue(cue_id):
+		current_cue = GameContent.cue(cue_id)
+		show_shop(cue_id)
+
+func show_powerup_shop() -> void:
+	screen = &"powerup_shop"
+	_clear_screen()
+	var root_box := VBoxContainer.new()
+	root_box.add_theme_constant_override("separation", 18)
+	safe_root.add_child(root_box)
+	var top := HBoxContainer.new()
+	root_box.add_child(top)
+	top.add_child(_button("‹  MENU", show_main_menu, false, 130))
+	var heading := _label("OFICINA NEON", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(heading)
+	top.add_child(_currency_chip())
+	root_box.add_child(_workshop_tabs(&"powerups"))
+	var copy := _label("Compre consumíveis táticos e leve-os para qualquer duelo. Cada unidade é usada uma vez.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	copy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root_box.add_child(copy)
+	var cards := HBoxContainer.new()
+	cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cards.alignment = BoxContainer.ALIGNMENT_CENTER
+	cards.add_theme_constant_override("separation", 20)
+	root_box.add_child(cards)
+	for powerup in GameContent.POWERUPS:
+		var card := _panel()
+		card.custom_minimum_size = Vector2(290, 360)
+		cards.add_child(card)
+		var box := VBoxContainer.new()
+		box.alignment = BoxContainer.ALIGNMENT_CENTER
+		box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		box.add_theme_constant_override("separation", 14)
+		card.add_child(box)
+		box.add_child(_label(String(powerup.icon), 66, Color(String(powerup.color)), HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_label(String(powerup.name), 22, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+		var description := _label(String(powerup.description), 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+		description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		description.custom_minimum_size.y = 72
+		box.add_child(description)
+		box.add_child(_label("NO ESTOQUE  %d" % SaveService.powerup_count(String(powerup.id)), 14, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_button("COMPRAR • %d MOEDAS" % int(powerup.price), Callable(self, "_buy_powerup").bind(String(powerup.id), int(powerup.price)), true, 230))
+
+func _buy_powerup(powerup_id: String, price: int) -> void:
+	if SaveService.buy_powerup(powerup_id, price):
+		show_powerup_shop()
+	else:
+		show_not_enough_coins()
+
+func _workshop_tabs(active_tab: StringName) -> HBoxContainer:
+	var tabs := HBoxContainer.new()
+	tabs.alignment = BoxContainer.ALIGNMENT_CENTER
+	tabs.add_theme_constant_override("separation", 10)
+	var cue_tab := _button("TACOS  •  %d" % GameContent.cues().size(), show_shop, active_tab == &"cues", 245)
+	var powerup_tab := _button("POWER-UPS  •  %d" % GameContent.POWERUPS.size(), show_powerup_shop, active_tab == &"powerups", 245)
+	cue_tab.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	powerup_tab.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	tabs.add_child(cue_tab)
+	tabs.add_child(powerup_tab)
+	return tabs
+
+func show_not_enough_coins() -> void:
+	var dialog := _modal_panel(Vector2(430, 250))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 18)
+	dialog.add_child(box)
+	box.add_child(_label("MOEDAS INSUFICIENTES", 24, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("Vença rivais ou visite a loja para ganhar moedas.", 16, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_button("ABRIR LOJA DE MOEDAS", func() -> void: _close_modal(); show_coin_store(), true))
+	box.add_child(_button("ENTENDI", _close_modal, true))
+
+func show_match() -> void:
+	screen = &"match"
+	_clear_screen()
+	game = PoolSimulationScene.new()
+	game.name = "PoolSimulation"
+	var simulation_mode: StringName = current_mode if current_mode in [&"practice", &"eight_ball", &"nine_ball", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade"] else &"eight_ball"
+	game.configure_mode(simulation_mode)
+	if current_mode == &"lan_versus":
+		game.configure_lan(LanMultiplayer.local_player, LanMultiplayer.is_host)
+	current_cue = GameContent.cue(String(SaveService.data.selected_cue))
+	game.configure_content(current_cue, current_region)
+	game.configure_ai_quality(&"high")
+	game.configure_rival(String(current_npc.name), _rival_difficulty_for_match(), current_npc.get("personality", &"strategic"))
+	add_child(game)
+	move_child(game, 4)
+	game.status_changed.connect(_on_status_changed)
+	game.turn_changed.connect(_on_turn_changed)
+	game.match_finished.connect(_on_match_finished)
+	game.motion_changed.connect(_on_motion_changed)
+	game.pull_changed.connect(_on_pull_changed)
+	game.mode_stats_changed.connect(_on_mode_stats_changed)
+	game.point_race_changed.connect(_on_point_race_changed)
+	game.group_assigned.connect(_on_group_assigned)
+	game.ball_in_hand_changed.connect(_on_ball_in_hand_changed)
+	if current_mode == &"lan_versus":
+		game.lan_shot_requested.connect(LanMultiplayer.send_shot)
+		game.lan_cue_placement_requested.connect(LanMultiplayer.send_cue_placement)
+		game.network_state_ready.connect(LanMultiplayer.send_state)
+
+	var overlay := VBoxContainer.new()
+	overlay.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	overlay.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	overlay.mouse_filter = Control.MOUSE_FILTER_PASS
+	overlay.add_theme_constant_override("separation", 8)
+	safe_root.add_child(overlay)
+	var compact := _is_compact_layout()
+	var top := HBoxContainer.new()
+	top.custom_minimum_size.y = 68 if current_mode == &"mode_61" else (52 if compact else 60)
+	top.add_theme_constant_override("separation", 8 if compact else 15)
+	overlay.add_child(top)
+	var player_panel := _panel()
+	player_panel.custom_minimum_size.x = 140 if compact else 210
+	top.add_child(player_panel)
+	var player_box := HBoxContainer.new()
+	player_box.add_theme_constant_override("separation", 10)
+	player_panel.add_child(player_box)
+	turn_label = _label(tr(&"player_you"), 20, COLOR_CYAN)
+	player_box.add_child(turn_label)
+	group_label = _label(tr(&"group_open"), 16, COLOR_MUTED)
+	group_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	group_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	player_box.add_child(group_label)
+	var rival_portrait := _portrait(int(current_npc.portrait), Vector2(48, 48))
+	rival_portrait.visible = not compact
+	top.add_child(rival_portrait)
+	var rival_info := VBoxContainer.new()
+	rival_info.custom_minimum_size.x = 118 if compact else 170
+	top.add_child(rival_info)
+	var opponent_name := ("CONVIDADO" if LanMultiplayer.is_host else "ANFITRIÃO") if current_mode == &"lan_versus" else String(current_npc.name)
+	rival_info.add_child(_label(opponent_name, 17, COLOR_GOLD))
+	var active_difficulty_label := _match_difficulty_label(game.ai_difficulty).to_upper()
+	var opponent_subtitle := "TORNEIO • %s • IA %s" % [TournamentManager.stage_label(String(TournamentManager.state.get("current_stage", "groups"))), active_difficulty_label] if tournament_match_active else ("VERSUS • CONEXÃO DIRETA" if current_mode == &"lan_versus" else (("MODO HISTÓRIA • %s • IA %s" % [String(current_npc.mode_label).to_upper(), active_difficulty_label]) if story_match_active else (("%s • IA %s" % [_current_mode_name(), active_difficulty_label]) if _is_special_mode() else (("PARTIDA RÁPIDA • IA %s" % active_difficulty_label) if _selected_difficulty_active else String(current_region.difficulty_label)))))
+	var opponent_subtitle_label := _label(opponent_subtitle, 12, COLOR_MUTED)
+	opponent_subtitle_label.visible = not compact
+	rival_info.add_child(opponent_subtitle_label)
+	var match_center := VBoxContainer.new()
+	match_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	match_center.alignment = BoxContainer.ALIGNMENT_CENTER
+	match_center.add_theme_constant_override("separation", 0)
+	top.add_child(match_center)
+	status_label = _label(tr(&"status_your_turn"), 18, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	status_label.visible = current_mode != &"mode_61"
+	match_center.add_child(status_label)
+	mode_stats_label = _label(game.get_mode_summary(), 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	mode_stats_label.visible = _is_special_mode() and current_mode != &"mode_61"
+	match_center.add_child(mode_stats_label)
+	if current_mode == &"mode_61":
+		player_panel.visible = false
+		rival_portrait.visible = false
+		rival_info.visible = false
+		mode_61_hud = Mode61HUD.new()
+		mode_61_hud.configure("JOGADOR", opponent_name.to_upper(), game.point_rules.target_score)
+		match_center.add_child(mode_61_hud)
+	var pause_button := _button("Ⅱ", show_pause, false, 64)
+	pause_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	top.add_child(pause_button)
+
+	var play_row := HBoxContainer.new()
+	play_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	play_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	play_row.add_theme_constant_override("separation", 8)
+	overlay.add_child(play_row)
+	ball_drawer = PocketedBallDrawer.new()
+	ball_drawer.custom_minimum_size = Vector2(58 if compact else 76, 120)
+	play_row.add_child(ball_drawer)
+	game.ball_pocketed.connect(ball_drawer.add_ball)
+	game.ball_respotted.connect(ball_drawer.remove_ball)
+	_match_table_slot = Control.new()
+	_match_table_slot.name = "TablePlayArea"
+	_match_table_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_match_table_slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_match_table_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	play_row.add_child(_match_table_slot)
+	_sync_match_play_area.call_deferred()
+
+	var bottom_panel := _panel()
+	overlay.add_child(bottom_panel)
+	var bottom := HBoxContainer.new()
+	bottom.add_theme_constant_override("separation", 8 if compact else 14)
+	bottom_panel.add_child(bottom)
+	var aim_hint := _label("MOUSE/TOQUE: ARRASTE PARA MIRAR", 15, COLOR_CYAN)
+	aim_hint.visible = not compact
+	bottom.add_child(aim_hint)
+	pull_label = _label("PUXE O TACO E SOLTE PARA TACAR", 14 if compact else 17, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	pull_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom.add_child(pull_label)
+	var aim_controls := HBoxContainer.new()
+	aim_controls.add_theme_constant_override("separation", 6)
+	bottom.add_child(aim_controls)
+	aim_left_button = _button("◀", Callable(self, "_adjust_player_aim").bind(-1), false, 56)
+	aim_left_button.tooltip_text = "Ajustar a linha de direção para a esquerda"
+	aim_left_button.accessibility_name = "Mira para a esquerda"
+	aim_controls.add_child(aim_left_button)
+	aim_right_button = _button("▶", Callable(self, "_adjust_player_aim").bind(1), false, 56)
+	aim_right_button.tooltip_text = "Ajustar a linha de direção para a direita"
+	aim_right_button.accessibility_name = "Mira para a direita"
+	aim_controls.add_child(aim_right_button)
+	powerup_button = _button("⚡" if compact else "⚡  %d" % _powerup_total(), show_match_powerups, false, 58 if compact else 90)
+	powerup_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	powerup_button.tooltip_text = "Abrir inventário de power-ups"
+	powerup_button.visible = current_mode != &"lan_versus" and not (story_match_active and _editor_story_unlock_all)
+	bottom.add_child(powerup_button)
+	spin_button = _button("●", show_spin_selector, false, 64)
+	spin_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	spin_button.add_theme_font_size_override("font_size", 32)
+	spin_button.add_theme_color_override("font_color", Color.WHITE)
+	spin_button.tooltip_text = "Escolher topspin, backspin ou efeito lateral"
+	spin_button.accessibility_name = "Efeito da bola branca"
+	bottom.add_child(spin_button)
+	var launch_args := OS.get_cmdline_args() + OS.get_cmdline_user_args()
+	var automated_preview := (
+		launch_args.has("pc-input-smoke") or launch_args.has("--pc-input-smoke")
+		or launch_args.has("special-rival-smoke") or launch_args.has("--special-rival-smoke")
+		or launch_args.has("mode61-smoke") or launch_args.has("--mode61-smoke")
+		or launch_args.has("visual-test-match") or launch_args.has("--visual-test-match")
+		or launch_args.has("visual-test-mode61") or launch_args.has("--visual-test-mode61")
+		or launch_args.has("visual-test-special") or launch_args.has("--visual-test-special")
+		or launch_args.has("visual-test-drawer") or launch_args.has("--visual-test-drawer")
+		or launch_args.has("watch-spin-test") or launch_args.has("--watch-spin-test")
+		or launch_args.has("watch-cue-attributes") or launch_args.has("--watch-cue-attributes")
+	)
+	var editor_story_test := story_match_active and _editor_story_unlock_all
+	if current_mode == &"mode_61" and not bool(SaveService.data.get("mode_61_tutorial_complete", false)) and not automated_preview and not editor_story_test:
+		show_mode_61_tutorial.call_deferred()
+	elif current_mode != &"lan_versus" and not bool(SaveService.data.tutorial_complete) and not automated_preview and not editor_story_test:
+		show_controls_tutorial.call_deferred()
+	if mode_61_hud != null:
+		mode_61_hud.update_scores(game.point_rules.scores.duplicate(), game.point_rules.current_player, -1, 0, [], "PRIMEIRO A 61 VENCE", false)
+
+func _powerup_total() -> int:
+	var total := 0
+	for powerup in GameContent.POWERUPS:
+		total += SaveService.powerup_count(String(powerup.id))
+	return total
+
+func show_match_powerups() -> void:
+	if game == null or modal != null:
+		return
+	var dialog := _modal_panel(Vector2(620, 450))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	dialog.add_child(box)
+	box.add_child(_label("POWER-UPS DA PARTIDA", 27, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("Escolha um consumível. Ele será removido do estoque somente ao ativar.", 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	for powerup in GameContent.POWERUPS:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		box.add_child(row)
+		row.add_child(_label(String(powerup.icon), 34, Color(String(powerup.color)), HORIZONTAL_ALIGNMENT_CENTER))
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		info.add_child(_label(String(powerup.name), 17, COLOR_TEXT))
+		info.add_child(_label("%s  •  ESTOQUE: %d" % [String(powerup.description), SaveService.powerup_count(String(powerup.id))], 12, COLOR_MUTED))
+		var use_button := _button("USAR", Callable(self, "_use_match_powerup").bind(String(powerup.id)), true, 105)
+		use_button.disabled = SaveService.powerup_count(String(powerup.id)) <= 0
+		row.add_child(use_button)
+	box.add_child(_button("FECHAR", _close_modal, false))
+
+func _use_match_powerup(powerup_id: String) -> void:
+	if game == null or SaveService.powerup_count(powerup_id) <= 0:
+		return
+	if game.activate_powerup(powerup_id) and SaveService.consume_powerup(powerup_id):
+		_close_modal()
+		if powerup_button != null and is_instance_valid(powerup_button):
+			powerup_button.text = "⚡  %d" % _powerup_total()
+
+func show_controls_tutorial() -> void:
+	if modal != null or game == null:
+		return
+	game.paused = true
+	var tutorial := _modal_panel(Vector2(640, 430))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	tutorial.add_child(box)
+	box.add_child(_label("CONTROLE DIRETO DO TACO", 28, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("MOUSE NO PC  •  TOUCH NO CELULAR", 13, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	var steps := [
+		["01", "MIRAR", "Arraste em qualquer área livre da mesa para girar a linha de mira."],
+		["02", "CARREGAR", "Clique ou toque no taco atrás da bola branca e puxe para trás."],
+		["03", "TACAR", "Solte o mouse ou o dedo. A distância puxada define a força."],
+	]
+	for step_data in steps:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 14)
+		box.add_child(row)
+		row.add_child(_label(String(step_data[0]), 23, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		var step_copy := _label("%s\n%s" % [String(step_data[1]), String(step_data[2])], 14, COLOR_TEXT)
+		step_copy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		step_copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(step_copy)
+	box.add_child(_button("ENTENDI • COMEÇAR", func() -> void:
+		SaveService.data.tutorial_complete = true
+		SaveService.save_now()
+		_close_modal()
+		if game != null:
+			game.paused = false
+	, true))
+
+func show_mode_61_tutorial() -> void:
+	if modal != null or game == null:
+		return
+	game.paused = true
+	var tutorial := _modal_panel(Vector2(520, 360))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 18)
+	tutorial.add_child(box)
+	box.add_child(_label("MODO 61", 32, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("Cada bola vale seu número.\n\nEncaçape bolas para somar pontos.\n\nPrimeiro a chegar a 61 vence.", 18, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_button("ENTENDI", func() -> void:
+		SaveService.data.mode_61_tutorial_complete = true
+		SaveService.save_now()
+		_close_modal()
+		if game != null:
+			game.paused = false
+	, true))
+
+func _on_status_changed(key: String) -> void:
+	if current_mode == &"mode_61" and mode_61_hud != null:
+		mode_61_hud.set_status(tr(key))
+	if status_label != null:
+		status_label.text = tr(key)
+
+func _on_turn_changed(player: int, group_key: StringName) -> void:
+	if turn_label == null:
+		return
+	var local_turn := player == (game.local_player if current_mode == &"lan_versus" and game != null else 0)
+	turn_label.text = tr(&"player_you") if local_turn else tr(&"player_rival")
+	turn_label.modulate = COLOR_CYAN if local_turn else COLOR_GOLD
+	if current_mode == &"mode_61" and mode_61_hud != null and game != null:
+		mode_61_hud.update_scores(game.point_rules.scores.duplicate(), game.point_rules.current_player, -1, 0, [], "", true)
+	var local_group := game.rules.group_label(game.local_player) if current_mode == &"lan_versus" and game != null else group_key
+	group_label.text = tr(local_group)
+	if spin_button != null and is_instance_valid(spin_button):
+		spin_button.disabled = not local_turn or (game != null and game.ball_in_hand)
+
+func _on_group_assigned(player: int, group_key: StringName) -> void:
+	var local_index := game.local_player if current_mode == &"lan_versus" and game != null else 0
+	if player != local_index:
+		return
+	var group_name := "LISAS" if group_key == &"group_solids" else "LISTRADAS"
+	if status_label != null:
+		status_label.text = "SEU GRUPO: %s • ATÉ O FIM DA PARTIDA" % group_name
+	_show_group_notice(group_name)
+
+func _show_group_notice(group_name: String) -> void:
+	if _group_notice != null and is_instance_valid(_group_notice):
+		_group_notice.queue_free()
+	_group_notice = Control.new()
+	_group_notice.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_group_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_group_notice)
+	var panel := _panel()
+	panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	panel.position = Vector2(-235, 86)
+	panel.size = Vector2(470, 112)
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_group_notice.add_child(panel)
+	var box := VBoxContainer.new()
+	panel.add_child(box)
+	box.add_child(_label("GRUPO DEFINIDO", 14, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("VOCÊ JOGA COM AS %s" % group_name, 28, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("Esse grupo permanece até o fim da partida.", 13, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	panel.modulate = Color(1, 1, 1, 0)
+	panel.position.y -= 18.0
+	var tween := create_tween()
+	tween.tween_property(panel, "modulate", Color.WHITE, 0.2)
+	tween.parallel().tween_property(panel, "position:y", 86.0, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.tween_interval(2.8)
+	tween.tween_property(panel, "modulate", Color(1, 1, 1, 0), 0.35)
+	tween.tween_callback(_group_notice.queue_free)
+
+func _on_motion_changed(moving: bool) -> void:
+	if pull_label != null:
+		pull_label.text = "BOLAS EM MOVIMENTO…" if moving else "PUXE O TACO E SOLTE PARA TACAR"
+		pull_label.modulate = COLOR_MUTED if moving else COLOR_TEXT
+	if spin_button != null and is_instance_valid(spin_button):
+		spin_button.disabled = moving
+	if aim_left_button != null and is_instance_valid(aim_left_button):
+		aim_left_button.disabled = moving
+	if aim_right_button != null and is_instance_valid(aim_right_button):
+		aim_right_button.disabled = moving
+
+func _on_ball_in_hand_changed(active: bool) -> void:
+	if pull_label != null and is_instance_valid(pull_label):
+		pull_label.text = "BOLA NA MÃO • ARRASTE A BRANCA E SOLTE" if active else "PUXE O TACO E SOLTE PARA TACAR"
+		pull_label.modulate = COLOR_CYAN if active else COLOR_TEXT
+	if spin_button != null and is_instance_valid(spin_button):
+		spin_button.disabled = active
+	if aim_left_button != null and is_instance_valid(aim_left_button):
+		aim_left_button.disabled = active
+	if aim_right_button != null and is_instance_valid(aim_right_button):
+		aim_right_button.disabled = active
+
+func _on_pull_changed(value: float) -> void:
+	if pull_label != null and value > 0.01:
+		pull_label.text = "FORÇA  %d%%  •  SOLTE PARA TACAR" % roundi(value * 100.0)
+
+func _on_mode_stats_changed(summary: String) -> void:
+	if mode_stats_label != null:
+		mode_stats_label.text = summary
+
+func _on_point_race_changed(scores: Array[int], current_player: int, scoring_player: int, shot_gain: int, shot_balls: Array[int], message: String) -> void:
+	if mode_61_hud != null and is_instance_valid(mode_61_hud):
+		mode_61_hud.update_scores(scores, current_player, scoring_player, shot_gain, shot_balls, message, true)
+
+func _adjust_player_aim(direction: int) -> void:
+	if game != null:
+		game.adjust_aim(game.player_aim_step() * float(direction))
+
+func _sync_match_play_area(force: bool = false) -> void:
+	if screen != &"match" or game == null or _match_table_slot == null or not is_instance_valid(_match_table_slot):
+		return
+	var area := _match_table_slot.get_global_rect()
+	if area.size.x > 1.0 and area.size.y > 1.0 and (force or not _match_play_area.is_equal_approx(area)):
+		_match_play_area = area
+		game.set_play_area(area)
+
+func show_spin_selector() -> void:
+	if modal != null or game == null or game.controls_locked or game.paused or game.ball_in_hand:
+		return
+	var dialog := _modal_panel(Vector2(520, 420))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	dialog.add_child(box)
+	box.add_child(_label("ONDE O TACO ATINGE A BRANCA?", 24, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("Arraste o ponto: alto = topspin • baixo = backspin", 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	var spin_pad := SpinPad.new()
+	spin_pad.set_value(game.selected_spin)
+	spin_pad.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	box.add_child(spin_pad)
+	var actions := HBoxContainer.new()
+	box.add_child(actions)
+	actions.add_child(_button(tr(&"center"), func() -> void: spin_pad.set_value(Vector2.ZERO)))
+	actions.add_child(_button(tr(&"confirm"), func() -> void: game.set_spin(spin_pad.value); _close_modal(), true))
+
+func show_pause() -> void:
+	if screen != &"match" or modal != null:
+		return
+	game.cancel_pointer_control()
+	game.paused = current_mode != &"lan_versus"
+	var dialog := _modal_panel(Vector2(420, 390))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	dialog.add_child(box)
+	box.add_child(_label(tr(&"paused"), 32, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_button(tr(&"resume"), _resume_match, true))
+	if current_mode != &"lan_versus":
+		box.add_child(_button(tr(&"restart"), _restart_match))
+		box.add_child(_button(tr(&"settings"), func() -> void: _close_modal(); show_settings()))
+	box.add_child(_button(tr(&"main_menu"), _return_to_menu))
+
+func _resume_match() -> void:
+	_close_modal()
+	if game != null:
+		game.paused = false
+
+func _restart_match() -> void:
+	_close_modal()
+	if game != null:
+		game.paused = false
+		game.new_match()
+		if ball_drawer != null:
+			ball_drawer.clear_balls()
+
+func _return_to_menu() -> void:
+	if current_mode == &"lan_versus" or LanMultiplayer.active:
+		LanMultiplayer.disconnect_session()
+	SaveService.save_now()
+	story_match_active = false
+	tournament_match_active = false
+	show_main_menu()
+
+func _on_match_finished(player_won: bool, pocketed_count: int) -> void:
+	if tournament_match_active:
+		_finish_tournament_match(player_won, pocketed_count)
+		return
+	var editor_story_test := story_match_active and _editor_story_unlock_all
+	var already_defeated: bool = bool(SaveService.data.defeated_npcs.has(String(current_npc.id)))
+	var first_story_victory: bool = story_match_active and player_won and not already_defeated and not editor_story_test
+	var district_completed_now: bool = first_story_victory and int(current_npc.rank) == 10
+	var reward := 0
+	if current_mode not in [&"practice", &"lan_versus"] and not editor_story_test and player_won:
+		if story_match_active:
+			reward = int(current_npc.reward) if not already_defeated else EconomyBalance.rematch_reward(int(current_npc.reward))
+			if district_completed_now:
+				reward += int(current_region.completion_bonus)
+		elif _is_special_mode():
+			reward = _special_mode_reward()
+		else:
+			reward = EconomyBalance.quick_match_reward(_rival_difficulty_for_match())
+	if editor_story_test:
+		pass
+	elif story_match_active:
+		SaveService.record_match(player_won, pocketed_count, reward)
+		if first_story_victory:
+			SaveService.data.defeated_npcs.append(String(current_npc.id))
+			SaveService.save_now()
+	elif _is_special_mode():
+		SaveService.record_challenge(player_won, pocketed_count, reward)
+	elif current_mode not in [&"practice", &"lan_versus"]:
+		SaveService.record_match(player_won, pocketed_count, reward)
+	var dialog := _modal_panel(Vector2(560, 490) if story_match_active or current_mode == &"mode_61" else Vector2(470, 360))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	dialog.add_child(box)
+	var result_title := "VITÓRIA DE TESTE" if player_won and editor_story_test else ("DERROTA DE TESTE" if editor_story_test else ("DISTRITO CONCLUÍDO" if district_completed_now else (tr(&"victory") if player_won else tr(&"defeat"))))
+	box.add_child(_label(result_title, 38, COLOR_GOLD if player_won else COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	var result_text := String(current_npc.win if player_won else current_npc.loss) if story_match_active else (("Você venceu o duelo na rede local!" if player_won else "O outro jogador venceu o duelo.") if current_mode == &"lan_versus" else (("Você venceu o Modo 61!" if player_won else "%s venceu o Modo 61." % String(current_npc.name)) if current_mode == &"mode_61" else (("Objetivo cumprido. Recompensa do desafio recebida!" if player_won else "Objetivo não concluído. Ajuste a estratégia e tente novamente.") if _is_special_mode() else String(current_npc.win if player_won else current_npc.loss))))
+	var story_line := _label(result_text, 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	story_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(story_line)
+	var earned_coins := EconomyBalance.earned_coins(player_won, pocketed_count, reward)
+	var score_text := "SESSÃO DO EDITOR • moedas e progresso não foram salvos" if editor_story_test else ("Partida amistosa • sem gasto ou recompensa de moedas" if current_mode == &"lan_versus" else "Bolas: %d   •   Moedas: +%d" % [pocketed_count, earned_coins])
+	var point_detail_text := ""
+	if current_mode == &"mode_61" and game != null:
+		var point_result: Dictionary = game.get_point_race_result()
+		var scores: Array = point_result.get("scores", [0, 0])
+		var runs: Array = point_result.get("largest_runs", [0, 0])
+		var pocketed: Array = point_result.get("pocketed_counts", [0, 0])
+		var elapsed_seconds: int = roundi(float(point_result.get("elapsed_seconds", 0.0)))
+		var elapsed_minutes := floori(float(elapsed_seconds) / 60.0)
+		score_text = "%d  ×  %d   •   META %d" % [int(scores[0]), int(scores[1]), int(point_result.get("target", 61))]
+		point_detail_text = ("Bolas encaçapadas: %d × %d   •   Maior sequência: %d × %d\nDuração: %02d:%02d   •   SESSÃO SEM SAVE" % [int(pocketed[0]), int(pocketed[1]), int(runs[0]), int(runs[1]), elapsed_minutes, elapsed_seconds % 60]) if editor_story_test else ("Bolas encaçapadas: %d × %d   •   Maior sequência: %d × %d\nDuração: %02d:%02d   •   Moedas: +%d" % [int(pocketed[0]), int(pocketed[1]), int(runs[0]), int(runs[1]), elapsed_minutes, elapsed_seconds % 60, earned_coins])
+	box.add_child(_label(score_text, 19, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	if not point_detail_text.is_empty():
+		box.add_child(_label(point_detail_text, 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	if story_match_active:
+		box.add_child(_button("CONTINUAR HISTÓRIA" if player_won else "TENTAR NOVAMENTE", _continue_story_after_match if player_won else _restart_match, true))
+	elif current_mode != &"lan_versus":
+		box.add_child(_button(tr(&"play_again"), _restart_match, true))
+	box.add_child(_button(tr(&"main_menu"), _return_to_menu))
+
+func _continue_story_after_match() -> void:
+	_close_modal()
+	if GameContent.is_region_completed(current_region, SaveService.data.defeated_npcs):
+		var following_region := GameContent.next_region(current_region)
+		if not following_region.is_empty():
+			current_region = following_region
+			SaveService.data.selected_region = String(following_region.id)
+			SaveService.save_now()
+			show_region_story(following_region)
+			return
+	show_region_story(current_region)
+
+func _is_special_mode() -> bool:
+	return current_mode in [&"nine_ball", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade"]
+
+func _current_mode_name() -> String:
+	for mode_data in SPECIAL_MODES:
+		if mode_data.id == current_mode:
+			return String(mode_data.name)
+	return "PARTIDA"
+
+func _special_mode_reward() -> int:
+	for mode_data in SPECIAL_MODES:
+		if mode_data.id == current_mode:
+			return int(mode_data.reward)
+	return 0
+
+func _pick_random_npc(region_data: Dictionary) -> Dictionary:
+	var candidates := GameContent.npcs_for_region(String(region_data.id))
+	if candidates.is_empty():
+		return GameContent.npc("n00")
+	var pool := candidates.filter(func(npc_data: Dictionary) -> bool: return String(npc_data.id) != _last_random_npc_id)
+	if pool.is_empty():
+		pool = candidates
+	var picked: Dictionary = pool[randi() % pool.size()]
+	_last_random_npc_id = String(picked.id)
+	return picked
+
+func show_coin_store() -> void:
+	screen = &"coin_store"
+	_clear_screen()
+	var root_box := VBoxContainer.new()
+	root_box.add_theme_constant_override("separation", 14)
+	safe_root.add_child(root_box)
+	var top := HBoxContainer.new()
+	root_box.add_child(top)
+	top.add_child(_button("‹  VOLTAR", show_main_menu, false, 140))
+	var heading := _label("COFRE DE MOEDAS", 32, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(heading)
+	top.add_child(_currency_chip(false))
+	root_box.add_child(_label("Pacotes consumíveis vendidos pela Google Play • preço final localizado na sua conta", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	var content := HBoxContainer.new()
+	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.alignment = BoxContainer.ALIGNMENT_CENTER
+	content.add_theme_constant_override("separation", 16)
+	root_box.add_child(content)
+	for product in MonetizationService.PRODUCTS:
+		var card := _panel()
+		card.custom_minimum_size = Vector2(205, 300)
+		content.add_child(card)
+		var box := VBoxContainer.new()
+		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		box.alignment = BoxContainer.ALIGNMENT_CENTER
+		box.add_theme_constant_override("separation", 12)
+		card.add_child(box)
+		var icon := CoinIcon.new()
+		icon.custom_minimum_size = Vector2(70, 70)
+		box.add_child(icon)
+		box.add_child(_label(String(product.label), 21, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_label("Pacote consumível", 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_label(MonetizationService.product_price(String(product.id)), 18, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+		var buy_text := "COMPRAR" if MonetizationService.purchase_enabled(String(product.id)) else ("CARREGANDO" if MonetizationService.billing_available() else "ANDROID")
+		var buy := _button(buy_text, Callable(MonetizationService, "purchase").bind(String(product.id)), true, 180)
+		buy.disabled = not MonetizationService.purchase_enabled(String(product.id))
+		buy.tooltip_text = "O preço final e localizado vem da Google Play."
+		box.add_child(buy)
+	var reward_card := _panel()
+	reward_card.custom_minimum_size = Vector2(260, 300)
+	content.add_child(reward_card)
+	var reward_box := VBoxContainer.new()
+	reward_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	reward_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	reward_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	reward_box.add_theme_constant_override("separation", 12)
+	reward_card.add_child(reward_box)
+	reward_box.add_child(_label("RECOMPENSA", 14, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	reward_box.add_child(_label("+%d MOEDAS" % MonetizationService.REWARDED_COINS, 25, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var reward_copy := "Assista ao anúncio completo para receber a recompensa. Nenhuma moeda é concedida sem confirmação do anúncio."
+	var reward_description := _label(reward_copy, 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	reward_description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	reward_box.add_child(reward_description)
+	var reward_button := _button("ASSISTIR ANÚNCIO", MonetizationService.show_rewarded_ad, true, 210)
+	reward_button.disabled = not MonetizationService.rewarded_available()
+	reward_box.add_child(reward_button)
+	var environment_note := _label("COMPRAS REAIS: Google Play Billing no Android • concessão somente após compra validada", 13, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER)
+	root_box.add_child(environment_note)
+	environment_note.text = MonetizationService.store_status()
+	var restore_button := _button("RESTAURAR COMPRAS PENDENTES", MonetizationService.restore_purchases, false, 260)
+	restore_button.disabled = not MonetizationService.purchase_enabled()
+	root_box.add_child(restore_button)
+
+func _on_store_updated() -> void:
+	if screen == &"coin_store" and modal == null:
+		show_coin_store()
+
+func _on_purchase_completed(_product_id: String, coins: int) -> void:
+	_on_monetization_message("Compra validada: +%d moedas." % coins)
+
+func _on_reward_completed(coins: int) -> void:
+	_on_monetization_message("Recompensa recebida: +%d moedas." % coins)
+
+func _on_monetization_message(message: String) -> void:
+	if not is_inside_tree():
+		return
+	if screen == &"coin_store":
+		show_coin_store()
+	var dialog := _modal_panel(Vector2(480, 250))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 18)
+	dialog.add_child(box)
+	box.add_child(_label("COFRE DE MOEDAS", 25, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var copy := _label(message, 15, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	copy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(copy)
+	box.add_child(_button("CONTINUAR", _close_modal, true))
+
+func show_settings() -> void:
+	if modal != null:
+		return
+	var was_playing := screen == &"match" and game != null
+	if was_playing:
+		game.paused = true
+	var dialog := _modal_panel(Vector2(600, 650) if _editor_admin_available() else Vector2(600, 550))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	dialog.add_child(box)
+	box.add_child(_label(tr(&"settings"), 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	var language := _option_row(box, &"language", ["Português", "English", "Español"], ["pt_BR", "en", "es"], String(SaveService.data.settings.language))
+	var scheme := _option_row(box, &"control_scheme", [tr(&"simplified"), tr(&"advanced")], ["simplified", "advanced"], String(SaveService.data.settings.control_scheme))
+	var vibration := _option_row(box, &"vibration", [tr(&"reduced"), tr(&"enabled"), tr(&"disabled")], ["reduced", "on", "off"], String(SaveService.data.settings.vibration))
+	var aim := CheckButton.new()
+	aim.text = tr(&"aim_assist")
+	aim.button_pressed = bool(SaveService.data.settings.aim_assist)
+	aim.custom_minimum_size.y = 48
+	box.add_child(aim)
+	if _editor_admin_available():
+		var admin_panel := _panel()
+		box.add_child(admin_panel)
+		var admin_box := VBoxContainer.new()
+		admin_box.add_theme_constant_override("separation", 7)
+		admin_panel.add_child(admin_box)
+		admin_box.add_child(_label("FERRAMENTAS DO EDITOR", 15, COLOR_GOLD))
+		admin_box.add_child(_label("Libera temporariamente os distritos sem alterar moedas, vitórias ou o save.", 12, COLOR_MUTED))
+		var admin_row := HBoxContainer.new()
+		admin_row.add_theme_constant_override("separation", 8)
+		admin_box.add_child(admin_row)
+		var admin_code := LineEdit.new()
+		admin_code.placeholder_text = "Código administrativo"
+		admin_code.secret = true
+		admin_code.custom_minimum_size = Vector2(0, 50)
+		admin_code.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		admin_code.add_theme_font_size_override("font_size", 17)
+		admin_row.add_child(admin_code)
+		var admin_feedback := _label("Disponível somente ao executar pelo editor Godot.", 12, COLOR_CYAN)
+		admin_box.add_child(admin_feedback)
+		var unlock_action := func() -> void:
+			_apply_editor_admin_code(admin_code.text, admin_feedback)
+		var admin_button := _button("DESBLOQUEAR", unlock_action, true, 155)
+		admin_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+		admin_row.add_child(admin_button)
+		admin_code.text_submitted.connect(func(_value: String) -> void: unlock_action.call())
+	var save_action := func() -> void:
+		SaveService.data.settings.language = String(language.get_meta("selected_value", "pt_BR"))
+		SaveService.data.settings.control_scheme = String(scheme.get_meta("selected_value", "simplified"))
+		SaveService.data.settings.vibration = String(vibration.get_meta("selected_value", "reduced"))
+		SaveService.data.settings.ai_quality = "high"
+		SaveService.data.settings.aim_assist = aim.button_pressed
+		TranslationServer.set_locale(String(SaveService.data.settings.language))
+		SaveService.save_now()
+		_close_modal()
+		if was_playing and game != null:
+			game.paused = false
+	box.add_child(_button(tr(&"save_close"), save_action, true))
+
+func _editor_admin_available() -> bool:
+	return Engine.is_editor_hint() or OS.has_feature("editor")
+
+func _is_story_region_unlocked(region_data: Dictionary) -> bool:
+	return _editor_story_unlock_all or GameContent.is_region_unlocked(region_data, SaveService.data.defeated_npcs)
+
+func _apply_editor_admin_code(code: String, feedback: Label = null) -> bool:
+	if not _editor_admin_available():
+		return false
+	if code.strip_edges().to_upper() != EDITOR_ADMIN_UNLOCK_CODE:
+		if feedback != null and is_instance_valid(feedback):
+			feedback.text = "Código inválido. Nenhum progresso foi alterado."
+			feedback.modulate = Color("#ff7b82")
+		return false
+	_editor_story_unlock_all = true
+	if feedback != null and is_instance_valid(feedback):
+		feedback.text = "6 distritos liberados nesta sessão. O save continua intacto."
+		feedback.modulate = COLOR_CYAN
+	return true
+
+func show_credits() -> void:
+	var dialog := _modal_panel(Vector2(560, 390))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	dialog.add_child(box)
+	box.add_child(_label(tr(&"credits"), 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	var body := _label(tr(&"credits_body"), 18, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(body)
+	box.add_child(_button(tr(&"close"), _close_modal, true))
+
+func show_quit_confirmation() -> void:
+	var dialog := _modal_panel(Vector2(450, 260))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 18)
+	dialog.add_child(box)
+	box.add_child(_label(tr(&"quit_confirm"), 24, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	var actions := HBoxContainer.new()
+	box.add_child(actions)
+	actions.add_child(_button(tr(&"cancel"), _close_modal))
+	actions.add_child(_button(tr(&"quit"), func() -> void: SaveService.save_now(); get_tree().quit(), true))
+
+func _modal_panel(panel_size: Vector2) -> PanelContainer:
+	modal = Control.new()
+	modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	modal.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(modal)
+	var shade := ColorRect.new()
+	shade.color = Color(0, 0, 0, 0.72)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	modal.add_child(shade)
+	var panel := _panel()
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.position = -panel_size * 0.5
+	panel.size = panel_size
+	modal.add_child(panel)
+	return panel
+
+func _close_modal() -> void:
+	if _dialogue_tween != null and _dialogue_tween.is_valid():
+		_dialogue_tween.kill()
+	_dialogue_tween = null
+	if modal != null:
+		modal.queue_free()
+		modal = null
+
+func _option_row(parent: VBoxContainer, label_key: StringName, items: Array, values: Array, selected_value: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.custom_minimum_size.y = 58
+	row.add_theme_constant_override("separation", 10)
+	row.set_meta("selected_value", selected_value)
+	parent.add_child(row)
+	var title := _label(tr(label_key), 18, COLOR_MUTED)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(title)
+	var choices := HBoxContainer.new()
+	choices.add_theme_constant_override("separation", 6)
+	row.add_child(choices)
+	var group := ButtonGroup.new()
+	group.allow_unpress = false
+	var buttons: Array[Button] = []
+	for index in range(items.size()):
+		var choice_value := String(values[index])
+		var button := _selector_button(String(items[index]), 86.0)
+		button.toggle_mode = true
+		button.button_group = group
+		button.button_pressed = choice_value == selected_value
+		button.pressed.connect(func() -> void:
+			AudioService.play_ui()
+			row.set_meta("selected_value", choice_value)
+		)
+		buttons.append(button)
+		choices.add_child(button)
+	if not buttons.is_empty() and group.get_pressed_button() == null:
+		buttons[0].button_pressed = true
+		row.set_meta("selected_value", String(values[0]))
+	return row
+
+func _difficulty_selector_panel(title_text: String, subtitle_text: String) -> PanelContainer:
+	var panel := _panel()
+	panel.custom_minimum_size.y = 126
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 9)
+	panel.add_child(root)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	root.add_child(row)
+	var copy := VBoxContainer.new()
+	copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	copy.add_theme_constant_override("separation", 1)
+	row.add_child(copy)
+	copy.add_child(_label(title_text, 14, COLOR_GOLD))
+	var subtitle := _label(subtitle_text, 12, COLOR_MUTED)
+	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	copy.add_child(subtitle)
+	var selected_label := _label(_match_difficulty_label(selected_match_difficulty).to_upper(), 15, COLOR_CYAN, HORIZONTAL_ALIGNMENT_RIGHT)
+	selected_label.custom_minimum_size.x = 130
+	selected_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(selected_label)
+	var scroll = TouchScrollContainerScene.new()
+	scroll.name = "MatchDifficultySelector"
+	scroll.custom_minimum_size.y = 60
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	root.add_child(scroll)
+	var choices := HBoxContainer.new()
+	choices.add_theme_constant_override("separation", 8)
+	scroll.add_child(choices)
+	var group := ButtonGroup.new()
+	group.allow_unpress = false
+	var selected_button: Button
+	for difficulty_data in MATCH_DIFFICULTIES:
+		var difficulty_id := StringName(difficulty_data.id)
+		var button := _selector_button(String(difficulty_data.label), 124.0)
+		button.toggle_mode = true
+		button.button_group = group
+		button.button_pressed = difficulty_id == selected_match_difficulty
+		button.pressed.connect(func() -> void:
+			AudioService.play_ui()
+			_set_match_difficulty(difficulty_id)
+			selected_label.text = _match_difficulty_label(difficulty_id).to_upper()
+		)
+		choices.add_child(button)
+		if button.button_pressed:
+			selected_button = button
+	if selected_button != null:
+		scroll.call_deferred("ensure_control_visible", selected_button)
+	return panel
+
+func _selector_button(text_value: String, minimum_width: float) -> Button:
+	var button := Button.new()
+	button.text = text_value
+	button.custom_minimum_size = Vector2(minimum_width, 54)
+	button.focus_mode = Control.FOCUS_ALL
+	button.add_theme_font_size_override("font_size", 15)
+	button.add_theme_color_override("font_color", COLOR_MUTED)
+	button.add_theme_color_override("font_hover_color", COLOR_TEXT)
+	button.add_theme_color_override("font_pressed_color", Color.WHITE)
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color("#11132a")
+	normal.border_color = Color("#3d4161")
+	normal.set_border_width_all(1)
+	normal.set_corner_radius_all(13)
+	normal.content_margin_left = 13
+	normal.content_margin_right = 13
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color("#1d2542")
+	hover.border_color = COLOR_CYAN
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color("#126a77")
+	pressed.border_color = COLOR_GOLD
+	pressed.set_border_width_all(2)
+	var focus := pressed.duplicate() as StyleBoxFlat
+	focus.border_color = COLOR_CYAN
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", pressed)
+	button.add_theme_stylebox_override("focus", focus)
+	return button
+
+func _normalize_match_difficulty(value: StringName) -> StringName:
+	for difficulty_data in MATCH_DIFFICULTIES:
+		if StringName(difficulty_data.id) == value:
+			return value
+	return &"normal"
+
+func _set_match_difficulty(value: StringName, persist: bool = true) -> void:
+	selected_match_difficulty = _normalize_match_difficulty(value)
+	if persist:
+		SaveService.data.settings.match_difficulty = String(selected_match_difficulty)
+		SaveService.save_now()
+
+func _match_difficulty_label(value: StringName) -> String:
+	var normalized := _normalize_match_difficulty(value)
+	for difficulty_data in MATCH_DIFFICULTIES:
+		if StringName(difficulty_data.id) == normalized:
+			return String(difficulty_data.label)
+	return "Médio"
+
+func _rival_difficulty_for_match() -> StringName:
+	if tournament_match_active:
+		return StringName(current_npc.get("difficulty", current_region.difficulty))
+	if _selected_difficulty_active:
+		return selected_match_difficulty
+	return StringName(current_region.difficulty)
+
+func _panel() -> PanelContainer:
+	var panel := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(COLOR_PANEL, 0.91)
+	style.border_color = Color(0.32, 0.42, 0.62, 0.34)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(18)
+	style.content_margin_left = 20
+	style.content_margin_right = 20
+	style.content_margin_top = 16
+	style.content_margin_bottom = 16
+	style.shadow_color = Color(0, 0, 0, 0.32)
+	style.shadow_size = 10
+	style.shadow_offset = Vector2(0, 5)
+	panel.add_theme_stylebox_override("panel", style)
+	return panel
+
+func _currency_chip(clickable: bool = true) -> PanelContainer:
+	var panel := _panel()
+	panel.custom_minimum_size = Vector2(170, 52)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 8)
+	panel.add_child(row)
+	row.add_child(CoinIcon.new())
+	row.add_child(_label("%d" % int(SaveService.data.coins), 20, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	if clickable:
+		row.add_child(_label("+", 22, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+		var open_store := Button.new()
+		open_store.flat = true
+		open_store.text = ""
+		open_store.tooltip_text = "Abrir cofre de moedas"
+		open_store.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		open_store.add_theme_color_override("font_color", COLOR_CYAN)
+		open_store.pressed.connect(show_coin_store)
+		panel.add_child(open_store)
+	return panel
+
+func _portrait(index: int, minimum_size: Vector2) -> TextureRect:
+	var atlas := AtlasTexture.new()
+	var source: Texture2D
+	if index < 15:
+		source = NPC_ATLAS_A
+	elif index < 30:
+		source = NPC_ATLAS_B
+	elif index < 45:
+		source = NPC_ATLAS_C
+	else:
+		source = NPC_ATLAS_D
+	var local_index := index % 15
+	atlas.atlas = source
+	var cell := Vector2(source.get_size().x / 5.0, source.get_size().y / 3.0)
+	atlas.region = Rect2(Vector2(local_index % 5, floori(float(local_index) / 5.0)) * cell, cell)
+	var portrait := TextureRect.new()
+	portrait.texture = atlas
+	portrait.custom_minimum_size = minimum_size
+	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	portrait.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return portrait
+
+func _cue_preview(cue_data: Dictionary, minimum_size: Vector2) -> Control:
+	var atlas := AtlasTexture.new()
+	var cue_index := int(cue_data.sprite_index)
+	var source: Texture2D = CUE_ATLAS if cue_index < 35 else CUE_ATLAS_PRO_2
+	var local_index := cue_index if cue_index < 35 else cue_index - 35
+	var rows := 7 if cue_index < 35 else 6
+	var cell := Vector2(source.get_size().x / 5.0, source.get_size().y / float(rows))
+	atlas.atlas = source
+	atlas.region = Rect2(Vector2(local_index % 5, floori(float(local_index) / 5.0)) * cell + Vector2(5, 5), cell - Vector2(10, 10))
+	atlas.filter_clip = true
+	var preview := TextureRect.new()
+	preview.texture = atlas
+	preview.custom_minimum_size = minimum_size
+	preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	preview.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return preview
+
+func _attribute_row(title: String, value: float) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	var normalized := clampf((value - 0.75) / 0.5, 0.0, 1.0)
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	var name_label := _label(title, 13, COLOR_MUTED)
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(name_label)
+	header.add_child(_label("%d / 100" % roundi(normalized * 100.0), 13, COLOR_TEXT))
+	box.add_child(_stat_bar("", normalized))
+	return box
+
+func _stat_bar(title: String, value: float) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	box.add_child(_label(title, 11, COLOR_MUTED))
+	var bar := ProgressBar.new()
+	bar.min_value = 0.0
+	bar.max_value = 1.0
+	bar.value = clampf(value, 0.0, 1.0)
+	bar.show_percentage = false
+	bar.custom_minimum_size.y = 8
+	box.add_child(bar)
+	return box
+
+func _button(text_value: String, action: Callable, primary: bool = false, minimum_width: float = 150.0) -> Button:
+	var button := Button.new()
+	button.text = text_value
+	button.custom_minimum_size = Vector2(minimum_width, 54)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.add_theme_font_size_override("font_size", 17)
+	button.add_theme_color_override("font_color", COLOR_TEXT)
+	button.add_theme_color_override("font_hover_color", Color.WHITE)
+	button.add_theme_color_override("font_pressed_color", COLOR_TEXT)
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color("#126a77") if primary else Color("#211e3d")
+	normal.border_color = Color("#55e7ee") if primary else Color("#4b4966")
+	normal.set_border_width_all(1)
+	normal.set_corner_radius_all(14)
+	normal.content_margin_left = 18
+	normal.content_margin_right = 18
+	normal.content_margin_top = 10
+	normal.content_margin_bottom = 10
+	normal.shadow_color = Color(0, 0, 0, 0.28)
+	normal.shadow_size = 6
+	normal.shadow_offset = Vector2(0, 3)
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color("#168594") if primary else Color("#312d53")
+	hover.border_color = COLOR_GOLD if primary else COLOR_CYAN
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color("#0e535f") if primary else Color("#17152b")
+	var focus := normal.duplicate() as StyleBoxFlat
+	focus.border_color = COLOR_GOLD
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", pressed)
+	button.add_theme_stylebox_override("focus", focus)
+	button.pressed.connect(func() -> void:
+		AudioService.play_ui()
+		action.call()
+	)
+	return button
+
+func _label(text_value: String, font_size: int, color: Color, alignment: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
+	var label := Label.new()
+	label.text = text_value
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	label.horizontal_alignment = alignment
+	return label
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not event.is_action_pressed(&"ui_cancel") and not event.is_action_pressed(&"pause"):
+		return
+	get_viewport().set_input_as_handled()
+	if modal != null:
+		if screen == &"match" and game != null:
+			_resume_match()
+		else:
+			_close_modal()
+	elif screen == &"match":
+		show_pause()
+	elif screen == &"regions" or screen == &"shop" or screen == &"modes" or screen == &"lan_lobby":
+		if screen == &"lan_lobby":
+			LanMultiplayer.disconnect_session()
+		show_main_menu()
+	elif screen == &"story":
+		show_regions()
+	elif screen == &"menu":
+		show_quit_confirmation()

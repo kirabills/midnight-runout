@@ -1,0 +1,38 @@
+class_name EconomyBalance
+extends RefCounted
+
+# Curva de progressão longa: o taco inicial continua plenamente competitivo,
+# enquanto cada compra funciona como uma conquista duradoura.
+const STARTING_COINS := 100
+const STORY_RANK_STEP := 15
+const WIN_BALL_BONUS := 4
+const LOSS_BALL_BONUS := 2
+const REMATCH_REWARD_RATE := 0.25
+
+const DISTRICT_COMPLETION_BONUSES: Array[int] = [300, 450, 650, 900, 1250, 1800]
+
+const QUICK_MATCH_REWARDS := {
+	&"beginner": 80,
+	&"easy": 120,
+	&"normal": 200,
+	&"hard": 350,
+	&"professional": 600,
+	&"master": 1000,
+}
+
+static func cue_price(index: int) -> int:
+	if index <= 0:
+		return 0
+	return 2500 + index * 450 + index * index * 25 + index * index * index * 2
+
+static func rematch_reward(original_reward: int) -> int:
+	return maxi(25, roundi(float(original_reward) * REMATCH_REWARD_RATE))
+
+static func quick_match_reward(difficulty: StringName) -> int:
+	return int(QUICK_MATCH_REWARDS.get(difficulty, QUICK_MATCH_REWARDS[&"normal"]))
+
+static func district_completion_bonus(region_index: int) -> int:
+	return DISTRICT_COMPLETION_BONUSES[clampi(region_index, 0, DISTRICT_COMPLETION_BONUSES.size() - 1)]
+
+static func earned_coins(player_won: bool, pocketed: int, base_reward: int) -> int:
+	return (base_reward if player_won else 0) + maxi(0, pocketed) * (WIN_BALL_BONUS if player_won else LOSS_BALL_BONUS)

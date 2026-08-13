@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="AIDifficultyProfile" load_steps=2 format=3]
+
+[ext_resource path="res://ai/difficulty/ai_difficulty_profile.gd" type="Script" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"easy"
+display_name = "Fácil"
+aim_sigma = 0.026
+power_sigma = 0.048
+spin_sigma = 0.032
+maximum_cut_angle = 77.0
+corridor_margin = 2.0
+maximum_candidates = 34
+maximum_simulations = 8
+simulation_steps = 165
+planning_depth = 1
+minimum_success = 0.5
+position_weight = 0.64
+safety_weight = 0.55
+risk_weight = 1.12
+bank_frequency = 0.15
+combination_frequency = 0.09
+selection_temperature = 0.0
+minimum_think_time = 0.3
+maximum_think_time = 1.0

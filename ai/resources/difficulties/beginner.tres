@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="AIDifficultyProfile" load_steps=2 format=3]
+
+[ext_resource path="res://ai/difficulty/ai_difficulty_profile.gd" type="Script" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"beginner"
+display_name = "Iniciante"
+aim_sigma = 0.032
+power_sigma = 0.06
+spin_sigma = 0.038
+maximum_cut_angle = 74.0
+corridor_margin = 1.5
+maximum_candidates = 28
+maximum_simulations = 6
+simulation_steps = 140
+planning_depth = 1
+minimum_success = 0.45
+position_weight = 0.5
+safety_weight = 0.42
+risk_weight = 1.0
+bank_frequency = 0.1
+combination_frequency = 0.05
+selection_temperature = 0.0
+minimum_think_time = 0.25
+maximum_think_time = 0.75

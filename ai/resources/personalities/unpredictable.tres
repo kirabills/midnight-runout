@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="AIPersonalityProfile" load_steps=2 format=3]
+[ext_resource path="res://ai/personality/ai_personality_profile.gd" type="Script" id="1"]
+[resource]
+script = ExtResource("1")
+id = &"unpredictable"
+display_name = "Imprevisível"
+offense_multiplier = 1.08
+position_multiplier = 0.9
+safety_multiplier = 0.86
+risk_tolerance = 1.18
+spin_preference = 1.1
+bank_preference = 1.18
+choice_variance = 0.24
+thinking_multiplier = 0.9

@@ -1,0 +1,1268 @@
+extends SceneTree
+
+class FakeBall extends RefCounted:
+	var number: int
+	var pocketed: bool
+
+	func _init(value: int, is_pocketed: bool = false) -> void:
+		number = value
+		pocketed = is_pocketed
+
+class AIFakeBall extends RefCounted:
+	var number: int
+	var position: Vector2
+	var pocketed: bool = false
+
+	func _init(value: int, start: Vector2, is_pocketed: bool = false) -> void:
+		number = value
+		position = start
+		pocketed = is_pocketed
+
+class FakeTournamentSaveService extends Node:
+	var data: Dictionary = {"tournament": {}}
+	var save_calls := 0
+
+	func save_now() -> bool:
+		save_calls += 1
+		return true
+
+var failures: Array[String] = []
+
+func _init() -> void:
+	_test_profiles()
+	_test_group_assignment()
+	_test_wrong_first_ball()
+	_test_early_eight_ball()
+	_test_wpa_eight_ball_break()
+	_test_wpa_nine_ball_rules()
+	_test_simulation_settles()
+	_test_content_progression()
+	_test_economy_balance()
+	_test_cue_attribute_physics()
+	_test_touch_cue_shot()
+	_test_mouse_cue_shot()
+	_test_special_modes()
+	_test_npc_story_dialogues()
+	_test_edge_cue_and_ball_drawer()
+	_test_trajectory_and_rival_duels()
+	_test_ball_in_hand_placement()
+	_test_spin_pad_mouse()
+	_test_cue_ball_click_does_not_open_spin()
+	_test_powerup_catalog_and_activation()
+	_test_android_interaction_contracts()
+	_test_editor_admin_unlock()
+	_test_direct_multiplayer_contract()
+	_test_modular_pool_ai()
+	_test_opening_draw_and_free_ball()
+	_test_point_race_61_rules_and_flow()
+	_test_mode_61_ai_and_hud()
+	_test_spherical_ball_physics()
+	_test_tournament_creation_and_groups()
+	_test_tournament_knockout_outcomes()
+	_test_tournament_persistence_and_reset()
+	if failures.is_empty():
+		print("Midnight Runout tests: PASS (31 suites)")
+		quit(0)
+	else:
+		for failure in failures:
+			push_error(failure)
+		quit(1)
+
+func _expect(condition: bool, message: String) -> void:
+	if not condition:
+		failures.append(message)
+
+func _new_tournament_manager() -> Variant:
+	var tournament_script: Script = load("res://autoload/tournament_manager.gd")
+	var manager: Variant = tournament_script.new()
+	manager.persistence_enabled = false
+	return manager
+
+func _test_tournament_creation_and_groups() -> void:
+	for mode_id in [&"eight_ball", &"nine_ball", &"mode_61"]:
+		var mode_manager: Variant = _new_tournament_manager()
+		_expect(mode_manager.create_tournament(mode_id, 32, 6100 + String(mode_id).length()), "Every supported pool mode must create a tournament")
+		_expect(String(mode_manager.state.mode) == String(mode_id), "A tournament must keep its selected mode")
+		_expect(mode_manager.state.participants.size() == 32 and mode_manager.state.groups.size() == 8, "The standard tournament must create thirty-two participants in eight groups")
+		var unique_ids := {}
+		for participant_data: Dictionary in mode_manager.state.participants:
+			unique_ids[String(participant_data.id)] = true
+		_expect(unique_ids.size() == 32 and unique_ids.has("player"), "Tournament participants must be unique and include the human player")
+		for group_data: Dictionary in mode_manager.state.groups:
+			_expect(group_data.participant_ids.size() == 4 and group_data.match_ids.size() == 6, "A four-player group must generate all six round-robin matches")
+		_expect(not mode_manager.current_human_match().is_empty(), "Tournament creation must prepare the first playable human match")
+		mode_manager.free()
+
+	var round_manager: Variant = _new_tournament_manager()
+	round_manager.create_tournament(&"mode_61", 32, 76161)
+	var opening_match: Dictionary = round_manager.current_human_match()
+	round_manager.begin_human_match(String(opening_match.match_id))
+	round_manager.record_human_result(true, 61, 37)
+	var finished_group_matches := 0
+	var simulated_scores_are_valid := true
+	for match_data: Dictionary in round_manager.state.matches:
+		if String(match_data.stage) != "groups" or String(match_data.status) != "finished":
+			continue
+		finished_group_matches += 1
+		if not round_manager._match_has_human(match_data):
+			simulated_scores_are_valid = simulated_scores_are_valid and maxi(int(match_data.score_a), int(match_data.score_b)) == 61 and mini(int(match_data.score_a), int(match_data.score_b)) > 0
+	_expect(finished_group_matches == 16, "Finishing the human match must simulate every NPC match from the same group matchday")
+	for group_data: Dictionary in round_manager.state.groups:
+		for standing: Dictionary in round_manager.group_standings(String(group_data.id)):
+			_expect(int(standing.played) == 1, "Every participant must have one result after the first group matchday")
+	_expect(simulated_scores_are_valid, "Simulated 61 matches must record realistic scores for both NPCs")
+	_expect(int(round_manager.current_human_match().group_matchday) == 2, "The next human match must only open after NPC matchday results are recorded")
+	var legacy_snapshot: Dictionary = round_manager.export_state()
+	for legacy_match: Dictionary in legacy_snapshot.matches:
+		legacy_match.erase("group_matchday")
+	var migrated_manager: Variant = _new_tournament_manager()
+	_expect(migrated_manager.load_state(legacy_snapshot), "A saved tournament without matchday metadata must remain compatible")
+	for migrated_match: Dictionary in migrated_manager.state.matches:
+		if String(migrated_match.stage) == "groups":
+			_expect(int(migrated_match.get("group_matchday", 0)) in [1, 2, 3], "Loaded group matches must recover their matchday")
+	migrated_manager.free()
+	round_manager.free()
+
+	var tie_manager: Variant = _new_tournament_manager()
+	tie_manager.create_tournament(&"eight_ball", 32, 81234)
+	var group_a: Dictionary = tie_manager.state.groups[0]
+	var group_ids: Array = group_a.participant_ids
+	var desired_winners: Array[String] = [String(group_ids[0]), String(group_ids[1]), String(group_ids[2]), String(group_ids[1]), String(group_ids[0]), String(group_ids[2])]
+	for index in range(group_a.match_ids.size()):
+		var group_match: Dictionary = tie_manager.match_by_id(String(group_a.match_ids[index]))
+		var winner_id := desired_winners[index]
+		var winner_is_a := String(group_match.player_a) == winner_id
+		tie_manager._finish_match(group_match, winner_id, 1 if winner_is_a else 0, 0 if winner_is_a else 1)
+	var tied_standings: Array[Dictionary] = tie_manager.group_standings(String(group_a.id))
+	var repeated_standings: Array[Dictionary] = tie_manager.group_standings(String(group_a.id))
+	_expect(int(tied_standings[0].points) == 6 and int(tied_standings[1].points) == 6 and int(tied_standings[2].points) == 6, "Group standings must handle equal points and wins")
+	_expect(String(tied_standings[0].participant_id) == String(repeated_standings[0].participant_id), "Tie-breaking must always produce a deterministic order")
+
+	var strong := {"id":"probe_strong", "name":"Strong", "portrait":0, "skill":0.96, "is_human":false, "seed_order":100, "played":0, "wins":0, "losses":0, "score_for":0, "score_against":0, "opponents_defeated":[]}
+	var weak := {"id":"probe_weak", "name":"Weak", "portrait":1, "skill":0.26, "is_human":false, "seed_order":101, "played":0, "wins":0, "losses":0, "score_for":0, "score_against":0, "opponents_defeated":[]}
+	tie_manager.state.participants.append(strong)
+	tie_manager.state.participants.append(weak)
+	var strong_wins := 0
+	for simulation_index in range(80):
+		var simulated: Dictionary = tie_manager._new_match("simulation_%03d" % simulation_index, "probe", "", "probe_strong", "probe_weak")
+		tie_manager.state.matches.append(simulated)
+		tie_manager._simulate_match(simulated)
+		if String(simulated.winner_id) == "probe_strong":
+			strong_wins += 1
+	_expect(strong_wins >= 55 and strong_wins < 80, "NPC simulation must strongly favor skill without making upsets impossible")
+	tie_manager.free()
+
+func _test_tournament_knockout_outcomes() -> void:
+	var champion_manager: Variant = _new_tournament_manager()
+	champion_manager.create_tournament(&"mode_61", 32, 91061)
+	var safety_counter := 0
+	while String(champion_manager.state.status) == "active" and safety_counter < 12:
+		var current_match: Dictionary = champion_manager.current_human_match()
+		_expect(not current_match.is_empty(), "An active player campaign must always expose its next match")
+		if current_match.is_empty():
+			break
+		champion_manager.begin_human_match(String(current_match.match_id))
+		champion_manager.record_human_result(true, 61, 42)
+		safety_counter += 1
+	_expect(String(champion_manager.state.status) == "completed" and String(champion_manager.state.champion_id) == "player", "Winning every playable match must crown the human player")
+	_expect(champion_manager.state.bracket_rounds.size() == 4 and String(champion_manager.state.bracket_rounds[0].id) == "round_of_16" and String(champion_manager.state.bracket_rounds[-1].id) == "final", "A thirty-two-player tournament must generate round of 16, quarterfinal, semifinal and final")
+	var champion_campaign: Dictionary = champion_manager.player_campaign()
+	_expect(int(champion_campaign.wins) == 7 and int(champion_campaign.losses) == 0, "The champion trajectory must contain three group wins and four knockout victories")
+	champion_manager.free()
+
+	var group_exit_manager: Variant = _new_tournament_manager()
+	group_exit_manager.create_tournament(&"eight_ball", 32, 92008)
+	for group_loss in range(3):
+		var group_match: Dictionary = group_exit_manager.current_human_match()
+		group_exit_manager.begin_human_match(String(group_match.match_id))
+		group_exit_manager.record_human_result(false, 0, 1)
+	_expect(String(group_exit_manager.state.status) == "completed" and String(group_exit_manager.state.human_eliminated_stage) == "groups", "Three group defeats must eliminate the player while the NPC tournament continues")
+	_expect(String(group_exit_manager.state.champion_id) != "player" and int(group_exit_manager.state.human_group_position) > 2, "A group elimination must still produce an NPC champion and final player position")
+	group_exit_manager.free()
+
+	var semifinal_exit_manager: Variant = _new_tournament_manager()
+	semifinal_exit_manager.create_tournament(&"nine_ball", 32, 93009)
+	for group_win in range(3):
+		var group_match: Dictionary = semifinal_exit_manager.current_human_match()
+		semifinal_exit_manager.begin_human_match(String(group_match.match_id))
+		semifinal_exit_manager.record_human_result(true, 1, 0)
+	for early_knockout_win in range(2):
+		var early_match: Dictionary = semifinal_exit_manager.current_human_match()
+		semifinal_exit_manager.begin_human_match(String(early_match.match_id))
+		semifinal_exit_manager.record_human_result(true, 1, 0)
+	var semifinal: Dictionary = semifinal_exit_manager.current_human_match()
+	_expect(String(semifinal.stage) == "semifinal", "A qualified player must reach the semifinal after winning the round of 16 and quarterfinal")
+	semifinal_exit_manager.begin_human_match(String(semifinal.match_id))
+	semifinal_exit_manager.record_human_result(false, 0, 1)
+	_expect(String(semifinal_exit_manager.state.status) == "completed" and String(semifinal_exit_manager.state.human_eliminated_stage) == "semifinal", "A knockout defeat must eliminate the player and simulate the remaining final")
+	semifinal_exit_manager.free()
+
+	var final_exit_manager: Variant = _new_tournament_manager()
+	final_exit_manager.create_tournament(&"eight_ball", 32, 94008)
+	for victory_index in range(6):
+		var winning_match: Dictionary = final_exit_manager.current_human_match()
+		final_exit_manager.begin_human_match(String(winning_match.match_id))
+		final_exit_manager.record_human_result(true, 1, 0)
+	var final_match: Dictionary = final_exit_manager.current_human_match()
+	_expect(String(final_match.stage) == "final", "Winning the semifinal must prepare the tournament final")
+	final_exit_manager.begin_human_match(String(final_match.match_id))
+	final_exit_manager.record_human_result(false, 0, 1)
+	_expect(String(final_exit_manager.state.human_eliminated_stage) == "final" and String(final_exit_manager.state.status) == "completed", "Losing the final must record a final-stage elimination and NPC champion")
+	final_exit_manager.free()
+
+func _test_tournament_persistence_and_reset() -> void:
+	var source_manager: Variant = _new_tournament_manager()
+	source_manager.create_tournament(&"mode_61", 32, 95061)
+	var interrupted_match: Dictionary = source_manager.current_human_match()
+	source_manager.begin_human_match(String(interrupted_match.match_id))
+	var serialized := JSON.stringify(source_manager.export_state())
+	var parsed_state: Variant = JSON.parse_string(serialized)
+	var resumed_manager: Variant = _new_tournament_manager()
+	_expect(parsed_state is Dictionary and resumed_manager.load_state(parsed_state), "A JSON tournament snapshot must load successfully")
+	var resumed_match: Dictionary = resumed_manager.current_human_match()
+	_expect(String(resumed_match.match_id) == String(interrupted_match.match_id) and String(resumed_match.status) == "ready", "Loading must recover an interrupted match at the exact previous stage")
+	_expect(String(resumed_manager.state.mode) == "mode_61" and resumed_manager.state.participants.size() == 32, "Tournament mode and participants must survive save/load")
+	var fake_save := FakeTournamentSaveService.new()
+	var disk_source: Variant = _new_tournament_manager()
+	disk_source.persistence_enabled = true
+	disk_source.save_service_override = fake_save
+	disk_source.create_tournament(&"eight_ball", 32, 95532)
+	var disk_interrupted: Dictionary = disk_source.current_human_match()
+	disk_source.begin_human_match(String(disk_interrupted.match_id))
+	var disk_loaded: Variant = _new_tournament_manager()
+	disk_loaded.persistence_enabled = true
+	disk_loaded.save_service_override = fake_save
+	disk_loaded._ready()
+	var disk_resumed: Dictionary = disk_loaded.current_human_match()
+	_expect(fake_save.save_calls >= 2 and String(disk_resumed.match_id) == String(disk_interrupted.match_id) and String(disk_resumed.status) == "ready", "Closing and reopening must persist the tournament and safely restart an interrupted table match")
+
+	resumed_manager.create_tournament(&"nine_ball", 32, 96009)
+	var reset_campaign: Dictionary = resumed_manager.player_campaign()
+	_expect(String(resumed_manager.state.mode) == "nine_ball" and int(reset_campaign.played) == 0, "A new tournament must not inherit results from the previous competition")
+	var unique_ids := {}
+	for participant_data: Dictionary in resumed_manager.state.participants:
+		unique_ids[String(participant_data.id)] = true
+	_expect(unique_ids.size() == resumed_manager.state.participants.size(), "Consecutive tournaments must never contaminate or duplicate their participant list")
+
+	var expanded_manager: Variant = _new_tournament_manager()
+	expanded_manager.create_tournament(&"eight_ball", 32, 97016)
+	for expanded_group_win in range(3):
+		var expanded_match: Dictionary = expanded_manager.current_human_match()
+		expanded_manager.begin_human_match(String(expanded_match.match_id))
+		expanded_manager.record_human_result(true, 1, 0)
+	_expect(expanded_manager.state.groups.size() == 8 and String(expanded_manager.state.current_stage) == "round_of_16", "The minimum tournament must create eight groups and a complete round of 16")
+	source_manager.free()
+	resumed_manager.free()
+	expanded_manager.free()
+	disk_source.free()
+	disk_loaded.free()
+	fake_save.free()
+
+func _finish_opening_for_test(simulation: PoolSimulation) -> void:
+	if simulation.ball_in_hand:
+		simulation._set_ball_in_hand(false)
+
+func _test_opening_draw_and_free_ball() -> void:
+	var player_starts := PoolSimulation.new()
+	player_starts._opening_player_override = 0
+	player_starts.new_match()
+	_expect(player_starts.opening_player == 0 and player_starts.rules.current_player == 0, "The opening draw must assign the selected player to the rules engine")
+	_expect(player_starts.ball_in_hand and not player_starts.controls_locked, "The player who wins the draw must receive a movable cue ball")
+	player_starts._table_origin = Vector2.ZERO
+	player_starts._render_scale = 1.0
+	player_starts._move_cue_ball(Vector2(620, 250))
+	_expect(player_starts.balls[0].position.x <= PoolSimulation.HEAD_STRING_X, "Opening ball in hand must stay behind the head string")
+	player_starts._finish_ball_in_hand_placement()
+	_expect(not player_starts.ball_in_hand and player_starts.shoot(), "Confirming the opening cue position must immediately allow the first shot")
+	_expect(not player_starts._opening_placement_active, "The kitchen restriction must end as soon as the opening shot starts")
+	player_starts.free()
+	var rival_starts := PoolSimulation.new()
+	rival_starts._opening_player_override = 1
+	rival_starts.new_match()
+	_expect(rival_starts.opening_player == 1 and rival_starts.rules.current_player == 1, "The rival must be able to win the opening draw")
+	_expect(rival_starts.controls_locked and rival_starts._ai_has_ball_in_hand, "An AI opening must reserve free cue-ball placement for the rival")
+	var rival_opening_position := rival_starts.ai.choose_ball_in_hand_position(rival_starts.balls, rival_starts.rules.legal_targets(rival_starts.balls), PoolSimulation.BALL_RADIUS, rival_starts._ai_context())
+	_expect(rival_opening_position.x <= PoolSimulation.HEAD_STRING_X and rival_opening_position.distance_to(Vector2(675, 250)) > 400.0, "The AI opening placement must stay legally inside the kitchen and away from the rack")
+	_expect(absf(rival_opening_position.y - 250.0) < 55.0, "The AI should choose a controlled near-center break angle")
+	rival_starts.free()
+	var missed_player_break := PoolSimulation.new()
+	missed_player_break._opening_player_override = 0
+	missed_player_break.new_match()
+	missed_player_break._set_ball_in_hand(false)
+	missed_player_break._opening_placement_active = false
+	missed_player_break._first_hit = -1
+	missed_player_break._pocketed_this_shot.clear()
+	missed_player_break._rail_after_contact = false
+	missed_player_break._rail_balls.clear()
+	missed_player_break.balls[0].position = Vector2(400, 180)
+	missed_player_break._finish_shot()
+	_expect(missed_player_break.rules.current_player == 1 and missed_player_break._ai_has_ball_in_hand, "Missing every ball on the first shot must pass the turn and hand opening placement to the AI")
+	_expect(missed_player_break._rack_shot_number == 1 and not bool(missed_player_break._ai_context().is_break), "A no-contact opening foul must count as the first shot and never repeat break logic")
+	_expect(missed_player_break._opening_placement_active and missed_player_break.balls[0].position.distance_to(Vector2(230, 250)) < 0.01, "A no-contact opening foul must return the cue ball to its initial point and preserve kitchen placement")
+	var inherited_opening_position := missed_player_break.ai.choose_ball_in_hand_position(missed_player_break.balls, missed_player_break.rules.legal_targets(missed_player_break.balls), PoolSimulation.BALL_RADIUS, missed_player_break._ai_context())
+	_expect(inherited_opening_position.x <= PoolSimulation.HEAD_STRING_X, "The incoming AI must remain restricted to the initial free-placement area after an opening miss")
+	missed_player_break.free()
+	var missed_rival_break := PoolSimulation.new()
+	missed_rival_break._opening_player_override = 1
+	missed_rival_break.new_match()
+	missed_rival_break._opening_placement_active = false
+	missed_rival_break._first_hit = -1
+	missed_rival_break._pocketed_this_shot.clear()
+	missed_rival_break._rail_after_contact = false
+	missed_rival_break._rail_balls.clear()
+	missed_rival_break._finish_shot()
+	_expect(missed_rival_break.rules.current_player == 0 and missed_rival_break.ball_in_hand and not missed_rival_break.controls_locked, "When the AI misses every ball on the opening shot, the player must receive the same initial ball-in-hand area")
+	_expect(missed_rival_break._opening_placement_active and missed_rival_break._rack_shot_number == 1, "An AI opening miss must restore the cue ball without treating the next player shot as another break")
+	missed_rival_break.free()
+	var practice := PoolSimulation.new()
+	practice.configure_mode(&"practice")
+	practice._opening_player_override = 1
+	practice.new_match()
+	_expect(practice.opening_player == 0 and practice.ball_in_hand, "Practice mode must always let the player place the opening cue ball")
+	practice.free()
+
+func _test_point_race_61_rules_and_flow() -> void:
+	var opening_miss := PoolSimulation.new()
+	opening_miss.configure_mode(&"mode_61")
+	opening_miss._opening_player_override = 0
+	opening_miss.new_match()
+	opening_miss._set_ball_in_hand(false)
+	opening_miss._opening_placement_active = false
+	opening_miss._first_hit = -1
+	opening_miss._pocketed_this_shot.clear()
+	opening_miss._rail_after_contact = false
+	opening_miss._rail_balls.clear()
+	opening_miss._finish_shot()
+	_expect(opening_miss.point_rules.current_player == 1 and opening_miss._ai_has_ball_in_hand, "Mode 61 opening no-contact foul must pass the turn with opening ball in hand to the rival")
+	_expect(opening_miss._rack_shot_number == 1 and opening_miss._opening_placement_active and opening_miss.balls[0].position.distance_to(Vector2(230, 250)) < 0.01, "Mode 61 opening miss must restore the initial cue position while counting the shot")
+	opening_miss.free()
+	var sequential := PointRaceRules.new()
+	var first := sequential.evaluate_shot(10, [10], false, true)
+	_expect(sequential.scores[0] == 10 and int(first.points_gained) == 10, "Mode 61 must score ball 10 as ten points")
+	var second := sequential.evaluate_shot(15, [15], false, true)
+	_expect(sequential.scores[0] == 25 and int(second.points_gained) == 15, "Mode 61 must accumulate ball 15 after ball 10")
+	_expect(bool(second.continue_turn) and sequential.current_player == 0, "A legal pot must continue the Mode 61 turn")
+
+	var multiple := PointRaceRules.new()
+	var multi_result := multiple.evaluate_shot(8, [8, 12], false, true)
+	_expect(multiple.scores[0] == 20 and int(multi_result.points_gained) == 20, "Mode 61 must sum multiple balls in one shot")
+	var duplicate_result := multiple.evaluate_shot(7, [7, 7], false, true)
+	_expect(int(duplicate_result.points_gained) == 7 and multiple.scores[0] == 27, "One ball must never score twice in the same shot")
+
+	var exact := PointRaceRules.new()
+	var exact_result := exact.evaluate_shot(15, [15, 14, 13, 12, 7], false, true)
+	_expect(exact.scores[0] == 61 and exact.is_finished and int(exact_result.winner) == 0, "Reaching exactly 61 must win immediately after shot validation")
+	var blocked_after_win := exact.evaluate_shot(1, [1], false, true)
+	_expect(exact.scores[0] == 61 and int(blocked_after_win.points_gained) == 0, "A finished Mode 61 match must reject any later scoring")
+
+	var exceeded := PointRaceRules.new()
+	exceeded.scores[0] = 58
+	var exceeded_result := exceeded.evaluate_shot(7, [7], false, true)
+	_expect(exceeded.scores[0] == 65 and exceeded.is_finished and int(exceeded_result.winner) == 0, "Exceeding 61 must also win normally")
+
+	var foul_without_ball := PointRaceRules.new()
+	var empty_foul := foul_without_ball.evaluate_shot(1, [0], true, true, false, 4, [1, 5, 15])
+	_expect(bool(empty_foul.foul) and foul_without_ball.scores == [0, 15] and foul_without_ball.current_player == 1, "A cue-ball scratch alone must award the highest active ball to the opponent")
+	_expect(int(empty_foul.penalty_ball_removed) == 15 and Array(empty_foul.scored_balls) == [15], "A scratch-only penalty must remove and report the highest active ball")
+	var foul_with_ball := PointRaceRules.new()
+	var pocket_foul := foul_with_ball.evaluate_shot(10, [10, 0], true, true)
+	_expect(bool(pocket_foul.foul) and int(pocket_foul.points_gained) == 10 and foul_with_ball.scores == [0, 10], "A scratch with object balls must transfer their value to the opponent")
+	_expect(int(pocket_foul.penalty_ball_removed) == -1 and int(pocket_foul.scoring_player) == 1, "Pocketed object balls on a scratch must not remove an additional high ball")
+	var scratch_win := PointRaceRules.new()
+	scratch_win.scores[1] = 55
+	var scratch_win_result := scratch_win.evaluate_shot(6, [6, 0], true, true)
+	_expect(scratch_win.is_finished and scratch_win.winner == 1 and int(scratch_win_result.winner) == 1, "Transferred scratch points must be able to win Mode 61 immediately")
+	var miss := PointRaceRules.new()
+	var miss_result := miss.evaluate_shot(4, [], false, true)
+	_expect(bool(miss_result.legal) and not bool(miss_result.continue_turn) and miss.current_player == 1, "A legal miss must pass the Mode 61 turn")
+	var no_rail := PointRaceRules.new()
+	var no_rail_result := no_rail.evaluate_shot(4, [], false, false)
+	_expect(bool(no_rail_result.foul) and no_rail.current_player == 1, "Missing without a rail after contact must use the existing foul convention")
+
+	var configurable := PointRaceRules.new()
+	configurable.foul_point_penalty = 5
+	configurable.scores[0] = 20
+	configurable.evaluate_shot(-1, [], false, true)
+	_expect(configurable.scores[0] == 15, "The generic point race must support a configurable future foul penalty")
+	configurable.reset()
+	_expect(configurable.scores == [0, 0] and configurable.winner == -1 and not configurable.is_finished, "Restarting Mode 61 must clear all prior score state")
+
+	var simulation := PoolSimulation.new()
+	simulation.configure_mode(&"mode_61")
+	simulation._opening_player_override = 0
+	simulation.new_match()
+	simulation.point_rules.scores[0] = 58
+	simulation._first_hit = 7
+	simulation._pocketed_this_shot = [7]
+	simulation._rail_after_contact = true
+	simulation._finish_point_race_player_shot(false)
+	_expect(simulation._mode_finished and simulation.controls_locked and not simulation.shoot(), "A Mode 61 victory must lock all new shots")
+	simulation.new_match()
+	_expect(simulation.point_rules.scores == [0, 0] and simulation.mode_score == 0 and simulation.rival_score == 0, "Playing again must not retain old Mode 61 scores")
+	simulation.free()
+	var scratch_simulation := PoolSimulation.new()
+	scratch_simulation.configure_mode(&"mode_61")
+	scratch_simulation._opening_player_override = 0
+	scratch_simulation.new_match()
+	scratch_simulation._first_hit = 1
+	scratch_simulation._pocketed_this_shot = [0]
+	scratch_simulation._rail_after_contact = true
+	scratch_simulation._finish_point_race_player_shot(true)
+	_expect(scratch_simulation.point_rules.scores == [0, 15] and scratch_simulation._ball_by_number(15).pocketed, "Mode 61 physics flow must remove ball 15 and credit the rival after a scratch-only shot")
+	scratch_simulation.free()
+
+func _test_mode_61_ai_and_hud() -> void:
+	var strategy := AI61Strategy.new()
+	var hard := AIDifficultyProfile.for_id(&"hard")
+	var planner_ai := PoolAI.new()
+	planner_ai.configure(&"hard", &"strategic")
+	planner_ai.set_deterministic_seed(61061)
+	var value_balls: Array = [
+		AIFakeBall.new(0, Vector2(180, 250)),
+		AIFakeBall.new(2, Vector2(650, 175)),
+		AIFakeBall.new(15, Vector2(650, 325)),
+	]
+	var value_context := {
+		"mode": &"mode_61",
+		"table_size": Vector2(1000, 500),
+		"pockets": [Vector2(1000, 0), Vector2(1000, 500)],
+		"point_scores": [0, 0],
+		"target_score": 61,
+		"physics": {"maximum_speed": 1220.0, "minimum_strike_speed": 145.0, "power_curve_exponent": 1.3, "cloth_deceleration": 66.0, "sliding_deceleration": 128.0, "rolling_transition_rate": 9.0, "spin_decay": 0.72, "ball_restitution": 0.925, "cushion_restitution": 0.79, "ball_tangent_friction": 0.032, "cushion_tangent_friction": 0.045, "side_spin_cushion_factor": 0.18, "top_spin_collision_factor": 0.30, "back_spin_collision_factor": 0.38, "pocket_assist_radius": 1.16, "pocket_funnel_acceleration": 92.0, "sleep_speed": 2.6, "sleep_angular_speed": 0.24, "low_speed_damping": 7.5, "maximum_substeps": 9},
+	}
+	var value_shot := planner_ai.choose_shot(value_balls, [2, 15], 12.0, value_context)
+	_expect(int(value_shot.object_number) == 15, "Mode 61 planning must prefer a similarly difficult ball 15 over ball 2")
+	var near_win_table := {"mode": &"mode_61", "point_scores": [38, 54], "target_score": 61}
+	var easy_finish := AIShotCandidate.new()
+	easy_finish.object_number = 7
+	easy_finish.success_probability = 0.86
+	easy_finish.next_shot_quality = 0.45
+	easy_finish.total_score = 0.0
+	strategy.adjust_candidate(easy_finish, near_win_table, hard)
+	var unlikely_high_ball := AIShotCandidate.new()
+	unlikely_high_ball.object_number = 15
+	unlikely_high_ball.success_probability = 0.20
+	unlikely_high_ball.next_shot_quality = 0.1
+	unlikely_high_ball.total_score = 0.0
+	strategy.adjust_candidate(unlikely_high_ball, near_win_table, hard)
+	_expect(easy_finish.total_score > unlikely_high_ball.total_score, "Near 61, AI must prefer an achievable winning ball over an unlikely high ball")
+
+	var behind_table := {"mode": &"mode_61", "point_scores": [52, 25], "target_score": 61}
+	var behind_offense := AIShotCandidate.new()
+	behind_offense.object_number = 15
+	behind_offense.success_probability = 0.62
+	behind_offense.total_score = 0.0
+	strategy.adjust_candidate(behind_offense, behind_table, hard)
+	var behind_safety := AIShotCandidate.new()
+	behind_safety.shot_type = &"safety"
+	behind_safety.total_score = 0.0
+	strategy.adjust_candidate(behind_safety, behind_table, hard)
+	_expect(behind_offense.total_score > behind_safety.total_score, "An AI far behind must accept more valuable offense instead of passive safety")
+
+	var tied_table := {"mode": &"mode_61", "point_scores": [40, 40], "target_score": 61}
+	var lead_table := {"mode": &"mode_61", "point_scores": [31, 53], "target_score": 61}
+	var tied_risky := AIShotCandidate.new()
+	tied_risky.object_number = 7
+	tied_risky.success_probability = 0.55
+	tied_risky.foul_risk = 0.35
+	tied_risky.scratch_risk = 0.28
+	tied_risky.total_score = 0.0
+	var lead_risky := AIShotCandidate.new()
+	lead_risky.object_number = 7
+	lead_risky.success_probability = 0.55
+	lead_risky.foul_risk = 0.35
+	lead_risky.scratch_risk = 0.28
+	lead_risky.total_score = 0.0
+	strategy.adjust_candidate(tied_risky, tied_table, hard)
+	strategy.adjust_candidate(lead_risky, lead_table, hard)
+	_expect(lead_risky.total_score < tied_risky.total_score, "An AI well ahead must discount risky offense more strongly")
+	var easy_profile := AIDifficultyProfile.for_id(&"easy")
+	var easy_value := AIShotCandidate.new()
+	easy_value.object_number = 15
+	easy_value.success_probability = 0.7
+	easy_value.total_score = 0.0
+	var hard_value := AIShotCandidate.new()
+	hard_value.object_number = 15
+	hard_value.success_probability = 0.7
+	hard_value.total_score = 0.0
+	strategy.adjust_candidate(easy_value, tied_table, easy_profile)
+	strategy.adjust_candidate(hard_value, tied_table, hard)
+	_expect(hard_value.total_score > easy_value.total_score, "Higher AI difficulty must reason more strongly about ball value without changing raw precision")
+
+	var hud := Mode61HUD.new()
+	hud.configure("JOGADOR", "IA", 61)
+	hud.update_scores([34, 42], 1, -1, 0, [], "", false)
+	var score_texts := hud.score_texts_for_test()
+	_expect(score_texts == PackedStringArray(["34", "42"]), "The Mode 61 HUD must permanently reflect both scores")
+	hud.free()
+
+func _test_modular_pool_ai() -> void:
+	var ai := PoolAI.new()
+	ai.configure(&"hard", &"technical")
+	ai.configure_quality(&"balanced")
+	_expect(ai.quality == &"high", "AI compute quality must remain high even when an old save requests another setting")
+	ai.set_deterministic_seed(42017)
+	var balls: Array = [
+		AIFakeBall.new(0, Vector2(500, 400)),
+		AIFakeBall.new(1, Vector2(500, 180)),
+		AIFakeBall.new(9, Vector2(790, 390)),
+	]
+	var context := {
+		"mode": &"nine_ball",
+		"table_size": Vector2(1000, 500),
+		"pockets": [Vector2(500, 0), Vector2(1000, 500)],
+		"physics": {"maximum_speed": 1250.0, "cloth_deceleration": 72.0, "ball_restitution": 0.94, "cushion_restitution": 0.82},
+	}
+	var shot := ai.choose_shot(balls, [1], 12.0, context)
+	_expect(int(shot.target_number) == 1, "Nine-ball AI must contact the lowest legal ball first")
+	_expect(Vector2(shot.direction).dot(Vector2.UP) > 0.98, "Ghost-ball planning should aim through the center on a straight pot")
+	_expect(float(shot.power) >= 0.06 and float(shot.power) <= 0.96, "AI power must remain inside the physical shot envelope")
+	_expect(Vector2(shot.pocket).distance_to(Vector2(500, 0)) < 0.01, "AI must choose the straight, shortest and widest pocket route instead of an inferior diagonal pocket")
+	_expect(bool(Dictionary(shot.simulation).get("target_pocketed", false)), "The selected power must be physically validated to pocket the intended ball")
+	_expect(bool(Dictionary(shot.simulation).get("validated_pot", false)) and bool(Dictionary(shot.simulation).get("intended_pocket_matched", false)), "Physical validation must confirm the intended pocket with safe execution margins")
+	_expect(float(Dictionary(shot.simulation).get("target_pocket_speed", 0.0)) >= 75.0, "A validated direct pot must reach the pocket with a safe residual speed instead of dying at the jaw")
+	_expect(float(Dictionary(shot.simulation).get("target_pocket_alignment", 0.0)) >= 0.9, "A direct pot must enter through the central pocket corridor instead of grazing the capture circle")
+	_expect(float(shot.power) >= float(shot.validated_power_floor), "Execution dispersion must never weaken a shot below its physically validated power floor")
+	var authoritative := PoolSimulation.new()
+	authoritative._opening_player_override = 0
+	authoritative.new_match()
+	for authoritative_ball in authoritative.balls:
+		authoritative_ball.pocketed = authoritative_ball.number not in [0, 1]
+	var authoritative_cue: Variant = authoritative._ball_by_number(0)
+	var authoritative_target: Variant = authoritative._ball_by_number(1)
+	authoritative_cue.position = Vector2(500, 400)
+	authoritative_target.position = Vector2(500, 180)
+	authoritative._prepare_ball_shot(authoritative_cue, Vector2(shot.direction), authoritative.profile.shot_speed(float(shot.power)), Vector2(shot.spin))
+	authoritative._shot_active = true
+	for _step in range(900):
+		authoritative._step_simulation(PoolSimulation.FIXED_STEP)
+		if authoritative_target.pocketed or authoritative._all_stopped():
+			break
+	_expect(authoritative_target.pocketed and not authoritative_cue.pocketed, "A planner-confirmed direct pot must also succeed in the authoritative match physics")
+	authoritative.free()
+	_expect(ai.last_result.candidates_considered > 0 and ai.last_result.elapsed_ms < 250.0, "AI planning must produce candidates within the Android decision budget")
+	var placement_balls: Array = [
+		AIFakeBall.new(0, Vector2(120, 120)),
+		AIFakeBall.new(5, Vector2(700, 250)),
+	]
+	var placement_context := {
+		"mode": &"mode_61",
+		"table_size": Vector2(1000, 500),
+		"pockets": [Vector2(1000, 250)],
+		"ball_in_hand_bounds": Rect2(Vector2(15, 15), Vector2(970, 470)),
+	}
+	var placement := ai.choose_ball_in_hand_position(placement_balls, [5], 12.0, placement_context)
+	_expect(placement.x > 400.0 and absf(placement.y - 250.0) < 30.0, "Ball-in-hand AI must derive a strong ghost-ball alignment after evaluating the full table")
+	var direct_candidates := ai.planner.last_candidates.filter(func(item: AIShotCandidate) -> bool: return item.shot_type == &"direct")
+	_expect(not direct_candidates.is_empty(), "A clear table must produce an offensive direct candidate")
+	var beginner := AIDifficultyProfile.for_id(&"beginner")
+	var normal := AIDifficultyProfile.for_id(&"normal")
+	var master := AIDifficultyProfile.for_id(&"master")
+	_expect(beginner.aim_sigma > master.aim_sigma and beginner.maximum_candidates < master.maximum_candidates, "Difficulty must scale execution error and reasoning budget independently")
+	_expect(beginner.aim_sigma <= 0.032 and beginner.minimum_success >= 0.45 and beginner.planning_depth >= 1, "Even Beginner AI must retain competent aim, reject bad odds, and plan beyond a blind direct hit")
+	_expect(master.maximum_candidates == 96 and master.maximum_simulations == 20 and master.simulation_steps == 360, "Master AI must use the maximum strategic search budget")
+	_expect(master.aim_sigma > 0.0 and master.aim_sigma < normal.aim_sigma * 0.1, "Master must retain a tiny nonzero execution dispersion while being far more precise than Normal")
+	var power_calculator := AIPowerCalculator.new()
+	var physics := Dictionary(context.physics)
+	var short_power := power_calculator.calculate(100.0, 100.0, 0.0, &"direct", physics)
+	var long_power := power_calculator.calculate(600.0, 650.0, 0.0, &"direct", physics)
+	var cut_power := power_calculator.calculate(600.0, 650.0, 55.0, &"direct", physics)
+	_expect(short_power < long_power and long_power < cut_power, "Force calculation must increase from short to long routes and compensate energy loss on a cut")
+	for difficulty_id in [&"beginner", &"easy", &"normal", &"hard", &"professional", &"master"]:
+		var pocket_ai := PoolAI.new()
+		pocket_ai.configure(difficulty_id, &"strategic")
+		pocket_ai.set_deterministic_seed(7701)
+		var level_shot := pocket_ai.choose_shot(balls, [1], 12.0, context)
+		_expect(Vector2(level_shot.pocket).distance_to(Vector2(500, 0)) < 0.01, "Every difficulty must use the same correct pocket geometry on a clear table")
+		_expect(bool(Dictionary(level_shot.simulation).get("target_pocketed", false)), "Every difficulty must physically validate its selected route and force")
+		_expect(float(Dictionary(level_shot.simulation).get("target_pocket_speed", 0.0)) >= 75.0, "Every difficulty must retain a safe pocket-speed reserve after physical calibration")
+		_expect(float(Dictionary(level_shot.simulation).get("target_pocket_alignment", 0.0)) >= 0.9, "Every difficulty must validate a centered pocket entry direction")
+		_expect(float(level_shot.power) >= float(level_shot.validated_power_floor), "Every difficulty must preserve the calibrated minimum force after execution error")
+		var geometric_direction := Vector2(balls[0].position).direction_to(Vector2(level_shot.ghost))
+		_expect(absf(Vector2(level_shot.direction).angle_to(geometric_direction)) < 0.0001, "Difficulty execution must not corrupt a physically validated direction")
+	var choice_planner := AIShotPlanner.new()
+	var ranked_choices: Array[AIShotCandidate] = []
+	for score in [1000.0, 930.0, 875.0]:
+		var ranked := AIShotCandidate.new()
+		ranked.total_score = score
+		ranked.success_probability = 0.82
+		ranked_choices.append(ranked)
+	choice_planner.last_candidates = ranked_choices
+	for difficulty_id in [&"beginner", &"easy", &"normal", &"hard", &"professional", &"master"]:
+		var decision_profile := AIDifficultyProfile.for_id(difficulty_id)
+		for test_seed in range(24):
+			choice_planner.set_deterministic_seed(test_seed)
+			_expect(choice_planner._select_candidate(decision_profile, AIPersonalityProfile.new()) == ranked_choices[0], "Every AI level must consistently take the strongest fully analyzed decision")
+	var risky_choice := AIShotCandidate.new()
+	risky_choice.shot_type = &"direct"
+	risky_choice.object_number = 15
+	risky_choice.total_score = 1000.0
+	risky_choice.success_probability = 0.58
+	risky_choice.simulation = {"validated_pot": true}
+	var reliable_choice := AIShotCandidate.new()
+	reliable_choice.shot_type = &"direct"
+	reliable_choice.object_number = 10
+	reliable_choice.total_score = 900.0
+	reliable_choice.success_probability = 0.9
+	reliable_choice.simulation = {"validated_pot": true}
+	choice_planner.last_candidates = [risky_choice, reliable_choice]
+	_expect(choice_planner._select_candidate(normal, AIPersonalityProfile.new()) == reliable_choice, "AI must prefer a clearly more reliable scoring ball when the small score difference cannot justify the risky target")
+	var safer_remote := AIShotCandidate.new()
+	safer_remote.shot_type = &"direct"
+	safer_remote.object_number = 12
+	safer_remote.object_distance = 200.0
+	safer_remote.total_score = 4652.0
+	safer_remote.success_probability = 0.867
+	safer_remote.scratch_risk = 0.0
+	safer_remote.simulation = {"validated_pot": true}
+	var risky_hanger := AIShotCandidate.new()
+	risky_hanger.shot_type = &"direct"
+	risky_hanger.object_number = 8
+	risky_hanger.object_distance = 37.0
+	risky_hanger.total_score = 1521.0
+	risky_hanger.success_probability = 0.795
+	risky_hanger.scratch_risk = 0.36
+	risky_hanger.simulation = {"validated_pot": true}
+	choice_planner.last_candidates = [safer_remote, risky_hanger]
+	_expect(choice_planner._select_candidate(master, AIPersonalityProfile.new()) == safer_remote, "A ball at the mouth must not override a clearly safer and higher-value confirmed pot")
+	var rejected_winner := AIShotCandidate.new()
+	rejected_winner.shot_type = &"direct"
+	rejected_winner.total_score = 3006.0
+	rejected_winner.success_probability = 0.90
+	rejected_winner.simulation = {"valid": true, "target_pocketed": false, "validated_pot": false, "cue_pocketed": false}
+	var legal_safety := AIShotCandidate.new()
+	legal_safety.shot_type = &"safety"
+	legal_safety.total_score = 1020.0
+	legal_safety.simulation = {"valid": true, "cue_pocketed": false}
+	choice_planner.last_candidates = [rejected_winner, legal_safety]
+	_expect(choice_planner._select_candidate(master, AIPersonalityProfile.new()) == legal_safety, "A physically rejected winning attempt must not override a valid safety")
+	var budget_bank := AIShotCandidate.new()
+	budget_bank.target_number = 5
+	budget_bank.object_number = 5
+	budget_bank.shot_type = &"bank"
+	budget_bank.total_score = 1400.0
+	var budget_direct := AIShotCandidate.new()
+	budget_direct.target_number = 5
+	budget_direct.object_number = 5
+	budget_direct.shot_type = &"direct"
+	budget_direct.total_score = 1200.0
+	choice_planner.last_candidates = [budget_bank, budget_direct]
+	var budget_table := {"legal_numbers": [5]}
+	_expect(choice_planner._simulation_candidates(budget_table, master).has(budget_direct), "The best direct route for each legal ball must always receive a physical simulation slot")
+	var analyzer := AITableAnalyzer.new()
+	var table := analyzer.analyze(balls, [1], [Vector2(1000, 250)], 12.0, Vector2(1000, 500), context)
+	var predictor := AITrajectoryPredictor.new()
+	var candidate := predictor.direct_candidate(table.cue, analyzer.find_ball(table, 1), Vector2(500, 0), 0, table, analyzer, master)
+	_expect(candidate.accepted and candidate.ghost.distance_to(Vector2(500, 204)) < 0.01, "Ghost ball must be exactly two radii behind the object ball")
+	var blocked_balls := balls.duplicate()
+	blocked_balls.append(AIFakeBall.new(4, Vector2(500, 300)))
+	var blocked_table := analyzer.analyze(blocked_balls, [1], [Vector2(500, 0)], 12.0, Vector2(1000, 500), context)
+	var blocked := predictor.direct_candidate(blocked_table.cue, analyzer.find_ball(blocked_table, 1), Vector2(500, 0), 0, blocked_table, analyzer, master)
+	_expect(not blocked.accepted, "A ball inside the true two-radius cue corridor must reject a false direct pot")
+	var safety := AISafetyPlanner.new().generate(blocked_table, analyzer, master, AIPersonalityProfile.from_descriptor(&"defensive"))
+	_expect(not safety.is_empty() or not predictor.kick_candidates(blocked_table.cue, analyzer.find_ball(blocked_table, 1), blocked_table, analyzer, master).is_empty(), "A blocked offense should expose a legal safety or one-rail escape")
+
+func _test_direct_multiplayer_contract() -> void:
+	_expect(LanMultiplayerService.normalize_address(" 192.168.1.20 ") == "192.168.1.20", "Direct multiplayer should normalize a valid IPv4 address")
+	_expect(LanMultiplayerService.normalize_address("not an address").is_empty(), "Direct multiplayer should reject malformed addresses")
+	_expect(LanMultiplayerService.is_private_ipv4("10.0.0.8"), "Direct multiplayer should recognize private Wi-Fi addresses")
+	var internet_endpoint := LanMultiplayerService.parse_endpoint("pool.example.com:8123")
+	_expect(String(internet_endpoint.get("address", "")) == "pool.example.com" and int(internet_endpoint.get("port", 0)) == 8123, "Direct multiplayer should accept internet domains with a custom port")
+	var host := PoolSimulation.new()
+	host.configure_mode(&"eight_ball")
+	host.configure_lan(0, true)
+	host.new_match()
+	var initial_state := host.get_network_state()
+	_expect(Array(initial_state.get("balls", [])).size() == 16, "Multiplayer snapshots should contain the complete rack")
+	var guest := PoolSimulation.new()
+	guest.configure_mode(&"eight_ball")
+	guest.configure_lan(1, false)
+	guest.new_match()
+	guest.apply_network_state(initial_state)
+	_expect(guest.controls_locked and guest.rules.current_player == 0, "The guest must wait for the host's opening turn")
+	host.rules.current_player = 1
+	host.controls_locked = true
+	_expect(host.perform_remote_cue_placement(Vector2(270, 250)), "The remote opening player should confirm free cue-ball placement through the host")
+	_expect(host.balls[0].position.x <= PoolSimulation.HEAD_STRING_X, "The host must enforce the opening kitchen limit on remote clients")
+	_expect(host.perform_remote_shot(0.0, 0.35, Vector2.ZERO, GameContent.cues()[-1]), "The authoritative host should accept the guest's legal turn with its equipped cue")
+	_expect(host._shot_active, "A remote request should start the authoritative simulation")
+	host.free()
+	guest.free()
+
+func _test_profiles() -> void:
+	var arcade := PhysicsProfile.arcade()
+	var balanced := PhysicsProfile.balanced()
+	var realistic := PhysicsProfile.realistic()
+	_expect(arcade.cloth_deceleration < balanced.cloth_deceleration, "Arcade should roll longer than Balanced")
+	_expect(realistic.cloth_deceleration > balanced.cloth_deceleration, "Realistic should lose speed faster than Balanced")
+	var beginner_ai := PoolSimulation.new()
+	beginner_ai.configure_rival("Beginner", &"beginner")
+	var beginner_skill := beginner_ai.rival_skill
+	_expect(beginner_ai.ai_difficulty == &"beginner" and beginner_ai.ai.profile.id == &"beginner", "The selected beginner profile must reach the live AI controller")
+	beginner_ai.configure_rival("Master", &"master")
+	_expect(beginner_skill < beginner_ai.rival_skill, "The selectable match difficulty must also scale simulated rival scoring")
+	_expect(beginner_ai.ai_difficulty == &"master" and beginner_ai.ai.profile.id == &"master", "The selected master profile must replace the normal AI profile")
+	beginner_ai.free()
+	var save_script: Script = load("res://autoload/save_service.gd")
+	var fresh_service: Node = save_script.new()
+	_expect(String(fresh_service.defaults().settings.match_difficulty) == "normal", "New saves must persist a default difficulty for quick and special matches")
+	fresh_service.free()
+
+func _test_spherical_ball_physics() -> void:
+	var simulation := PoolSimulation.new()
+	var ball: Variant = PoolSimulation.BallState.new(10, Vector2(200, 250))
+	var initial_orientation: Quaternion = ball.orientation
+	simulation._prepare_ball_shot(ball, Vector2.RIGHT, simulation.profile.shot_speed(0.5), Vector2(0.35, -0.25))
+	_expect(ball.spin.length() <= 1.001 and ball.motion_state == &"sliding", "A struck ball must start with normalized English in the sliding state")
+	for step in range(120):
+		ball.position += ball.velocity * PoolSimulation.FIXED_STEP
+		simulation._apply_motion_decay(ball, PoolSimulation.FIXED_STEP)
+		simulation._integrate_ball_orientation(ball, PoolSimulation.FIXED_STEP)
+	_expect(not ball.orientation.is_equal_approx(initial_orientation), "Distance travelled must change the full spherical orientation")
+	_expect(ball.angular_velocity.length() > 0.0 and ball.velocity.length() < simulation.profile.shot_speed(0.5), "Rolling must remain synchronized while cloth friction removes speed")
+	_expect(simulation.profile.shot_speed(0.2) < simulation.profile.shot_speed(0.6) and simulation.profile.shot_speed(0.6) < simulation.profile.shot_speed(1.0), "The centralized shot curve must be monotonic")
+	_expect(not bool(ProjectSettings.get_setting("debug/physics_visualizer", true)), "The physics visualizer must remain disabled in normal builds")
+	var numbered_surface: Texture2D = simulation._create_ball_surface_texture(10)
+	_expect(numbered_surface != null and numbered_surface.get_width() == 256, "The 3D ball texture must carry its number and stripe on the rotating sphere")
+	simulation.free()
+
+func _test_group_assignment() -> void:
+	var rules := EightBallRules.new()
+	var balls: Array = []
+	for number in range(16):
+		balls.append(FakeBall.new(number, number == 1))
+	var result := rules.evaluate_shot(1, [1], false, balls)
+	_expect(result.legal, "An open-table hit on ball 1 should be legal")
+	_expect(rules.groups[0] == EightBallRules.Group.SOLIDS, "Pocketing ball 1 should assign solids")
+	_expect(result.continue_turn, "A legal own-group pocket should continue the turn")
+
+func _test_wrong_first_ball() -> void:
+	var rules := EightBallRules.new()
+	rules.groups = [EightBallRules.Group.SOLIDS, EightBallRules.Group.STRIPES]
+	var balls: Array = [FakeBall.new(0), FakeBall.new(2), FakeBall.new(10)]
+	var result := rules.evaluate_shot(10, [], false, balls)
+	_expect(result.foul, "A solid player hitting a stripe first should foul")
+	_expect(rules.current_player == 1, "A foul should pass the turn")
+
+func _test_early_eight_ball() -> void:
+	var rules := EightBallRules.new()
+	var balls: Array = [FakeBall.new(0), FakeBall.new(1), FakeBall.new(8, true)]
+	var result := rules.evaluate_shot(1, [8], false, balls)
+	_expect(rules.is_finished, "Pocketing ball 8 should finish the match")
+	_expect(result.winner == 1, "Early ball 8 should award the rival")
+
+func _test_wpa_eight_ball_break() -> void:
+	var balls: Array = []
+	for number in range(16):
+		balls.append(FakeBall.new(number, number == 1))
+	var rules := EightBallRules.new()
+	var break_result := rules.evaluate_shot(1, [1], false, balls, true, true, 4)
+	_expect(break_result.legal and break_result.continue_turn, "A legal 8-ball break pocket should continue the inning")
+	_expect(rules.groups[0] == EightBallRules.Group.OPEN, "The 8-ball table must remain open after the break")
+	var eight_break := EightBallRules.new()
+	var eight_result := eight_break.evaluate_shot(1, [8], false, balls, true, true, 4)
+	_expect(bool(eight_result.spot_eight) and not eight_break.is_finished, "The 8-ball made on a legal break must be spotted, not end the rack")
+	var assigned := EightBallRules.new()
+	assigned.groups = [EightBallRules.Group.SOLIDS, EightBallRules.Group.STRIPES]
+	var no_rail := assigned.evaluate_shot(2, [], false, balls, false, false, 0)
+	_expect(no_rail.foul, "A shot with no pocket and no rail after contact must be a foul")
+
+func _test_wpa_nine_ball_rules() -> void:
+	var combo := NineBallRules.new()
+	var combo_result := combo.evaluate_shot(1, [9], false, true, 1)
+	_expect(combo_result.legal and combo.is_finished and combo.winner == 0, "A legal combination into the 9-ball must win immediately")
+	var foul := NineBallRules.new()
+	var foul_result := foul.evaluate_shot(2, [9], false, true, 1)
+	_expect(foul_result.foul and bool(foul_result.spot_nine), "A 9-ball pocketed after hitting the wrong ball first must be spotted")
+	var three_fouls := NineBallRules.new()
+	for index in range(3):
+		three_fouls.current_player = 0
+		three_fouls.evaluate_shot(2, [], false, false, 1)
+	_expect(three_fouls.is_finished and three_fouls.winner == 1, "Three consecutive 9-ball fouls must lose the rack")
+
+func _test_simulation_settles() -> void:
+	var simulation := PoolSimulation.new()
+	simulation.new_match()
+	var cue: Variant = simulation.balls[0]
+	var start: Vector2 = cue.position
+	cue.velocity = Vector2(520.0, 0.0)
+	for step in range(3600):
+		simulation._step_simulation(PoolSimulation.FIXED_STEP)
+	_expect(cue.position.distance_to(start) > 50.0, "A moving cue ball should advance across the table")
+	_expect(simulation._all_stopped(), "The fixed-step simulation should settle without residual motion")
+	simulation.free()
+
+func _test_content_progression() -> void:
+	_expect(GameContent.REGIONS.size() == 6, "Story Mode should expose six playable districts")
+	_expect(GameContent.npcs().size() == 60, "Story Mode should expose sixty distinct NPCs")
+	_expect(GameContent.cues().size() == 65, "Shop should expose sixty-five distinct cues")
+	var defeated_npcs: Array = []
+	for region_index in range(GameContent.REGIONS.size()):
+		var region_data: Dictionary = GameContent.REGIONS[region_index]
+		_expect(GameContent.npcs_for_region(String(region_data.id)).size() == 10, "Every region should expose ten NPC rivals")
+		_expect(GameContent.is_region_unlocked(region_data, defeated_npcs), "A district must unlock only after the previous district is complete")
+		var region_modes: Array[StringName] = []
+		for npc_data in GameContent.npcs_for_region(String(region_data.id)):
+			var match_mode := StringName(npc_data.match_mode)
+			_expect(match_mode in [&"eight_ball", &"nine_ball", &"mode_61"], "Every story rival must use 8-ball, 9-ball, or Mode 61")
+			if not region_modes.is_empty():
+				_expect(region_modes[-1] != match_mode, "Story matches must not repeat the same rules consecutively")
+			region_modes.append(match_mode)
+		_expect(region_modes.has(&"eight_ball") and region_modes.has(&"nine_ball") and region_modes.has(&"mode_61"), "Every district must mix all three core rule sets")
+		if region_index + 1 < GameContent.REGIONS.size():
+			_expect(not GameContent.is_region_unlocked(GameContent.REGIONS[region_index + 1], defeated_npcs), "The next district must remain locked before all ten rivals are defeated")
+		for npc_id in region_data.npc_ids:
+			defeated_npcs.append(String(npc_id))
+		_expect(GameContent.is_region_completed(region_data, defeated_npcs), "Defeating all ten rivals must complete the district")
+	for index in range(1, GameContent.REGIONS.size()):
+		_expect(int(GameContent.REGIONS[index].unlock_wins) > int(GameContent.REGIONS[index - 1].unlock_wins), "Region unlock requirements must increase")
+	var cues := GameContent.cues()
+	for index in range(1, cues.size()):
+		_expect(int(cues[index].price) > int(cues[index - 1].price), "Cue prices must increase with tier")
+		_expect(float(cues[index].power) >= float(cues[index - 1].power), "Cue power must not regress through the catalog")
+		_expect(float(cues[index].aim) >= float(cues[index - 1].aim), "Cue aim must not regress through the catalog")
+		_expect(float(cues[index].spin) >= float(cues[index - 1].spin), "Cue spin must not regress through the catalog")
+		_expect(float(cues[index].control) >= float(cues[index - 1].control), "Cue control must not regress through the catalog")
+
+func _test_economy_balance() -> void:
+	_expect(EconomyBalance.STARTING_COINS == 100, "A new player should start well below every premium item")
+	var regions := GameContent.REGIONS
+	var campaign_reward := EconomyBalance.STARTING_COINS
+	for region_index in range(regions.size()):
+		var region_data: Dictionary = regions[region_index]
+		_expect(int(region_data.entry) == 0, "Story chapters must never charge an entry fee")
+		_expect(int(region_data.completion_bonus) == EconomyBalance.district_completion_bonus(region_index), "Every district must expose its balanced completion bonus")
+		for npc_data in GameContent.npcs_for_region(String(region_data.id)):
+			campaign_reward += int(npc_data.reward)
+		campaign_reward += int(region_data.completion_bonus)
+		if region_index > 0:
+			_expect(int(region_data.reward) > int(regions[region_index - 1].reward), "Story rewards must rise with district difficulty")
+			_expect(int(region_data.completion_bonus) > int(regions[region_index - 1].completion_bonus), "District completion bonuses must rise with difficulty")
+	var cues := GameContent.cues()
+	_expect(int(cues[1].price) > EconomyBalance.STARTING_COINS, "The first upgrade should be earned instead of purchased immediately")
+	var early_savings := EconomyBalance.STARTING_COINS
+	var first_district_npcs := GameContent.npcs_for_region("velvet")
+	for index in range(first_district_npcs.size()):
+		early_savings += int(first_district_npcs[index].reward)
+	early_savings += int(GameContent.REGIONS[0].completion_bonus)
+	var second_district_npcs := GameContent.npcs_for_region("cobalt")
+	for index in range(5):
+		early_savings += int(second_district_npcs[index].reward)
+	_expect(int(cues[1].price) > early_savings, "The first paid cue should remain locked through the first district and five Cobalt victories without ball bonuses")
+	early_savings += int(second_district_npcs[5].reward)
+	_expect(int(cues[1].price) <= early_savings, "Six Cobalt victories after finishing the first district must guarantee the first paid cue")
+	_expect(int(cues[-1].price) > campaign_reward, "The final legendary cue should remain a post-story aspiration")
+	_expect(int(cues[15].price) <= campaign_reward and int(cues[16].price) > campaign_reward, "A no-spend story completion should reach roughly one quarter of the long cue catalog")
+	_expect(int(GameContent.POWERUPS[0].price) >= 5000 and int(GameContent.POWERUPS[-1].price) >= 18000, "Power-ups must be rare and expensive strategic consumables")
+	_expect(EconomyBalance.quick_match_reward(&"master") >= EconomyBalance.quick_match_reward(&"beginner") * 10, "Post-story master matches must support the high-end economy")
+	_expect(EconomyBalance.rematch_reward(int(GameContent.npc("n00").reward)) < int(GameContent.npc("n00").reward), "Rematches must pay less than first victories to prevent easy farming")
+	_expect(EconomyBalance.earned_coins(false, 5, 999) == 5 * EconomyBalance.LOSS_BALL_BONUS, "Defeats should pay only a small performance consolation")
+
+func _test_cue_attribute_physics() -> void:
+	var cues := GameContent.cues()
+	var starter: Dictionary = cues[0]
+	var best: Dictionary = cues[-1]
+	var starter_simulation := PoolSimulation.new()
+	starter_simulation._opening_player_override = 0
+	starter_simulation.new_match()
+	starter_simulation.configure_content(starter, GameContent.REGIONS[0])
+	starter_simulation._set_ball_in_hand(false)
+	starter_simulation._execute_shot(0.0, 1.0, Vector2(0.72, 0.0))
+	var starter_cue: Variant = starter_simulation._ball_by_number(0)
+	var starter_speed: float = starter_cue.velocity.length()
+	var starter_spin: float = starter_cue.spin.length()
+	var starter_effects: Dictionary = starter_simulation.cue_attribute_effects()
+
+	var best_simulation := PoolSimulation.new()
+	best_simulation._opening_player_override = 0
+	best_simulation.new_match()
+	best_simulation.configure_content(best, GameContent.REGIONS[0])
+	best_simulation._set_ball_in_hand(false)
+	best_simulation._execute_shot(0.0, 1.0, Vector2(0.72, 0.0))
+	var best_cue: Variant = best_simulation._ball_by_number(0)
+	var best_speed: float = best_cue.velocity.length()
+	var best_spin: float = best_cue.spin.length()
+	var best_effects: Dictionary = best_simulation.cue_attribute_effects()
+
+	_expect(best_speed > starter_speed + 180.0, "A top cue must produce materially more real cue-ball speed than the starter at equal pull")
+	_expect(best_spin > starter_spin + 0.20, "A top cue must apply materially more real English than the starter at the same selected contact point")
+	_expect(float(best_effects.aim_line_distance) > float(starter_effects.aim_line_distance) + 500.0, "Aim must extend the useful trajectory preview instead of being a cosmetic stat")
+	_expect(float(best_effects.aim_input_scale) < float(starter_effects.aim_input_scale), "Control must provide finer directional adjustment")
+	_expect(float(best_effects.minimum_speed_multiplier) < float(starter_effects.minimum_speed_multiplier), "Control must unlock genuinely softer low-speed shots")
+	_expect(float(best_effects.maximum_speed_multiplier) > float(starter_effects.maximum_speed_multiplier), "Power must retain distinct physical capacity from starter to top cue")
+	_expect(float(best_effects.spin_capacity) > float(starter_effects.spin_capacity), "Spin must retain distinct capacity without upper-tier saturation")
+	starter_simulation.free()
+	best_simulation.free()
+
+func _test_touch_cue_shot() -> void:
+	var simulation := PoolSimulation.new()
+	simulation.new_match()
+	_finish_opening_for_test(simulation)
+	simulation._table_origin = Vector2(80.0, 80.0)
+	simulation._render_scale = 0.9
+	var cue: Variant = simulation.balls[0]
+	var cue_screen: Vector2 = simulation._table_to_screen(cue.position)
+	var press := InputEventScreenTouch.new()
+	press.index = 7
+	press.pressed = true
+	press.position = cue_screen - Vector2(95.0, 0.0)
+	simulation._input(press)
+	var drag := InputEventScreenDrag.new()
+	drag.index = 7
+	drag.position = press.position - Vector2(205.0, 0.0)
+	simulation._input(drag)
+	var release := InputEventScreenTouch.new()
+	release.index = 7
+	release.pressed = false
+	release.position = drag.position
+	simulation._input(release)
+	_expect(simulation.controls_locked, "Releasing a pulled cue should start and lock the shot")
+	_expect(cue.velocity.length() > 200.0, "Touch cue pull should impart velocity to the cue ball")
+	simulation.free()
+
+func _test_android_interaction_contracts() -> void:
+	_expect(int(ProjectSettings.get_setting("display/window/handheld/orientation", -1)) == 0, "Android must be exported in landscape orientation")
+	_expect(String(ProjectSettings.get_setting("display/window/stretch/aspect", "")) == "expand", "Mobile aspect ratios must expand the viewport instead of drawing black bars")
+	var simulation := PoolSimulation.new()
+	simulation.new_match()
+	simulation._table_origin = Vector2(80.0, 80.0)
+	simulation._render_scale = 0.9
+	var initial_origin := simulation._table_origin
+	var initial_scale := simulation._render_scale
+	var cue: Variant = simulation.balls[0]
+	var cue_screen: Vector2 = simulation._table_to_screen(cue.position)
+	var press := InputEventScreenTouch.new()
+	press.index = 31
+	press.pressed = true
+	press.position = cue_screen + Vector2(0.0, 100.0)
+	simulation._input(press)
+	var drag := InputEventScreenDrag.new()
+	drag.index = 31
+	drag.position = press.position + Vector2(75.0, -55.0)
+	drag.relative = Vector2(75.0, -55.0)
+	simulation._input(drag)
+	_expect(simulation._table_origin.is_equal_approx(initial_origin) and is_equal_approx(simulation._render_scale, initial_scale), "Aiming gestures must never move or zoom the automatically fitted table")
+	var reserved_area := Rect2(Vector2(120, 90), Vector2(980, 500))
+	simulation.set_play_area(reserved_area)
+	var table_visual_rect := Rect2(simulation._table_origin - Vector2.ONE * 40.0 * simulation._render_scale, (PoolSimulation.TABLE_SIZE + Vector2.ONE * 80.0) * simulation._render_scale)
+	_expect(reserved_area.encloses(table_visual_rect), "Automatic table fitting must keep rails and pockets completely inside the reserved play area")
+	simulation._set_ball_in_hand(false)
+	var before_adjustment := simulation.aim_angle
+	simulation.adjust_aim(deg_to_rad(0.35))
+	_expect(is_equal_approx(simulation.aim_angle, before_adjustment + deg_to_rad(0.35)), "Bottom aim controls must adjust the player direction in precise fixed steps")
+	simulation.free()
+	var touch_scroll_script: Script = load("res://ui/touch_scroll_container.gd")
+	var touch_scroll: ScrollContainer = touch_scroll_script.new()
+	_expect(touch_scroll.has_method(&"_input"), "Mobile lists must expose direct touch-drag scrolling")
+	touch_scroll.free()
+	var app_source := FileAccess.get_file_as_string("res://ui/app.gd")
+	_expect(app_source.find("OptionButton.new()") == -1, "Android selectors must use touch-sized segmented controls instead of native popup OptionButtons")
+	_expect(app_source.find("cycle_camera") == -1 and app_source.find("_on_camera") == -1, "Match UI must not expose manual camera modes after automatic table fitting")
+	_expect(app_source.find("_match_table_slot.resized.connect") == -1, "Ordinary HUD changes must not continually resize the table during a match")
+	var simulation_source := FileAccess.get_file_as_string("res://gameplay/physics/pool_simulation.gd")
+	_expect(simulation_source.find("size_changed.connect(_refresh_layout)") == -1, "Table fitting must be controlled by the settled match layout instead of reacting independently to every resize event")
+	_expect(simulation_source.find("_draw_opening_draw()") >= 0, "The animated opening draw interface must remain visible before the first turn")
+	_expect(simulation_source.find("shot_speed(float(rival_shot.power), 0.92)") == -1, "Mode 61 must execute exactly the force physically validated by the AI")
+	var audio_script: Script = load("res://autoload/audio_service.gd")
+	_expect(audio_script.get_source_code().find("load_from_file") == -1, "Android audio must use imported resources instead of loose file access")
+	_expect(FileAccess.file_exists("res://addons/GodotGooglePlayBilling/BillingClient.gd"), "The Android build must package the Google Play Billing client")
+	_expect(bool(ProjectSettings.get_setting("editor_plugins/enabled", PackedStringArray()).has("res://addons/GodotGooglePlayBilling/plugin.cfg")), "The Google Play Billing export plugin must stay enabled")
+	var monetization_source := FileAccess.get_file_as_string("res://autoload/monetization_service.gd")
+	_expect(monetization_source.find("store_test_mode") == -1 and monetization_source.find("local_store") == -1, "The commercial store must never grant simulated purchases")
+	_expect(monetization_source.find("purchase_state") >= 0 and monetization_source.find("purchase_token") >= 0 and monetization_source.find("consume_purchase") >= 0, "Real billing must validate the purchase state, deduplicate the Play token and consume coin products")
+	for product_id in ["coins_5000", "coins_15000", "coins_50000", "coins_150000"]:
+		_expect(monetization_source.find(product_id) >= 0, "Every configured Play Console product ID must remain in the billing catalog")
+	var export_source := FileAccess.get_file_as_string("res://export_presets.cfg")
+	_expect(export_source.find("gradle_build/export_format=1") >= 0 and export_source.find("midnight-runout.aab") >= 0, "The Google Play production preset must export an Android App Bundle")
+
+func _test_editor_admin_unlock() -> void:
+	var app_source := FileAccess.get_file_as_string("res://ui/app.gd")
+	_expect(app_source.find("OS.has_feature(\"editor\")") >= 0, "The administrative unlock must be restricted to editor-enabled Godot runs")
+	var handler_start := app_source.find("func _apply_editor_admin_code")
+	var handler_end := app_source.find("\nfunc ", handler_start + 1)
+	var handler_source := app_source.substr(handler_start, handler_end - handler_start)
+	_expect(handler_start >= 0 and handler_source.find("_editor_story_unlock_all = true") >= 0, "The administrative unlock must use an in-memory session flag")
+	_expect(handler_source.find("SaveService") == -1 and handler_source.find("save_now") == -1, "The administrative unlock handler must never touch the persistent save service")
+	_expect(app_source.find("if editor_story_test:\n\t\tpass") >= 0, "Story match results must skip persistent progression during an editor test session")
+
+func _test_mouse_cue_shot() -> void:
+	var simulation := PoolSimulation.new()
+	simulation.new_match()
+	_finish_opening_for_test(simulation)
+	simulation._table_origin = Vector2(80.0, 80.0)
+	simulation._render_scale = 0.9
+	var cue: Variant = simulation.balls[0]
+	var cue_screen: Vector2 = simulation._table_to_screen(cue.position)
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = cue_screen - Vector2(95.0, 0.0)
+	simulation._input(press)
+	var drag := InputEventMouseMotion.new()
+	drag.position = press.position - Vector2(205.0, 0.0)
+	drag.relative = Vector2(-205.0, 0.0)
+	simulation._input(drag)
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.position = drag.position
+	simulation._input(release)
+	_expect(simulation.controls_locked, "Mouse pull on PC should trigger the same shot state as touch")
+	_expect(cue.velocity.length() > 200.0, "Mouse cue pull should impart velocity for desktop testing")
+	simulation.free()
+
+func _test_special_modes() -> void:
+	var expected_ball_counts := {
+		&"nine_ball": 10,
+		&"mode_61": 16,
+		&"time_attack": 16,
+		&"precision": 7,
+		&"trick_shot": 4,
+		&"arcade": 16,
+	}
+	for mode: StringName in expected_ball_counts:
+		var simulation := PoolSimulation.new()
+		simulation.configure_mode(mode)
+		simulation.new_match()
+		_expect(simulation.balls.size() == int(expected_ball_counts[mode]), "%s should load its own table layout" % mode)
+		_expect(not simulation.get_mode_summary().is_empty(), "%s should expose live objective counters" % mode)
+		_expect(simulation._is_special_mode(), "%s should use the special-mode rule path" % mode)
+		simulation.free()
+
+func _test_npc_story_dialogues() -> void:
+	var intros := {}
+	var reveals := {}
+	var losses := {}
+	var player_lines := {}
+	var npc_lines := {}
+	for npc_data in GameContent.npcs():
+		_expect(npc_data.dialogue is Array and npc_data.dialogue.size() == 3, "%s should have a three-part pre-match dialogue" % npc_data.name)
+		_expect(npc_data.conversation is Array and npc_data.conversation.size() == 5, "%s should have a five-beat staged conversation" % npc_data.name)
+		_expect(String(npc_data.conversation[1].speaker) == "VOCÊ", "%s conversation should alternate with the player" % npc_data.name)
+		_expect(String(npc_data.conversation[3].speaker) == "VOCÊ", "%s conversation should return to the player before the challenge" % npc_data.name)
+		_expect(not String(npc_data.win).is_empty(), "%s should reveal story after victory" % npc_data.name)
+		intros[String(npc_data.dialogue[1])] = true
+		reveals[String(npc_data.win)] = true
+		losses[String(npc_data.loss)] = true
+		player_lines[String(npc_data.conversation[1].text)] = true
+		player_lines[String(npc_data.conversation[3].text)] = true
+		npc_lines[String(npc_data.conversation[0].text)] = true
+		npc_lines[String(npc_data.conversation[2].text)] = true
+		npc_lines[String(npc_data.conversation[4].text)] = true
+	_expect(intros.size() == 60, "Every NPC should have a distinct personal story")
+	_expect(reveals.size() == 60, "Every NPC should have a distinct victory reveal")
+	_expect(losses.size() == 60, "Every NPC should have a distinct defeat response")
+	_expect(player_lines.size() == 120, "The player should have two unique authored responses for every rival")
+	_expect(npc_lines.size() == 180, "Every NPC beat should be unique across the complete story")
+	_expect(FileAccess.file_exists("res://data/story_content.gd"), "Original Story Mode content must be packaged")
+	_expect(FileAccess.file_exists("res://assets/cues/cue_atlas_premium.png"), "The 35-cue premium atlas should be packaged")
+	_expect(FileAccess.file_exists("res://assets/cues/cue_atlas_professional_2.png"), "The 30-cue professional atlas should be packaged")
+	_expect(FileAccess.file_exists("res://assets/characters/npc_atlas_c.png") and FileAccess.file_exists("res://assets/characters/npc_atlas_d.png"), "Both new 15-NPC portrait atlases should be packaged")
+
+func _test_edge_cue_and_ball_drawer() -> void:
+	var simulation := PoolSimulation.new()
+	simulation.new_match()
+	_finish_opening_for_test(simulation)
+	simulation._table_origin = Vector2.ZERO
+	simulation._render_scale = 1.0
+	var cue: Variant = simulation.balls[0]
+	cue.position = Vector2(PoolSimulation.BALL_RADIUS, 250.0)
+	simulation.aim_angle = 0.0
+	var segment := simulation._cue_screen_segment(cue, Vector2.RIGHT)
+	_expect(simulation._is_touching_cue(segment.handle), "An edge handle should keep an off-screen cue draggable")
+	_expect(segment.handle.x >= 24.0, "The edge cue handle should remain inside the PC viewport")
+	var edge_press := InputEventScreenTouch.new()
+	edge_press.index = 12
+	edge_press.pressed = true
+	edge_press.position = segment.handle
+	simulation._input(edge_press)
+	var edge_drag := InputEventScreenDrag.new()
+	edge_drag.index = 12
+	edge_drag.position = Vector2(segment.handle) + Vector2(210, 0)
+	simulation._input(edge_drag)
+	var edge_release := InputEventScreenTouch.new()
+	edge_release.index = 12
+	edge_release.pressed = false
+	edge_release.position = edge_drag.position
+	simulation._input(edge_release)
+	_expect(cue.velocity.length() > 200.0, "The inward edge gesture should charge an otherwise off-screen cue")
+	simulation.free()
+	var drawer := PocketedBallDrawer.new()
+	drawer.size = Vector2(76, 440)
+	drawer.add_ball(3)
+	drawer.add_ball(0)
+	_expect(drawer._entries.size() == 1, "The drawer should retain object balls but not a respotted cue ball")
+	drawer._process(0.1)
+	_expect(float(drawer._entries[0].progress) > 0.0 and float(drawer._entries[0].progress) < 1.0, "A pocketed ball should visibly travel through the drawer chute")
+	var falling_state := drawer._entry_visual_state(0, 0.08)
+	_expect(Vector2(falling_state.center).y > 64.0, "The drawer ball should begin descending immediately without an entrance pause")
+	var resting_state := drawer._entry_visual_state(0, 1.0)
+	_expect(Vector2(resting_state.center).y >= drawer.size.y - 25.0, "The first pocketed ball should rest at the bottom of the return drawer")
+	drawer.remove_ball(3)
+	_expect(drawer._entries.is_empty(), "A spotted object ball should leave the pocket drawer")
+	drawer.free()
+	var audio_script: Script = load("res://autoload/audio_service.gd")
+	var audio_service: Node = audio_script.new()
+	audio_service._ready()
+	_expect(audio_service._ball_stream is AudioStreamMP3, "Pool collisions should use the real CC0 recording")
+	_expect(audio_service._ball_stream.get_length() > 0.2, "The recorded collision sample should decode with audible duration")
+	_expect(FileAccess.file_exists("res://assets/audio/cue_strike_zoom_h5.mp3"), "The Zoom H5 cue strike should be packaged")
+	_expect(FileAccess.file_exists("res://assets/audio/ball_pocket_cc0_routenote.mp3"), "The new CC0 pocket recording should be packaged")
+	_expect(audio_service._cue_stream.get_length() > 5.0, "The Zoom H5 cue strike should decode with its real recorded tail")
+	_expect(audio_service._cue_player != null and audio_service._cue_player.stream == audio_service._cue_stream, "The cue recording should use its own stoppable player")
+	_expect(float(audio_service.CUE_MAX_DURATION) <= 0.5, "The cue recording should be trimmed to a short impact")
+	_expect(audio_service.has_method(&"stop_cue"), "The long cue recording should stop when table motion ends")
+	_expect(audio_service._pocket_stream.get_length() > 1.0, "The pocket recording should include the ball return roll")
+	audio_service.free()
+	_expect(PoolSimulation.POCKET_RADIUS < 24.0, "Competition pockets should be narrower than the old arcade mouths")
+	_expect(PoolSimulation.CORNER_POCKET_RADIUS > PoolSimulation.POCKET_RADIUS, "Corner pockets should be slightly more forgiving than the unchanged middle pockets")
+	_expect(PoolSimulation.CORNER_JAW_BEVEL >= 10.0 and PoolSimulation._pocket_corner_opening_for_test() >= 49.0, "Corner pockets should expose a mildly wider diagonal mouth like the 8 Ball Pool reference")
+	_expect(PoolSimulation.CORNER_JAW_BEVEL > PoolSimulation.MIDDLE_JAW_BEVEL, "Corner-pocket jaws should be slightly larger while middle-pocket jaws remain unchanged")
+	_expect(PoolSimulation.TABLE_CORNER_BLOCK_RADIUS > PoolSimulation.CORNER_POCKET_COLLAR_RADIUS, "The solid table corner blocks should contain the corner pocket collars")
+	_expect(PoolSimulation.TABLE_CORNER_BLOCK_RADIUS <= 32.0, "Corner blocks should stay contained within the outer rail instead of becoming oversized discs")
+	var cue_render_simulation := PoolSimulation.new()
+	cue_render_simulation._setup_equipped_cue_sprite()
+	var equipped_atlas := cue_render_simulation._cue_sprite.texture as AtlasTexture
+	_expect(equipped_atlas != null and equipped_atlas.filter_clip, "The equipped cue atlas should clip cell borders so no black grid line leaks onto the table")
+	cue_render_simulation.free()
+	var jaw_simulation := PoolSimulation.new()
+	var corner_capture := PoolSimulation.BallState.new(11, Vector2(PoolSimulation.CORNER_POCKET_RADIUS - 0.2, 0.0))
+	jaw_simulation._check_pocket_or_cushion(corner_capture)
+	_expect(corner_capture.pocketed, "The widened corner capture should accept a ball just beyond the middle-pocket radius")
+	var middle_capture := PoolSimulation.BallState.new(12, Vector2(PoolSimulation.TABLE_SIZE.x * 0.5 + PoolSimulation.CORNER_POCKET_RADIUS - 0.2, 0.0))
+	jaw_simulation._check_pocket_or_cushion(middle_capture)
+	_expect(not middle_capture.pocketed, "Middle-pocket capture should remain unchanged when only corner mouths are widened")
+	_expect(jaw_simulation._pocket_jaw_segments().size() == 12, "Every visible blue pocket bevel should expose a matching collision segment")
+	_expect(jaw_simulation._cushion_collision_segments().size() == 18, "All six long inner cushion edges plus twelve pocket bevels should have collision")
+	var jaw_segment: PackedVector2Array = jaw_simulation._pocket_jaw_segments()[0]
+	var jaw_midpoint: Vector2 = jaw_segment[0].lerp(jaw_segment[1], 0.5)
+	var jaw_normal: Vector2 = (jaw_segment[1] - jaw_segment[0]).orthogonal().normalized()
+	if jaw_normal.dot(PoolSimulation.TABLE_SIZE * 0.5 - jaw_midpoint) < 0.0:
+		jaw_normal = -jaw_normal
+	var jaw_ball := PoolSimulation.BallState.new(4, jaw_midpoint + jaw_normal * (PoolSimulation.BALL_RADIUS - 1.0))
+	jaw_ball.velocity = -jaw_normal * 180.0
+	_expect(jaw_simulation._resolve_cushion_collision(jaw_ball) and jaw_ball.velocity.dot(jaw_normal) > 0.0, "A ball should rebound from the full angled blue jaw face")
+	var jaw_nose: Vector2 = jaw_segment[1]
+	var center_approach := Vector2(1, 1).normalized()
+	var nose_ball := PoolSimulation.BallState.new(5, jaw_nose + center_approach * (PoolSimulation.BALL_RADIUS - 0.5))
+	nose_ball.velocity = -center_approach * 210.0
+	_expect(jaw_simulation._resolve_cushion_collision(nose_ball) and nose_ball.velocity.dot(center_approach) > 0.0, "A ball arriving from table center should rebound from the rounded physical jaw nose")
+	var moving_nose_ball := PoolSimulation.BallState.new(6, jaw_nose + center_approach * 90.0)
+	moving_nose_ball.velocity = -center_approach * 420.0
+	var nose_rebounded := false
+	for step in range(80):
+		moving_nose_ball.position += moving_nose_ball.velocity * PoolSimulation.FIXED_STEP
+		jaw_simulation._check_pocket_or_cushion(moving_nose_ball)
+		if moving_nose_ball.velocity.dot(center_approach) > 0.0:
+			nose_rebounded = true
+			break
+	_expect(nose_rebounded and not moving_nose_ball.pocketed, "A full-speed gameplay trajectory from table center should visibly rebound instead of passing through the blue corner")
+	var top_rail_ball := PoolSimulation.BallState.new(7, Vector2(250, PoolSimulation.CUSHION_DEPTH + PoolSimulation.BALL_RADIUS - 1.0))
+	top_rail_ball.velocity = Vector2(0, -240)
+	_expect(jaw_simulation._resolve_cushion_collision(top_rail_ball) and top_rail_ball.velocity.y > 0.0, "The complete long blue top edge marked in red should rebound balls")
+	var bottom_rail_ball := PoolSimulation.BallState.new(9, Vector2(750, PoolSimulation.TABLE_SIZE.y - PoolSimulation.CUSHION_DEPTH - PoolSimulation.BALL_RADIUS + 1.0))
+	bottom_rail_ball.velocity = Vector2(0, 240)
+	_expect(jaw_simulation._resolve_cushion_collision(bottom_rail_ball) and bottom_rail_ball.velocity.y < 0.0, "The complete long blue bottom edge marked in red should rebound balls")
+	jaw_simulation.free()
+
+func _test_powerup_catalog_and_activation() -> void:
+	_expect(GameContent.POWERUPS.size() == 3, "The shop should start with exactly three power-ups")
+	var save_script: Script = load("res://autoload/save_service.gd")
+	var fresh_service: Node = save_script.new()
+	var fresh_save: Dictionary = fresh_service.defaults()
+	_expect(fresh_save.powerups is Dictionary and fresh_save.powerups.size() == 3, "New and migrated saves should contain the three power-up inventory slots")
+	fresh_service.free()
+	var identifiers := {}
+	for powerup in GameContent.POWERUPS:
+		identifiers[String(powerup.id)] = true
+		_expect(int(powerup.price) > 0 and not String(powerup.description).is_empty(), "Every power-up needs a price and gameplay description")
+	_expect(identifiers.has("ball_in_hand") and identifiers.has("precision_line") and identifiers.has("control_boost"), "The initial power-up set should include ball-in-hand, pro trajectory and control")
+	var simulation := PoolSimulation.new()
+	simulation.new_match()
+	_finish_opening_for_test(simulation)
+	_expect(simulation.activate_powerup("precision_line") and simulation._powerup_trajectory_shots == 1, "Linha Pro should arm the full trajectory for one shot")
+	_expect(simulation.activate_powerup("control_boost") and simulation._powerup_control_shots == 1, "Controle Total should arm the next shot")
+	_expect(simulation.activate_powerup("ball_in_hand") and simulation.ball_in_hand, "Bola na Mão should unlock cue-ball placement")
+	simulation.free()
+
+func _test_trajectory_and_rival_duels() -> void:
+	var simulation := PoolSimulation.new()
+	simulation.configure_mode(&"arcade")
+	simulation.configure_rival("Rival de teste", &"hard")
+	simulation.new_match()
+	_expect(simulation.rival_target == 1500, "Arcade duels should expose the shared competitive target")
+	_expect(simulation.get_mode_summary().contains("RIVAL DE TESTE"), "Special-mode HUD should identify the random rival")
+	simulation._apply_special_rival_result(1)
+	_expect(simulation.rival_score > 0 and simulation.rival_turns == 1, "A rival turn should update the visible duel score")
+	var cue: Variant = simulation.balls[0]
+	var target: Variant = simulation.balls[1]
+	var direction: Vector2 = cue.position.direction_to(target.position)
+	var hit := simulation._predict_first_hit(cue.position, direction)
+	var route := simulation._predict_object_route(int(hit.number), hit.position, direction)
+	_expect(not route.is_empty(), "Aim assistance should calculate the object-ball route after contact")
+	_expect(Vector2(route.finish).distance_to(Vector2(route.start)) > PoolSimulation.BALL_RADIUS, "Predicted object route should advance beyond the collision point")
+	var corner_direction: Vector2 = cue.position.direction_to(Vector2.ZERO)
+	var corner_route := simulation._predict_cue_cushion_route(cue.position, corner_direction)
+	_expect(bool(corner_route.pocket), "A cue-ball line aimed directly into a corner should predict the scratch instead of a false rebound")
+	var rail_route := simulation._predict_cue_cushion_route(cue.position, Vector2(0.35, -1.0).normalized())
+	_expect(not bool(rail_route.pocket) and Vector2(rail_route.direction).y > 0.0, "A cue-ball line aimed at a rail should calculate the reflected white-ball path")
+	simulation.free()
+
+func _test_ball_in_hand_placement() -> void:
+	var simulation := PoolSimulation.new()
+	simulation.new_match()
+	simulation._opening_placement_active = false
+	simulation._table_origin = Vector2(80.0, 80.0)
+	simulation._render_scale = 0.9
+	simulation._begin_ball_in_hand()
+	var target_table := Vector2(430.0, 135.0)
+	var target_screen := simulation._table_to_screen(target_table)
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = target_screen
+	simulation._input(press)
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.position = target_screen
+	simulation._input(release)
+	var cue: Variant = simulation.balls[0]
+	_expect(cue.position.distance_to(target_table) < 1.0, "Ball in hand should let the player freely position the cue ball")
+	_expect(not simulation.ball_in_hand, "Releasing a valid ball-in-hand placement should return to aiming")
+	simulation.free()
+
+func _test_spin_pad_mouse() -> void:
+	var spin_pad := SpinPad.new()
+	spin_pad.size = Vector2(220, 220)
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = Vector2(185, 55)
+	spin_pad._gui_input(press)
+	var drag := InputEventMouseMotion.new()
+	drag.position = Vector2(190, 110)
+	spin_pad._gui_input(drag)
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.position = Vector2(190, 110)
+	spin_pad._gui_input(release)
+	_expect(spin_pad.value.x > 0.7, "The spin selector should respond to mouse dragging on PC")
+	spin_pad.free()
+
+func _test_cue_ball_click_does_not_open_spin() -> void:
+	var simulation := PoolSimulation.new()
+	simulation.new_match()
+	_finish_opening_for_test(simulation)
+	simulation._table_origin = Vector2(80.0, 80.0)
+	simulation._render_scale = 0.9
+	var cue: Variant = simulation.balls[0]
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = simulation._table_to_screen(cue.position)
+	simulation._input(press)
+	_expect(simulation._drag_touch == 999, "Clicking the cue ball should remain an aiming gesture")
+	_expect(simulation._pull_touch == -1, "Clicking the cue ball should not open spin or begin a cue pull")
+	simulation.free()
