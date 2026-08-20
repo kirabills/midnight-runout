@@ -27,6 +27,7 @@ signal point_race_changed(scores: Array[int], current_player: int, scoring_playe
 signal lan_shot_requested(angle: float, power: float, spin: Vector2, cue_id: String)
 signal lan_cue_placement_requested(position: Vector2)
 signal network_state_ready(state: Dictionary)
+signal ai_preparation_state_changed(state: StringName)
 
 class BallState extends RefCounted:
 	var number: int
@@ -37,8 +38,11 @@ class BallState extends RefCounted:
 	var angular_velocity: Vector3 = Vector3.ZERO
 	var orientation: Quaternion = Quaternion()
 	var previous_orientation: Quaternion = Quaternion()
+	var visual_rotation_angle: float = 0.0
+	var previous_visual_rotation_angle: float = 0.0
+	var visual_roll_axis_angle: float = 0.0
 	var rolling_ratio: float = 1.0
-	var motion_state: StringName = &"stopped"
+	var motion_state: StringName = &"SLEEPING"
 	var distance_travelled: float = 0.0
 	var rotation: float = 0.0
 	var pocketed: bool = false
@@ -47,14 +51,16 @@ class BallState extends RefCounted:
 		number = ball_number
 		position = start
 		previous_position = start
-		if ball_number != 0:
-			# Os selos opostos começam voltados para a câmera e depois percorrem
-			# naturalmente a esfera conforme distância / raio.
-			orientation = Quaternion(Vector3.RIGHT, -PI * 0.5)
+		# O selo começa voltado para a câmera, mas cada bola recebe uma rotação
+		# discreta em torno desse eixo. A física continua determinística e a
+		# formação não parece composta por discos idênticos.
+		var paint_tilt := deg_to_rad(-24.0 + fposmod(float(ball_number * 17), 49.0))
+		orientation = (Quaternion(Vector3.RIGHT, -PI * 0.5) * Quaternion(Vector3.BACK, paint_tilt)).normalized()
 		previous_orientation = orientation
 
 const TABLE_SIZE := Vector2(1000.0, 500.0)
 const BALL_RADIUS := 12.0
+const TABLE_VISUAL_MARGIN := Vector2(68.0, 68.0)
 const HEAD_STRING_X := TABLE_SIZE.x * 0.25
 const OPENING_PLACEMENT_MAX_X := HEAD_STRING_X - 0.5
 const POCKET_RADIUS := 21.5
@@ -65,11 +71,20 @@ const MIDDLE_MOUTH_GAP := 33.5
 const CORNER_JAW_BEVEL := 15.0
 const MIDDLE_JAW_BEVEL := 10.0
 const JAW_FACE_THICKNESS := 1.8
-const NUMBER_MARKING_RADIUS_RATIO := 0.445
+const BALL_IN_HAND_CLEARANCE := 2.0
 const TABLE_CORNER_BLOCK_RADIUS := 32.0
 const CORNER_POCKET_COLLAR_RADIUS := 27.5
 const MIDDLE_POCKET_COLLAR_RADIUS := 29.0
 const FIXED_STEP := 1.0 / 120.0
+const MAX_IMPACT_EFFECTS := 18
+const AI_IDLE: StringName = &"AI_IDLE"
+const AI_THINKING: StringName = &"AI_THINKING"
+const AI_PREPARING: StringName = &"AI_PREPARING"
+const AI_AIMING: StringName = &"AI_AIMING"
+const AI_ADJUSTING: StringName = &"AI_ADJUSTING"
+const AI_PULLING: StringName = &"AI_PULLING"
+const AI_SHOOTING: StringName = &"AI_SHOOTING"
+const AI_WAITING: StringName = &"AI_WAITING"
 const COLORS: Array[Color] = [
 	Color.WHITE, Color("#f7d047"), Color("#2b70d6"), Color("#dc3d44"), Color("#7f43c8"),
 	Color("#f08a31"), Color("#2f9a66"), Color("#77352d"), Color("#161a25"), Color("#f7d047"),
@@ -77,7 +92,12 @@ const COLORS: Array[Color] = [
 ]
 const CUE_ATLAS := preload("res://assets/cues/cue_atlas_premium.png")
 const CUE_ATLAS_PRO_2 := preload("res://assets/cues/cue_atlas_professional_2.png")
-const BALL_SURFACE_3D_SHADER := preload("res://gameplay/physics/ball_surface_3d.gdshader")
+const BALL_IN_HAND_GLOVE_TEXTURE := preload("res://assets/ui/ball_in_hand_glove.png")
+const BALL_IN_HAND_GLOVE_BALL_CENTER := Vector2(411.0, 792.0)
+const BALL_IN_HAND_GLOVE_BALL_DIAMETER := 430.0
+const BALL_SPRITE_ATLAS := preload("res://assets/balls/pool_ball_64f_atlas.png")
+const BALL_SURFACE_ATLAS := preload("res://assets/balls/pool_ball_surface_atlas.png")
+const BALL_SPHERE_SHADER := preload("res://gameplay/visual/ball_sphere_2d.gdshader")
 
 # Faixas usadas pelo catálogo de tacos. Os valores exibidos permanecem os do
 # conteúdo, mas a física os converte em capacidades claras e sem saturação.
@@ -123,6 +143,8 @@ var cue_content_id: String = "aurora"
 var ai_difficulty: StringName = &"normal"
 var ai_personality: Variant = &"strategic"
 var ai_quality: StringName = &"high"
+var graphics_quality: StringName = &"auto"
+var _resolved_graphics_quality: StringName = &"medium"
 var cue_pull: float = 0.0
 var rival_name: String = "Rival"
 var rival_target: int = 0
@@ -137,6 +159,7 @@ var _powerup_control_shots: int = 0
 
 var _accumulator: float = 0.0
 var _still_time: float = 0.0
+var _abandoned_threads: Array[Thread] = []
 var _shot_active: bool = false
 var _first_hit: int = -1
 var _pocketed_this_shot: Array[int] = []
@@ -146,6 +169,7 @@ var _pull_touch: int = -1
 var _pull_start := Vector2.ZERO
 var _last_drag := Vector2.ZERO
 var _play_area := Rect2()
+var _power_control_area := Rect2()
 var _table_origin := Vector2.ZERO
 var _render_scale: float = 1.0
 var _mode_finished: bool = false
@@ -154,13 +178,29 @@ var _pocket_effects: Array[Dictionary] = []
 var _impact_effects: Array[Dictionary] = []
 var _mouse_restore_position := Vector2.ZERO
 var _pull_inverted: bool = false
+var _pull_from_side_control: bool = false
+var _power_control_pressed: bool = false
 var _cue_sprite: Sprite2D
+var _power_cue_sprite: Sprite2D
+var _ball_sphere_sprites: Array[Sprite2D] = []
+var _ball_sphere_last_orientations: Array[Quaternion] = []
+var _ball_sphere_last_diameter: float = -1.0
 var _duel_rng := RandomNumberGenerator.new()
 var _special_rival_active := false
 var _special_rival_physical_shot := false
 var _special_rival_final_turn := false
 var _placing_touch: int = -1
 var _ai_cue_visible: bool = false
+var _ai_preparation_state: StringName = AI_IDLE
+var _ai_cue_target_direction := Vector2.RIGHT
+var _ai_cue_target_power: float = 0.0
+var _ai_aim_preview_alpha: float = 0.0
+var _ai_aim_preview_distance: float = 0.0
+var _ai_ball_in_hand_visual_active: bool = false
+var _ai_ball_in_hand_visual_start := Vector2.ZERO
+var _ai_ball_in_hand_visual_target := Vector2.ZERO
+var _ai_ball_in_hand_visual_progress: float = 0.0
+var _ai_visual_sequence: int = 0
 var _rack_shot_number: int = 0
 var _rail_after_contact: bool = false
 var _rail_balls: Dictionary = {}
@@ -173,6 +213,8 @@ var _network_result_emitted: bool = false
 var _network_position_targets: Dictionary = {}
 var _network_rotation_targets: Dictionary = {}
 var _network_orientation_targets: Dictionary = {}
+var _network_visual_rotation_targets: Dictionary = {}
+var _network_visual_axis_targets: Dictionary = {}
 var physics_debug_enabled: bool = false
 var _ai_analysis_token: int = 0
 var _ai_debug_visualizer: AIDebugVisualizer
@@ -185,16 +227,22 @@ var _opening_draw_visible: bool = false
 var _opening_draw_result_revealed: bool = false
 var _opening_draw_phase: float = 0.0
 var _match_started_msec: int = 0
-var _ball_viewport_3d: SubViewport
-var _ball_world_3d: Node3D
-var _ball_meshes_3d: Dictionary = {}
-var _ball_textures_3d: Dictionary = {}
-var _ball_sphere_mesh_3d: SphereMesh
+var _cached_pockets: Array[Vector2] = [Vector2.ZERO, Vector2(500.0, 0.0), Vector2(1000.0, 0.0), Vector2(0.0, 500.0), Vector2(500.0, 500.0), Vector2(1000.0, 500.0)]
+var _cached_cushion_segments: Array[PackedVector2Array] = []
+var _audio_service: Node
+var _last_mode_summary: String = "__invalid__"
+var _mode_stats_accumulator: float = 0.0
+var _power_panel_style := StyleBoxFlat.new()
+var _power_track_style := StyleBoxFlat.new()
+var _power_fill_style := StyleBoxFlat.new()
 
 func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	set_process(true)
 	set_process_input(true)
 	_starter_rng.randomize()
+	_audio_service = get_tree().root.get_node_or_null("AudioService")
+	_configure_power_control_styles()
 	ai.configure_quality(ai_quality)
 	ai.configure(ai_difficulty, ai_personality)
 	if OS.is_debug_build():
@@ -204,9 +252,9 @@ func _ready() -> void:
 		add_child(_ai_debug_visualizer)
 	_setup_equipped_cue_sprite()
 	new_match()
-	_setup_ball_3d_renderer()
-	_sync_ball_3d_visuals()
 	_refresh_layout()
+	_setup_ball_sphere_sprites()
+	_sync_ball_sphere_sprites(true)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _pull_touch == 999:
@@ -218,8 +266,10 @@ func configure_content(cue_data: Dictionary, region_data: Dictionary) -> void:
 	table_accent = Color(String(region_data.accent))
 	cue_color = Color(String(cue_data.color))
 	cue_accent = Color(String(cue_data.accent))
+	_configure_power_control_styles()
 	_assign_cue_attributes(cue_data)
 	cue_design_index = int(cue_data.get("sprite_index", 0))
+	_setup_equipped_cue_sprite(true)
 	legendary_trajectory = String(cue_data.get("rarity", "")) == "LENDÁRIO"
 	ai_difficulty = region_data.difficulty
 
@@ -289,6 +339,11 @@ func configure_ai_quality(_value: StringName) -> void:
 	ai_quality = &"high"
 	ai.configure_quality(&"high")
 
+func configure_graphics_quality(value: StringName) -> void:
+	graphics_quality = value if value in [&"auto", &"low", &"medium", &"high"] else &"auto"
+	_resolved_graphics_quality = (&"low" if OS.has_feature("android") else &"medium") if graphics_quality == &"auto" else graphics_quality
+	queue_redraw()
+
 func configure_rival(opponent_name: String, difficulty: StringName, personality_descriptor: Variant = &"strategic") -> void:
 	rival_name = opponent_name
 	ai_personality = personality_descriptor
@@ -307,6 +362,10 @@ func configure_rival(opponent_name: String, difficulty: StringName, personality_
 
 func new_match() -> void:
 	_ai_analysis_token += 1
+	_reset_ai_cue_visual()
+	_reset_ai_ball_in_hand_visual()
+	_last_mode_summary = "__invalid__"
+	_mode_stats_accumulator = 0.0
 	_ai_has_ball_in_hand = false
 	_play_audio(&"stop_cue")
 	balls.clear()
@@ -338,7 +397,6 @@ func new_match() -> void:
 	_special_rival_physical_shot = false
 	_special_rival_final_turn = false
 	_placing_touch = -1
-	_ai_cue_visible = false
 	ball_in_hand = false
 	_powerup_trajectory_shots = 0
 	_powerup_control_shots = 0
@@ -347,6 +405,8 @@ func new_match() -> void:
 	_network_position_targets.clear()
 	_network_rotation_targets.clear()
 	_network_orientation_targets.clear()
+	_network_visual_rotation_targets.clear()
+	_network_visual_axis_targets.clear()
 	_opening_placement_active = true
 	_opening_draw_visible = false
 	_opening_draw_result_revealed = false
@@ -455,6 +515,11 @@ func _activate_opening_turn(expected_token: int) -> void:
 	_emit_network_state_now()
 	queue_redraw()
 
+func _can_use_ai_worker_thread() -> bool:
+	# Em alguns drivers Android, a IA em Thread pode encerrar o processo ao
+	# acessar Resources do GDScript. No Android ela roda no fluxo principal.
+	return not OS.has_feature("android")
+
 func _draw_opening_player() -> int:
 	if practice_mode:
 		return 0
@@ -501,7 +566,11 @@ func _rack_positions(numbers: Array, positions: Array) -> void:
 func _refresh_layout() -> void:
 	var viewport_size := get_viewport_rect().size if is_inside_tree() else Vector2(1280, 720)
 	var play_area := _play_area if _play_area.size.x > 1.0 and _play_area.size.y > 1.0 else Rect2(Vector2(20, 75), Vector2(viewport_size.x - 40.0, viewport_size.y - 155.0))
-	var visual_margin := Vector2(80.0, 80.0)
+	# Reserva bordas e caçapas sem alterar o espaço lógico da mesa.
+	# A moldura precisa de folga, mas 80 px de cada eixo diminuía demais a mesa
+	# em celulares paisagem. 68 preserva caçapas/cantos e amplia tudo de forma
+	# uniforme, inclusive bolas e áreas de contato visual.
+	var visual_margin := TABLE_VISUAL_MARGIN
 	_render_scale = minf(play_area.size.x / (TABLE_SIZE.x + visual_margin.x), play_area.size.y / (TABLE_SIZE.y + visual_margin.y))
 	_render_scale = maxf(_render_scale, 0.05)
 	var visual_size := (TABLE_SIZE + visual_margin) * _render_scale
@@ -517,6 +586,12 @@ func set_play_area(area: Rect2) -> void:
 		return
 	_play_area = area
 	_refresh_layout()
+
+func set_power_control_area(area: Rect2) -> void:
+	if _power_control_area.is_equal_approx(area):
+		return
+	_power_control_area = area
+	queue_redraw()
 
 func adjust_aim(delta_radians: float) -> void:
 	if controls_locked or paused or ball_in_hand or not _is_local_turn() or rules.is_finished or _mode_finished:
@@ -567,7 +642,7 @@ func shoot() -> bool:
 	return _execute_shot(aim_angle, shot_power, selected_spin)
 
 func perform_remote_shot(angle: float, power: float, spin: Vector2, remote_cue_data: Dictionary = {}) -> bool:
-	if not lan_mode or not lan_authoritative or rules.current_player != 1 or _shot_active or paused or ball_in_hand or rules.is_finished:
+	if not lan_mode or not lan_authoritative or _get_current_player() != 1 or _shot_active or paused or ball_in_hand or rules.is_finished:
 		return false
 	var local_cue_attributes := {
 		"id": cue_content_id,
@@ -617,9 +692,13 @@ func _execute_shot(angle: float, power: float, spin: Vector2) -> bool:
 	return true
 
 func _process(delta: float) -> void:
+	for i in range(_abandoned_threads.size() - 1, -1, -1):
+		if not _abandoned_threads[i].is_alive():
+			_abandoned_threads[i].wait_to_finish()
+			_abandoned_threads.remove_at(i)
+
 	if paused:
 		_play_audio(&"stop_cue")
-		_play_audio(&"update_roll", 0.0)
 		return
 	if _opening_draw_visible:
 		_opening_draw_phase += delta
@@ -631,13 +710,21 @@ func _process(delta: float) -> void:
 				if _network_orientation_targets.has(ball.number):
 					ball.orientation = ball.orientation.slerp(Quaternion(_network_orientation_targets[ball.number]), clampf(delta * 18.0, 0.0, 1.0)).normalized()
 					ball.previous_orientation = ball.orientation
+				if _network_visual_rotation_targets.has(ball.number):
+					ball.visual_rotation_angle = lerp_angle(ball.visual_rotation_angle, float(_network_visual_rotation_targets[ball.number]), clampf(delta * 18.0, 0.0, 1.0))
+					ball.previous_visual_rotation_angle = ball.visual_rotation_angle
+				if _network_visual_axis_targets.has(ball.number):
+					ball.visual_roll_axis_angle = lerp_angle(ball.visual_roll_axis_angle, float(_network_visual_axis_targets[ball.number]), clampf(delta * 18.0, 0.0, 1.0))
 		_update_visual_effects(delta)
-		_sync_ball_3d_visuals()
+		_sync_ball_sphere_sprites()
 		queue_redraw()
 		return
 	if game_mode == &"time_attack" and not _mode_finished and not _special_rival_active:
 		mode_time_remaining = maxf(0.0, mode_time_remaining - delta)
-		_emit_mode_stats()
+		_mode_stats_accumulator += delta
+		if _mode_stats_accumulator >= 0.1:
+			_mode_stats_accumulator = 0.0
+			_emit_mode_stats()
 		if mode_time_remaining <= 0.0:
 			_finish_special_mode(mode_score >= rival_target or mode_score > rival_score)
 			return
@@ -653,25 +740,45 @@ func _process(delta: float) -> void:
 				_finish_shot()
 		else:
 			_still_time = 0.0
-		_play_audio(&"update_roll", clampf(_maximum_ball_speed() / 760.0, 0.0, 1.0))
-	else:
-		_play_audio(&"update_roll", 0.0)
 	_update_visual_effects(delta)
-	_sync_ball_3d_visuals()
-	if lan_mode and lan_authoritative:
+	_sync_ball_sphere_sprites()
+	# O estado parado já é enviado por eventos de tacada, turno e bola na mão.
+	# Manter 20 Hz só durante a física evita rádio, CPU e tráfego do relay sendo
+	# usados enquanto os jogadores estão apenas mirando.
+	if lan_mode and lan_authoritative and _shot_active:
 		_network_sync_accumulator += delta
 		if _network_sync_accumulator >= 0.05:
 			_network_sync_accumulator = 0.0
 			network_state_ready.emit(get_network_state())
-	queue_redraw()
+	# Redesenhar a mesa inteira a cada frame parado custa bateria e causa
+	# pequenos engasgos em aparelhos Android de entrada. A mira estática já é
+	# redesenhada pelos eventos de toque; aqui só mantemos frames contínuos para
+	# movimento e efeitos que realmente animam.
+	# A troca de bola-na-mão para mira pode ocorrer entre dois redraws. Força um
+	# frame apenas enquanto o taco ainda não foi apresentado, sem voltar a
+	# renderizar a mesa inteira continuamente quando ela está parada.
+	var needs_initial_aim_draw := not controls_locked and _is_local_turn() and not ball_in_hand and (_cue_sprite == null or not _cue_sprite.visible)
+	if _shot_active or not _impact_effects.is_empty() or not _pocket_effects.is_empty() or _opening_draw_visible or ball_in_hand or _ai_cue_visible or needs_initial_aim_draw:
+		queue_redraw()
 
 func _update_visual_effects(delta: float) -> void:
-	for effect in _pocket_effects:
-		effect.time = float(effect.time) + delta
-	for effect in _impact_effects:
-		effect.time = float(effect.time) + delta
-	_pocket_effects = _pocket_effects.filter(func(effect: Dictionary) -> bool: return float(effect.time) < 0.42)
-	_impact_effects = _impact_effects.filter(func(effect: Dictionary) -> bool: return float(effect.time) < 0.16)
+	for i in range(_pocket_effects.size() - 1, -1, -1):
+		_pocket_effects[i].time = float(_pocket_effects[i].time) + delta
+		if float(_pocket_effects[i].time) >= 0.42:
+			_pocket_effects.remove_at(i)
+	for i in range(_impact_effects.size() - 1, -1, -1):
+		_impact_effects[i].time = float(_impact_effects[i].time) + delta
+		if float(_impact_effects[i].time) >= 0.16:
+			_impact_effects.remove_at(i)
+
+func _add_impact_effect(impact_position: Vector2, color: Color, size: float) -> void:
+	# Em uma saída, dezenas de contatos podem ocorrer no mesmo frame. Limitar os
+	# anéis visuais impede que a fila de desenho derrube os FPS; a física e os
+	# sons de todas as colisões continuam intactos.
+	var effect_limit := 10 if _resolved_graphics_quality == &"low" else (24 if _resolved_graphics_quality == &"high" else MAX_IMPACT_EFFECTS)
+	if _impact_effects.size() >= effect_limit:
+		return
+	_impact_effects.append({"position":impact_position, "color":color, "time":0.0, "size":size})
 
 func _step_simulation(delta: float) -> void:
 	var maximum_velocity := 0.0
@@ -679,22 +786,33 @@ func _step_simulation(delta: float) -> void:
 		if not ball.pocketed:
 			ball.previous_position = ball.position
 			ball.previous_orientation = ball.orientation
+			ball.previous_visual_rotation_angle = ball.visual_rotation_angle
 			maximum_velocity = maxf(maximum_velocity, ball.velocity.length())
 	var substeps := clampi(ceili(maximum_velocity * delta / (BALL_RADIUS * 0.55)), 1, profile.maximum_substeps)
 	var sub_delta := delta / float(substeps)
 	for _substep in range(substeps):
 		for ball in balls:
-			if ball.pocketed:
+			if ball.pocketed or _is_ball_sleeping(ball):
 				continue
-			var start_position: Vector2 = ball.position
+			# A fase visual segue exatamente o arco percorrido antes do atrito deste
+			# subpasso. Isso evita que a bola pareça deslizar durante a transição da
+			# física entre impacto, escorregamento e rolamento puro.
+			var visual_travel_distance := ball.velocity.length() * sub_delta
+			ball.distance_travelled += visual_travel_distance
 			ball.position += ball.velocity * sub_delta
-			ball.distance_travelled += start_position.distance_to(ball.position)
 			_apply_motion_decay(ball, sub_delta)
-			_integrate_ball_orientation(ball, sub_delta)
+			_integrate_ball_orientation(ball, sub_delta, visual_travel_distance)
 			_check_pocket_or_cushion(ball, sub_delta)
 		for first_index in range(balls.size()):
 			for second_index in range(first_index + 1, balls.size()):
-				_resolve_ball_collision(balls[first_index], balls[second_index])
+				var first_ball := balls[first_index]
+				var second_ball := balls[second_index]
+				if _is_ball_sleeping(first_ball) and _is_ball_sleeping(second_ball):
+					continue
+				_resolve_ball_collision(first_ball, second_ball)
+
+func _is_ball_sleeping(ball: BallState) -> bool:
+	return ball.motion_state == &"SLEEPING" and ball.velocity == Vector2.ZERO
 
 func _apply_motion_decay(ball: BallState, delta: float) -> void:
 	var speed: float = ball.velocity.length()
@@ -703,15 +821,15 @@ func _apply_motion_decay(ball: BallState, delta: float) -> void:
 	var angular_slip: float = planar_angular.distance_to(rolling_angular)
 	if speed <= profile.sleep_speed and angular_slip <= profile.sleep_angular_speed:
 		ball.velocity = Vector2.ZERO
-		ball.angular_velocity = Vector3(0.0, 0.0, move_toward(ball.angular_velocity.z, 0.0, profile.spin_decay * delta))
-		ball.spin = ball.spin.move_toward(Vector2.ZERO, profile.spin_decay * delta)
+		ball.angular_velocity = Vector3.ZERO
+		ball.spin = Vector2.ZERO
 		ball.rolling_ratio = 1.0
-		ball.motion_state = &"stopped"
+		ball.motion_state = &"SLEEPING"
 		return
 	var surface_velocity := Vector2(-ball.angular_velocity.y, ball.angular_velocity.x) * BALL_RADIUS
 	var slip_velocity := ball.velocity - surface_velocity
 	if slip_velocity.length() > 5.0 and speed > profile.sleep_speed:
-		ball.motion_state = &"sliding"
+		ball.motion_state = &"MOVING"
 		ball.rolling_ratio = move_toward(ball.rolling_ratio, 0.0, profile.rolling_transition_rate * delta)
 		ball.velocity = ball.velocity.move_toward(surface_velocity, profile.sliding_deceleration * 0.34 * delta)
 		var transition: float = clampf(profile.rolling_transition_rate * delta, 0.0, 1.0)
@@ -719,7 +837,7 @@ func _apply_motion_decay(ball: BallState, delta: float) -> void:
 		ball.angular_velocity.x = planar_angular.x
 		ball.angular_velocity.y = planar_angular.y
 	else:
-		ball.motion_state = &"rolling"
+		ball.motion_state = &"SLOWING" if speed < profile.sleep_speed * 4.0 else &"MOVING"
 		ball.rolling_ratio = move_toward(ball.rolling_ratio, 1.0, profile.rolling_transition_rate * delta)
 		ball.velocity = ball.velocity.move_toward(Vector2.ZERO, profile.cloth_deceleration * delta)
 		if ball.velocity.length() < profile.sleep_speed * 4.0:
@@ -742,28 +860,43 @@ func _prepare_ball_shot(ball: BallState, direction: Vector2, speed: float, engli
 	var launch_roll: float = clampf(0.12 + ball.spin.y * 1.12, -0.72, 1.48)
 	ball.angular_velocity = rolling_axis * rolling_speed * launch_roll
 	ball.angular_velocity.z = ball.spin.x * rolling_speed * 0.68
-	ball.motion_state = &"sliding"
+	ball.motion_state = &"MOVING"
 	ball.rolling_ratio = 0.0
 
-func _integrate_ball_orientation(ball: BallState, delta: float) -> void:
-	# Converte o eixo da simulação 2D (x, y, câmera) para o mundo 3D
-	# (x, altura, profundidade). Assim uma bola indo para a direita gira em
-	# torno de -Z e uma bola descendo a mesa gira em torno de +X.
-	var world_angular_velocity := Vector3(ball.angular_velocity.x, ball.angular_velocity.z, ball.angular_velocity.y)
-	var angular_speed: float = world_angular_velocity.length()
-	if angular_speed <= 0.0001:
-		return
-	var angular_step := Quaternion(world_angular_velocity / angular_speed, angular_speed * delta)
-	ball.orientation = (angular_step * ball.orientation).normalized()
+func _integrate_ball_orientation(ball: BallState, delta: float, visual_travel_distance: float = 0.0) -> void:
+	# O spritesheet percorre uma volta a cada circunferência avançada. A física
+	# continua livre para simular draw/follow e sidespin, mas a leitura visual
+	# mantém contato firme com o pano em vez de herdar o slip inicial do taco.
+	if visual_travel_distance > 0.0:
+		ball.visual_rotation_angle = fposmod(ball.visual_rotation_angle + visual_travel_distance / BALL_RADIUS, TAU)
+		if ball.velocity.length_squared() > 0.0001:
+			ball.visual_roll_axis_angle = ball.velocity.angle()
+	# A orientação usada pelo render 2D percorre exatamente distância / raio e
+	# muda de eixo junto com a trajetória. Isso produz rolagem esférica em todas
+	# as direções sem herdar o slip transitório da dinâmica do taco.
+	if visual_travel_distance > 0.0 and ball.velocity.length_squared() > 0.0001:
+		var travel_direction := ball.velocity.normalized()
+		var world_roll_axis := Vector3(travel_direction.y, 0.0, -travel_direction.x)
+		var rolling_step := Quaternion(world_roll_axis, visual_travel_distance / BALL_RADIUS)
+		ball.orientation = (rolling_step * ball.orientation).normalized()
+	if absf(ball.angular_velocity.z) > 0.0001:
+		var side_spin_step := Quaternion(Vector3.UP, ball.angular_velocity.z * delta)
+		ball.orientation = (side_spin_step * ball.orientation).normalized()
 	ball.rotation += ball.angular_velocity.z * delta
 
 func _check_pocket_or_cushion(ball: BallState, delta: float = FIXED_STEP) -> void:
 	for pocket in _pocket_positions():
-		var pocket_distance: float = ball.position.distance_to(pocket)
 		var capture_radius: float = _pocket_capture_radius(pocket)
 		var assist_radius: float = capture_radius * profile.pocket_assist_radius
+		var pocket_delta: Vector2 = pocket - ball.position
+		var pocket_distance_squared: float = pocket_delta.length_squared()
+		# A raiz só é necessária dentro da área de assistência. Fora dela, a
+		# comparação ao quadrado preserva exatamente o mesmo resultado.
+		if pocket_distance_squared > assist_radius * assist_radius:
+			continue
+		var pocket_distance: float = sqrt(pocket_distance_squared)
 		if pocket_distance < assist_radius and pocket_distance > capture_radius and pocket_distance > 0.001:
-			var inward: Vector2 = ball.position.direction_to(pocket)
+			var inward: Vector2 = pocket_delta / pocket_distance
 			var capture_strength: float = 1.0 - pocket_distance / assist_radius
 			var escaping_speed: float = -ball.velocity.dot(inward)
 			if escaping_speed < ball.velocity.length() * 0.62:
@@ -781,7 +914,14 @@ func _check_pocket_or_cushion(ball: BallState, delta: float = FIXED_STEP) -> voi
 				_total_player_pocketed += 1
 			_haptic(14)
 			_play_audio(&"play_pocket", clampf(pocket_speed / 720.0, 0.2, 1.0))
-			_pocket_effects.append({"position":pocket, "color":COLORS[ball.number], "time":0.0, "number":ball.number})
+			_pocket_effects.append({
+				"position": pocket,
+				"color": COLORS[ball.number],
+				"time": 0.0,
+				"number": ball.number,
+				"frame": BallSpriteSheet.frame_for_angle(ball.visual_rotation_angle),
+				"sprite_rotation": 0.0,
+			})
 			ball_pocketed.emit(ball.number)
 			return
 	var speed_before_cushion := ball.velocity.length()
@@ -804,7 +944,7 @@ func _check_pocket_or_cushion(ball: BallState, delta: float = FIXED_STEP) -> voi
 		if _first_hit != -1:
 			_rail_after_contact = true
 		_play_audio(&"play_cushion", clampf(speed_before_cushion / 850.0, 0.08, 1.0))
-		_impact_effects.append({"position":ball.position, "color":table_accent, "time":0.0, "size":clampf(speed_before_cushion / 140.0, 2.0, 8.0)})
+		_add_impact_effect(ball.position, table_accent, clampf(speed_before_cushion / 140.0, 2.0, 8.0))
 
 func _resolve_ball_collision(a: BallState, b: BallState) -> void:
 	if a.pocketed or b.pocketed:
@@ -827,6 +967,8 @@ func _resolve_ball_collision(a: BallState, b: BallState) -> void:
 	var impulse: float = -(1.0 + restitution) * relative_speed * 0.5
 	a.velocity -= normal * impulse
 	b.velocity += normal * impulse
+	a.motion_state = &"MOVING"
+	b.motion_state = &"MOVING"
 	var tangent: Vector2 = normal.orthogonal()
 	var relative_tangent: float = (b.velocity - a.velocity).dot(tangent)
 	var spin_transfer: float = (a.spin.x - b.spin.x) * impact_speed * 0.018
@@ -849,7 +991,7 @@ func _resolve_ball_collision(a: BallState, b: BallState) -> void:
 	b.spin.x *= 0.82
 	var collision_strength := clampf(-relative_speed / 900.0, 0.04, 1.0)
 	_play_audio(&"play_ball_collision", collision_strength)
-	_impact_effects.append({"position":a.position.lerp(b.position, 0.5), "color":Color.WHITE, "time":0.0, "size":lerpf(2.0, 7.0, collision_strength)})
+	_add_impact_effect(a.position.lerp(b.position, 0.5), Color.WHITE, lerpf(2.0, 7.0, collision_strength))
 	if _shot_active and _first_hit == -1:
 		if a.number == 0 and b.number != 0:
 			_first_hit = b.number
@@ -858,6 +1000,7 @@ func _resolve_ball_collision(a: BallState, b: BallState) -> void:
 
 func _finish_shot() -> void:
 	_shot_active = false
+	_reset_ai_cue_visual()
 	if _special_rival_physical_shot:
 		_finish_special_rival_shot()
 		return
@@ -880,7 +1023,7 @@ func _finish_shot() -> void:
 		motion_changed.emit(false)
 		return
 	var previous_groups := rules.groups.duplicate()
-	var shooter := rules.current_player
+	var shooter := _get_current_player()
 	var is_break := _rack_shot_number == 0
 	var opening_no_contact := is_break and _first_hit < 0
 	var outcome := rules.evaluate_shot(_first_hit, _pocketed_this_shot, scratch, balls, _rail_after_contact, is_break, _rail_balls.size())
@@ -905,7 +1048,7 @@ func _finish_shot() -> void:
 		match_finished.emit(rules.winner == local_player, _total_player_pocketed)
 		_emit_network_state_now()
 		return
-	turn_changed.emit(rules.current_player, rules.group_label(rules.current_player))
+	turn_changed.emit(_get_current_player(), rules.group_label(_get_current_player()) if game_mode == &"eight_ball" else &"group_open")
 	_network_status = String(outcome.reason if outcome.foul else (&"status_your_turn" if _is_local_turn() else &"status_ai_thinking"))
 	status_changed.emit(_network_status)
 	motion_changed.emit(false)
@@ -915,7 +1058,7 @@ func _finish_shot() -> void:
 		controls_locked = not _is_local_turn()
 		_emit_network_state_now()
 		return
-	if rules.current_player == 0:
+	if _get_current_player() == 0:
 		controls_locked = false
 		if outcome.foul:
 			_begin_ball_in_hand(false)
@@ -1059,9 +1202,10 @@ func _start_special_rival_turn(final_turn: bool = false) -> void:
 	controls_locked = true
 	motion_changed.emit(false)
 	turn_changed.emit(1, &"group_open")
-	status_changed.emit("%s: analisando a mesa..." % rival_name)
-	status_changed.emit("%s está fazendo a jogada do duelo…" % rival_name)
-	await get_tree().create_timer(0.18).timeout
+	_set_ai_preparation_state(AI_THINKING)
+	# Um frame permite que o HUD mostre a análise; o tempo seguinte é trabalho
+	# real do planejador, não uma espera artificial.
+	await get_tree().process_frame
 	while paused:
 		if not is_inside_tree():
 			return
@@ -1089,16 +1233,27 @@ func _start_special_rival_turn(final_turn: bool = false) -> void:
 				_s.pocketed = _b.pocketed
 				_bih_balls_clone.append(_s)
 			var _bih_wrapper := BallInHandTaskWrapper.new()
-			_bih_wrapper.ai = ai
-			var _bih_task_id: int = WorkerThreadPool.add_task(_bih_wrapper.execute.bind(_bih_balls_clone, legal_numbers.duplicate(), BALL_RADIUS, _ai_context().duplicate(true)))
-			while not WorkerThreadPool.is_task_completed(_bih_task_id):
-				if not is_inside_tree():
-					WorkerThreadPool.add_task(WorkerThreadPool.wait_for_task_completion.bind(_bih_task_id))
-					return
+			_bih_wrapper.ai = ai.clone_for_thread()
+			if _can_use_ai_worker_thread():
+				var _bih_thread := Thread.new()
+				_bih_thread.start(_bih_wrapper.execute.bind(_bih_balls_clone, legal_numbers.duplicate(), BALL_RADIUS, _ai_context().duplicate(true)))
+				while _bih_thread.is_alive():
+					if not is_inside_tree() or analysis_token != _ai_analysis_token:
+						_abandoned_threads.append(_bih_thread)
+						return
+					await get_tree().process_frame
+				_bih_thread.wait_to_finish()
+			else:
 				await get_tree().process_frame
-			WorkerThreadPool.wait_for_task_completion(_bih_task_id)
+				if not is_inside_tree() or analysis_token != _ai_analysis_token:
+					return
+				_bih_wrapper.result = await _bih_wrapper.ai.choose_ball_in_hand_position_incremental(_bih_balls_clone, legal_numbers.duplicate(), BALL_RADIUS, _ai_context().duplicate(true), get_tree())
 			if is_inside_tree():
-				cue_for_hand.position = _bih_wrapper.result
+				ai = _bih_wrapper.ai
+				var safe_target := _safe_ai_ball_in_hand_target(_bih_wrapper.result, cue_for_hand)
+				var placement_completed := await _animate_ai_ball_in_hand_placement(cue_for_hand, safe_target, analysis_token)
+				if not placement_completed:
+					return
 		_ai_has_ball_in_hand = false
 		queue_redraw()
 	status_changed.emit("%s: escolhendo a jogada..." % rival_name)
@@ -1112,33 +1267,41 @@ func _start_special_rival_turn(final_turn: bool = false) -> void:
 	var legal_numbers_clone := legal_numbers.duplicate()
 	var context_clone := _ai_context().duplicate(true)
 	var wrapper := AITaskWrapper.new()
-	wrapper.ai = ai
-	var ai_task_id: int = WorkerThreadPool.add_task(wrapper.execute.bind(balls_clone, legal_numbers_clone, BALL_RADIUS, context_clone))
-	while not WorkerThreadPool.is_task_completed(ai_task_id):
-		if not is_inside_tree():
-			# Aborted. Let another thread wait for it to prevent blocking the main thread on exit.
-			WorkerThreadPool.add_task(WorkerThreadPool.wait_for_task_completion.bind(ai_task_id))
-			return
-		if paused:
+	wrapper.ai = ai.clone_for_thread()
+	if _can_use_ai_worker_thread():
+		var ai_thread := Thread.new()
+		ai_thread.start(wrapper.execute.bind(balls_clone, legal_numbers_clone, BALL_RADIUS, context_clone))
+		while ai_thread.is_alive():
+			if not is_inside_tree() or analysis_token != _ai_analysis_token:
+				_abandoned_threads.append(ai_thread)
+				return
+			if paused:
+				await get_tree().process_frame
+				continue
 			await get_tree().process_frame
-			continue
+		ai_thread.wait_to_finish()
+	else:
 		await get_tree().process_frame
-	WorkerThreadPool.wait_for_task_completion(ai_task_id)
+		if not is_inside_tree() or analysis_token != _ai_analysis_token:
+			return
+		wrapper.result = await wrapper.ai.choose_shot_incremental(balls_clone, legal_numbers_clone, BALL_RADIUS, context_clone, get_tree())
 	if not is_inside_tree() or _mode_finished or analysis_token != _ai_analysis_token:
 		return
+	ai = wrapper.ai
 	var rival_shot: Dictionary = wrapper.result
 	_update_ai_debug()
 	var rival_direction: Vector2 = rival_shot.direction
-	status_changed.emit("%s: preparando a tacada..." % rival_name)
-	await get_tree().create_timer(ai.thinking_duration()).timeout
+	var rival_power := float(rival_shot.power)
+	var visual_completed := await _animate_ai_cue(rival_direction, rival_power, ai_difficulty, _ai_shot_visual_complexity(rival_shot))
 	if not is_inside_tree() or _mode_finished or analysis_token != _ai_analysis_token:
+		_reset_ai_cue_visual()
 		return
-	await _animate_ai_cue(rival_direction, 0.46)
-	if not is_inside_tree() or _mode_finished or analysis_token != _ai_analysis_token:
+	if not visual_completed:
 		return
 	var cue := _ball_by_number(0)
 	if cue == null:
 		_special_rival_active = false
+		_reset_ai_cue_visual()
 		return
 	_opening_placement_active = false
 	_special_rival_final_turn = final_turn
@@ -1152,8 +1315,9 @@ func _start_special_rival_turn(final_turn: bool = false) -> void:
 	_still_time = 0.0
 	# Execute exactly the force that the planner validated. A hidden multiplier here
 	# made Mode 61 shots weaker than their simulated trajectory.
-	_prepare_ball_shot(cue, rival_direction, profile.shot_speed(float(rival_shot.power)), Vector2(rival_shot.spin))
-	_play_audio(&"play_cue", float(rival_shot.power))
+	_prepare_ball_shot(cue, rival_direction, profile.shot_speed(rival_power), Vector2(rival_shot.spin))
+	_play_audio(&"play_cue", rival_power)
+	_complete_ai_cue_visual()
 	status_changed.emit("%s TACOU • acompanhe a jogada" % rival_name.to_upper())
 	motion_changed.emit(true)
 
@@ -1299,10 +1463,15 @@ func get_point_race_result() -> Dictionary:
 	var elapsed := float(maxi(Time.get_ticks_msec() - _match_started_msec, 0)) / 1000.0
 	return point_rules.result_snapshot(elapsed)
 
-func _is_local_turn() -> bool:
+func _get_current_player() -> int:
 	if game_mode == &"mode_61":
-		return point_rules.current_player == local_player
-	return rules.current_player == local_player
+		return point_rules.current_player
+	if game_mode == &"nine_ball":
+		return nine_rules.current_player
+	return rules.current_player
+
+func _is_local_turn() -> bool:
+	return _get_current_player() == local_player
 
 func _emit_network_state_now() -> void:
 	if lan_mode and lan_authoritative:
@@ -1319,13 +1488,15 @@ func get_network_state() -> Dictionary:
 			"spin": ball.spin,
 			"angular_velocity": ball.angular_velocity,
 			"orientation": ball.orientation,
+			"visual_rotation_angle": ball.visual_rotation_angle,
+			"visual_roll_axis_angle": ball.visual_roll_axis_angle,
 			"motion_state": ball.motion_state,
 			"rotation": ball.rotation,
 			"pocketed": ball.pocketed,
 		})
 	return {
 		"balls": ball_states,
-		"current_player": point_rules.current_player if game_mode == &"mode_61" else rules.current_player,
+		"current_player": _get_current_player(),
 		"groups": rules.groups.duplicate(),
 		"winner": rules.winner,
 		"finished": rules.is_finished,
@@ -1362,6 +1533,8 @@ func apply_network_state(state: Dictionary) -> void:
 				_network_position_targets[ball.number] = incoming_position
 				_network_rotation_targets[ball.number] = float(ball_data.get("rotation", ball.rotation))
 				_network_orientation_targets[ball.number] = Quaternion(ball_data.get("orientation", ball.orientation))
+				_network_visual_rotation_targets[ball.number] = float(ball_data.get("visual_rotation_angle", ball.visual_rotation_angle))
+				_network_visual_axis_targets[ball.number] = float(ball_data.get("visual_roll_axis_angle", ball.visual_roll_axis_angle))
 			else:
 				ball.position = incoming_position
 				ball.previous_position = incoming_position
@@ -1373,6 +1546,9 @@ func apply_network_state(state: Dictionary) -> void:
 			ball.rotation = float(ball_data.get("rotation", ball.rotation))
 			ball.orientation = Quaternion(ball_data.get("orientation", ball.orientation)).normalized()
 			ball.previous_orientation = ball.orientation
+			ball.visual_rotation_angle = float(ball_data.get("visual_rotation_angle", ball.visual_rotation_angle))
+			ball.previous_visual_rotation_angle = ball.visual_rotation_angle
+			ball.visual_roll_axis_angle = float(ball_data.get("visual_roll_axis_angle", ball.visual_roll_axis_angle))
 		ball.pocketed = incoming_pocketed
 		if not was_pocketed and ball.pocketed:
 			ball_pocketed.emit(ball.number)
@@ -1384,7 +1560,10 @@ func apply_network_state(state: Dictionary) -> void:
 		rules.groups = [int(incoming_groups[0]), int(incoming_groups[1])]
 	if previous_local_group == EightBallRules.Group.OPEN and rules.groups[local_player] != EightBallRules.Group.OPEN:
 		group_assigned.emit(local_player, rules.group_label(local_player))
-	rules.current_player = clampi(int(state.get("current_player", 0)), 0, 1)
+	var synced_player := clampi(int(state.get("current_player", 0)), 0, 1)
+	rules.current_player = synced_player
+	nine_rules.current_player = synced_player
+	point_rules.current_player = synced_player
 	rules.winner = int(state.get("winner", -1))
 	rules.is_finished = bool(state.get("finished", false))
 	_rack_shot_number = int(state.get("rack_shot_number", 0))
@@ -1393,18 +1572,25 @@ func apply_network_state(state: Dictionary) -> void:
 	_opening_draw_visible = bool(state.get("opening_draw_visible", false))
 	_opening_draw_result_revealed = bool(state.get("opening_draw_result_revealed", false))
 	_opening_draw_phase = float(state.get("opening_draw_phase", _opening_draw_phase))
-	aim_angle = float(state.get("aim_angle", aim_angle))
-	cue_pull = float(state.get("cue_pull", 0.0))
+	# O anfitrião não conhece a mira do convidado até a tacada ser enviada.
+	# Aplicar seus snapshots antigos durante o turno local fazia o taco alternar
+	# entre dois ângulos a cada 50 ms. A mira local fica soberana até a tacada.
+	var preserve_local_cue_control := not moving and _is_local_turn()
+	if not preserve_local_cue_control:
+		aim_angle = float(state.get("aim_angle", aim_angle))
+		cue_pull = float(state.get("cue_pull", 0.0))
 	if not moving:
 		_network_position_targets.clear()
 		_network_rotation_targets.clear()
 		_network_orientation_targets.clear()
+		_network_visual_rotation_targets.clear()
+		_network_visual_axis_targets.clear()
 	var incoming_ball_in_hand := bool(state.get("ball_in_hand", false))
 	if ball_in_hand != incoming_ball_in_hand:
 		ball_in_hand = incoming_ball_in_hand
 		ball_in_hand_changed.emit(ball_in_hand)
 	controls_locked = moving or rules.is_finished or _opening_draw_visible or not _is_local_turn()
-	turn_changed.emit(rules.current_player, rules.group_label(rules.current_player))
+	turn_changed.emit(_get_current_player(), rules.group_label(_get_current_player()) if game_mode == &"eight_ball" else &"group_open")
 	motion_changed.emit(moving)
 	var synced_status := String(state.get("status", ""))
 	if moving:
@@ -1498,9 +1684,15 @@ func _mode_objective() -> String:
 
 func _emit_mode_stats() -> void:
 	if not _is_special_mode():
-		mode_stats_changed.emit("")
+		if not _last_mode_summary.is_empty():
+			_last_mode_summary = ""
+			mode_stats_changed.emit("")
 		return
-	mode_stats_changed.emit(get_mode_summary())
+	var summary := get_mode_summary()
+	if summary == _last_mode_summary:
+		return
+	_last_mode_summary = summary
+	mode_stats_changed.emit(summary)
 
 func get_mode_summary() -> String:
 	if game_mode == &"nine_ball":
@@ -1517,18 +1709,68 @@ func get_mode_summary() -> String:
 		summary += "   •   VOCÊ %d × %s %d   •   META %d" % [mode_score, rival_name.to_upper(), rival_score, rival_target]
 	return summary
 
+func _animate_ai_ball_in_hand_placement(cue: BallState, target: Vector2, analysis_token: int) -> bool:
+	if cue == null or not is_inside_tree():
+		return false
+	var start := cue.position
+	_ai_ball_in_hand_visual_start = start
+	_ai_ball_in_hand_visual_target = target
+	_ai_ball_in_hand_visual_progress = 0.0
+	_ai_ball_in_hand_visual_active = true
+	_reset_ball_motion(cue)
+	var distance := start.distance_to(target)
+	# Mais lento e com entrada/saída suave; a bola em movimento é o único visual.
+	var duration := clampf(0.88 + distance / 650.0, 0.88, 1.55)
+	var elapsed := 0.0
+	while elapsed < duration:
+		await get_tree().process_frame
+		if not is_inside_tree() or _mode_finished or analysis_token != _ai_analysis_token:
+			_reset_ai_ball_in_hand_visual()
+			return false
+		if paused:
+			continue
+		elapsed += get_process_delta_time()
+		var linear_progress := clampf(elapsed / duration, 0.0, 1.0)
+		var eased_progress := linear_progress * linear_progress * linear_progress * (linear_progress * (linear_progress * 6.0 - 15.0) + 10.0)
+		_ai_ball_in_hand_visual_progress = eased_progress
+		cue.position = start.lerp(target, eased_progress)
+		cue.previous_position = cue.position
+		queue_redraw()
+	cue.position = target
+	cue.previous_position = target
+	_ai_ball_in_hand_visual_progress = 1.0
+	queue_redraw()
+	# Breve assentamento natural, sem marcador de destino.
+	var confirmation_elapsed := 0.0
+	while confirmation_elapsed < 0.20:
+		await get_tree().process_frame
+		if not is_inside_tree() or _mode_finished or analysis_token != _ai_analysis_token:
+			_reset_ai_ball_in_hand_visual()
+			return false
+		if not paused:
+			confirmation_elapsed += get_process_delta_time()
+	_reset_ai_ball_in_hand_visual()
+	return true
+
+func _reset_ai_ball_in_hand_visual() -> void:
+	_ai_ball_in_hand_visual_active = false
+	_ai_ball_in_hand_visual_progress = 0.0
+	queue_redraw()
+
 func _start_ai_turn() -> void:
 	if not is_inside_tree():
 		return
 	_ai_analysis_token += 1
 	var analysis_token := _ai_analysis_token
-	status_changed.emit("Rival: analisando a mesa...")
-	await get_tree().create_timer(0.18).timeout
+	_set_ai_preparation_state(AI_THINKING)
+	# O planejador já fornece o tempo de análise perceptível. Este frame serve
+	# apenas para apresentar o estado antes de iniciar o trabalho assíncrono.
+	await get_tree().process_frame
 	while paused:
 		if not is_inside_tree():
 			return
 		await get_tree().process_frame
-	if not is_inside_tree() or rules.is_finished or rules.current_player != 1 or analysis_token != _ai_analysis_token:
+	if not is_inside_tree() or rules.is_finished or _get_current_player() != 1 or analysis_token != _ai_analysis_token:
 		return
 	if _ai_has_ball_in_hand:
 		var cue_for_hand := _ball_by_number(0)
@@ -1540,16 +1782,27 @@ func _start_ai_turn() -> void:
 				_s2.pocketed = _b2.pocketed
 				_bih_balls_clone2.append(_s2)
 			var _bih_wrapper2 := BallInHandTaskWrapper.new()
-			_bih_wrapper2.ai = ai
-			var _bih_task_id2: int = WorkerThreadPool.add_task(_bih_wrapper2.execute.bind(_bih_balls_clone2, rules.legal_targets(balls).duplicate(), BALL_RADIUS, _ai_context().duplicate(true)))
-			while not WorkerThreadPool.is_task_completed(_bih_task_id2):
-				if not is_inside_tree():
-					WorkerThreadPool.add_task(WorkerThreadPool.wait_for_task_completion.bind(_bih_task_id2))
-					return
+			_bih_wrapper2.ai = ai.clone_for_thread()
+			if _can_use_ai_worker_thread():
+				var _bih_thread2 := Thread.new()
+				_bih_thread2.start(_bih_wrapper2.execute.bind(_bih_balls_clone2, rules.legal_targets(balls).duplicate(), BALL_RADIUS, _ai_context().duplicate(true)))
+				while _bih_thread2.is_alive():
+					if not is_inside_tree() or analysis_token != _ai_analysis_token:
+						_abandoned_threads.append(_bih_thread2)
+						return
+					await get_tree().process_frame
+				_bih_thread2.wait_to_finish()
+			else:
 				await get_tree().process_frame
-			WorkerThreadPool.wait_for_task_completion(_bih_task_id2)
+				if not is_inside_tree() or analysis_token != _ai_analysis_token:
+					return
+				_bih_wrapper2.result = await _bih_wrapper2.ai.choose_ball_in_hand_position_incremental(_bih_balls_clone2, rules.legal_targets(balls).duplicate(), BALL_RADIUS, _ai_context().duplicate(true), get_tree())
 			if is_inside_tree():
-				cue_for_hand.position = _bih_wrapper2.result
+				ai = _bih_wrapper2.ai
+				var safe_target := _safe_ai_ball_in_hand_target(_bih_wrapper2.result, cue_for_hand)
+				var placement_completed := await _animate_ai_ball_in_hand_placement(cue_for_hand, safe_target, analysis_token)
+				if not placement_completed:
+					return
 		_ai_has_ball_in_hand = false
 		queue_redraw()
 	status_changed.emit("Rival: escolhendo a jogada...")
@@ -1563,20 +1816,27 @@ func _start_ai_turn() -> void:
 	var legal_numbers_clone := rules.legal_targets(balls).duplicate()
 	var context_clone := _ai_context().duplicate(true)
 	var wrapper := AITaskWrapper.new()
-	wrapper.ai = ai
-	var ai_task_id: int = WorkerThreadPool.add_task(wrapper.execute.bind(balls_clone, legal_numbers_clone, BALL_RADIUS, context_clone))
-	while not WorkerThreadPool.is_task_completed(ai_task_id):
-		if not is_inside_tree():
-			# Aborted. Let another thread wait for it to prevent blocking the main thread on exit.
-			WorkerThreadPool.add_task(WorkerThreadPool.wait_for_task_completion.bind(ai_task_id))
-			return
-		if paused:
+	wrapper.ai = ai.clone_for_thread()
+	if _can_use_ai_worker_thread():
+		var ai_thread := Thread.new()
+		ai_thread.start(wrapper.execute.bind(balls_clone, legal_numbers_clone, BALL_RADIUS, context_clone))
+		while ai_thread.is_alive():
+			if not is_inside_tree() or analysis_token != _ai_analysis_token:
+				_abandoned_threads.append(ai_thread)
+				return
+			if paused:
+				await get_tree().process_frame
+				continue
 			await get_tree().process_frame
-			continue
+		ai_thread.wait_to_finish()
+	else:
 		await get_tree().process_frame
-	WorkerThreadPool.wait_for_task_completion(ai_task_id)
-	if not is_inside_tree() or analysis_token != _ai_analysis_token or rules.is_finished or rules.current_player != 1:
+		if not is_inside_tree() or analysis_token != _ai_analysis_token:
+			return
+		wrapper.result = await wrapper.ai.choose_shot_incremental(balls_clone, legal_numbers_clone, BALL_RADIUS, context_clone, get_tree())
+	if not is_inside_tree() or analysis_token != _ai_analysis_token or rules.is_finished or _get_current_player() != 1:
 		return
+	ai = wrapper.ai
 	var shot: Dictionary = wrapper.result
 	_update_ai_debug()
 	var shot_direction: Vector2 = shot.direction
@@ -1584,44 +1844,41 @@ func _start_ai_turn() -> void:
 	aim_angle = shot_direction.angle()
 	shot_power = shot.power
 	selected_spin = shot_spin
-	status_changed.emit("Rival: preparando a tacada...")
-	await get_tree().create_timer(ai.thinking_duration()).timeout
-	if not is_inside_tree() or analysis_token != _ai_analysis_token or rules.is_finished or rules.current_player != 1:
+	var visual_completed := await _animate_ai_cue(shot_direction, shot_power, ai_difficulty, _ai_shot_visual_complexity(shot))
+	if not is_inside_tree() or analysis_token != _ai_analysis_token or rules.is_finished or _get_current_player() != 1:
+		_reset_ai_cue_visual()
 		return
-	await _animate_ai_cue(shot_direction, 0.46)
-	while paused:
-		if not is_inside_tree():
-			return
-		await get_tree().process_frame
-	if not is_inside_tree() or analysis_token != _ai_analysis_token or rules.is_finished or rules.current_player != 1:
+	if not visual_completed:
 		return
 	var cue := _ball_by_number(0)
 	if cue == null:
+		_reset_ai_cue_visual()
 		return
 	_opening_placement_active = false
 	_shot_active = true
 	_first_hit = -1
 	_pocketed_this_shot.clear()
+	_rail_after_contact = false
+	_rail_balls.clear()
+	_required_ball_at_shot_start = _lowest_active_object_ball()
 	_still_time = 0.0
 	_prepare_ball_shot(cue, shot_direction, profile.shot_speed(float(shot.power)), shot_spin)
 	_play_audio(&"play_cue", shot_power)
+	_complete_ai_cue_visual()
 	status_changed.emit(&"status_balls_moving")
 	motion_changed.emit(true)
 
 func _ai_context() -> Dictionary:
-	var placement_max_x := OPENING_PLACEMENT_MAX_X if _opening_placement_active else TABLE_SIZE.x - BALL_RADIUS - 3.0
+	var placement_bounds := _ball_in_hand_bounds()
 	return {
 		"mode": game_mode,
-		"current_player": rules.current_player,
+		"current_player": _get_current_player(),
 		"groups": rules.groups.duplicate() if game_mode == &"eight_ball" else [],
 		"is_break": _rack_shot_number == 0 and game_mode in [&"eight_ball", &"nine_ball", &"mode_61"],
 		"point_scores": point_rules.scores.duplicate() if game_mode == &"mode_61" else [0, 0],
 		"target_score": point_rules.target_score,
 		"opening_placement": _opening_placement_active,
-		"ball_in_hand_bounds": Rect2(
-			Vector2(BALL_RADIUS + 3.0, BALL_RADIUS + 3.0),
-			Vector2(placement_max_x - BALL_RADIUS - 3.0, TABLE_SIZE.y - (BALL_RADIUS + 3.0) * 2.0)
-		),
+		"ball_in_hand_bounds": placement_bounds,
 		"table_size": TABLE_SIZE,
 		"pockets": _pocket_positions(),
 		"physics": {
@@ -1658,17 +1915,135 @@ func _update_ai_debug() -> void:
 	if _ai_debug_visualizer != null and _ai_debug_visualizer.enabled:
 		_ai_debug_visualizer.update_snapshot(ai.debug_snapshot())
 
-func _animate_ai_cue(direction: Vector2, duration: float) -> void:
-	_ai_cue_visible = true
-	aim_angle = direction.angle()
-	cue_pull = 0.08
-	queue_redraw()
-	var tween := create_tween()
-	tween.tween_property(self, "cue_pull", 0.5, duration * 0.72).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	tween.tween_property(self, "cue_pull", 0.0, duration * 0.28).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_IN)
+func _ai_shot_visual_complexity(shot: Dictionary) -> float:
+	var complexity := clampf(float(shot.get("complexity", 0.4)), 0.0, 1.0)
+	var shot_type := StringName(shot.get("type", "direct"))
+	if shot_type in [&"bank", &"kick", &"combination"]:
+		complexity += 0.14
+	elif shot_type == &"safety":
+		complexity += 0.06
+	return clampf(complexity, 0.0, 1.0)
+
+func _ai_preparation_motion_profile(difficulty: StringName, power: float, complexity: float = 0.4) -> Dictionary:
+	var tier := int({&"beginner":0, &"easy":1, &"normal":2, &"hard":3, &"professional":4, &"master":5}.get(difficulty, 2))
+	var mastery := float(tier) / 5.0
+	var visual_complexity := clampf(complexity, 0.0, 1.0)
+	return {
+		# Iniciantes fazem uma correção maior e simples; níveis altos fazem mais
+		# microajustes, porém cada um é menor e mais preciso.
+		"adjustments": [1, 1, 2, 2, 3, 3][tier],
+		"initial_offset_rad": deg_to_rad(lerpf(7.2, 2.4, mastery) + visual_complexity * 0.8),
+		"correction_rad": deg_to_rad(lerpf(1.75, 0.42, mastery) * lerpf(0.9, 1.18, visual_complexity)),
+		"approach_duration": lerpf(0.10, 0.075, mastery),
+		"aim_duration": lerpf(0.27, 0.18, mastery) + visual_complexity * 0.045,
+		"adjustment_duration": lerpf(0.12, 0.065, mastery),
+		"pull_duration": 0.19 + clampf(power, 0.0, 1.0) * 0.11,
+		"strike_duration": 0.065,
+		"pull_target": clampf(0.14 + clampf(power, 0.0, 1.0) * 0.80, 0.18, 0.94),
+		"preview_alpha": lerpf(0.20, 0.28, mastery),
+	}
+
+func _set_ai_preparation_state(state: StringName, announce: bool = true) -> void:
+	if _ai_preparation_state == state:
+		return
+	_ai_preparation_state = state
+	ai_preparation_state_changed.emit(state)
+	if not announce:
+		return
+	match state:
+		AI_THINKING: status_changed.emit("%s: analisando a mesa..." % rival_name)
+		AI_PREPARING: status_changed.emit("%s: posicionando o taco..." % rival_name)
+		AI_AIMING: status_changed.emit("%s: alinhando a tacada..." % rival_name)
+		AI_ADJUSTING: status_changed.emit("%s: fazendo ajustes finos..." % rival_name)
+		AI_PULLING: status_changed.emit("%s: preparando a força..." % rival_name)
+		AI_SHOOTING: status_changed.emit("%s: tacando..." % rival_name)
+
+func _tween_ai_cue_visual(target_angle: float, target_pull: float, target_alpha: float, duration: float, transition: Tween.TransitionType = Tween.TRANS_SINE, tween_ease: Tween.EaseType = Tween.EASE_IN_OUT) -> void:
+	var tween := create_tween().set_parallel(true)
+	tween.tween_property(self, "aim_angle", target_angle, duration).set_trans(transition).set_ease(tween_ease)
+	tween.tween_property(self, "cue_pull", target_pull, duration).set_trans(transition).set_ease(tween_ease)
+	tween.tween_property(self, "_ai_aim_preview_alpha", target_alpha, duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	await tween.finished
+
+func _animate_ai_cue(direction: Vector2, power: float, difficulty: StringName = &"normal", complexity: float = 0.4) -> bool:
+	var target_direction := direction.normalized()
+	if target_direction.length_squared() < 0.5:
+		target_direction = Vector2.RIGHT
+	_ai_visual_sequence += 1
+	var sequence := _ai_visual_sequence
+	while paused:
+		if not is_inside_tree() or sequence != _ai_visual_sequence:
+			return false
+		await get_tree().process_frame
+	var motion := _ai_preparation_motion_profile(difficulty, power, complexity)
+	var target_angle := target_direction.angle()
+	var side := -1.0 if sin(target_angle * 2.17 + float(_rack_shot_number) * 1.31) < 0.0 else 1.0
+	_ai_cue_target_direction = target_direction
+	_ai_cue_target_power = clampf(power, 0.0, 1.0)
+	_ai_cue_visible = true
+	_ai_aim_preview_alpha = 0.0
+	var cue := _ball_by_number(0)
+	if cue != null:
+		var predicted := _predict_first_hit(cue.position, target_direction)
+		_ai_aim_preview_distance = clampf(cue.position.distance_to(Vector2(predicted.position)), 54.0, 410.0)
+	else:
+		_ai_aim_preview_distance = 180.0
+	aim_angle = target_angle + float(motion.initial_offset_rad) * side
+	cue_pull = 0.055
+	_set_ai_preparation_state(AI_PREPARING)
+	queue_redraw()
+	await _tween_ai_cue_visual(aim_angle - float(motion.initial_offset_rad) * side * 0.16, 0.025, float(motion.preview_alpha) * 0.35, float(motion.approach_duration))
+	if sequence != _ai_visual_sequence:
+		return false
+
+	_set_ai_preparation_state(AI_AIMING)
+	await _tween_ai_cue_visual(target_angle + float(motion.correction_rad) * side, 0.045, float(motion.preview_alpha), float(motion.aim_duration))
+	if sequence != _ai_visual_sequence:
+		return false
+
+	_set_ai_preparation_state(AI_ADJUSTING)
+	var adjustment_count := int(motion.adjustments)
+	for adjustment_index in range(adjustment_count):
+		var remaining_ratio := float(adjustment_count - adjustment_index - 1) / float(maxi(adjustment_count, 1))
+		var adjustment_angle := target_angle
+		if adjustment_index < adjustment_count - 1:
+			adjustment_angle += float(motion.correction_rad) * remaining_ratio * (-side if adjustment_index % 2 == 0 else side)
+		await _tween_ai_cue_visual(adjustment_angle, 0.025, float(motion.preview_alpha), float(motion.adjustment_duration))
+		if sequence != _ai_visual_sequence:
+			return false
+
+	# O recuo é derivado diretamente da potência já escolhida pelo planejador.
+	# A última mira termina exatamente no vetor que será entregue à física.
+	_set_ai_preparation_state(AI_PULLING)
+	await _tween_ai_cue_visual(target_angle, float(motion.pull_target), float(motion.preview_alpha), float(motion.pull_duration), Tween.TRANS_QUAD, Tween.EASE_IN_OUT)
+	if sequence != _ai_visual_sequence:
+		return false
+
+	# Se o jogador abriu as configurações, conserva o taco recuado. O movimento
+	# de impacto só começa quando a partida volta, preservando a sincronia.
+	while paused:
+		if not is_inside_tree() or sequence != _ai_visual_sequence:
+			return false
+		await get_tree().process_frame
+	_set_ai_preparation_state(AI_SHOOTING)
+	await _tween_ai_cue_visual(target_angle, 0.0, 0.0, float(motion.strike_duration), Tween.TRANS_EXPO, Tween.EASE_IN)
+	return sequence == _ai_visual_sequence
+
+func _complete_ai_cue_visual() -> void:
 	_ai_cue_visible = false
 	cue_pull = 0.0
+	_ai_aim_preview_alpha = 0.0
+	_set_ai_preparation_state(AI_WAITING, false)
+	queue_redraw()
+
+func _reset_ai_cue_visual() -> void:
+	_ai_visual_sequence += 1
+	_ai_cue_visible = false
+	cue_pull = 0.0
+	_ai_cue_target_power = 0.0
+	_ai_aim_preview_alpha = 0.0
+	_ai_aim_preview_distance = 0.0
+	_set_ai_preparation_state(AI_IDLE, false)
 	queue_redraw()
 
 func _respot_cue() -> void:
@@ -1714,7 +2089,7 @@ func _reset_ball_motion(ball: BallState) -> void:
 	ball.velocity = Vector2.ZERO
 	ball.spin = Vector2.ZERO
 	ball.angular_velocity = Vector3.ZERO
-	ball.motion_state = &"stopped"
+	ball.motion_state = &"SLEEPING"
 	ball.rolling_ratio = 1.0
 	ball.previous_position = ball.position
 	ball.previous_orientation = ball.orientation
@@ -1735,21 +2110,23 @@ func _move_cue_ball(screen_position: Vector2) -> void:
 	if cue == null:
 		return
 	var candidate := (screen_position - _table_origin) / _render_scale
-	var maximum_x := OPENING_PLACEMENT_MAX_X if _opening_placement_active else TABLE_SIZE.x - BALL_RADIUS - 3.0
-	candidate.x = clampf(candidate.x, BALL_RADIUS + 3.0, maximum_x)
-	candidate.y = clampf(candidate.y, BALL_RADIUS + 3.0, TABLE_SIZE.y - BALL_RADIUS - 3.0)
-	var previous := cue.position
-	cue.position = candidate
-	if _position_overlaps_ball(cue):
-		cue.position = previous
+	var bounds := _ball_in_hand_bounds()
+	candidate.x = clampf(candidate.x, bounds.position.x, bounds.end.x)
+	candidate.y = clampf(candidate.y, bounds.position.y, bounds.end.y)
+	if _cue_placement_is_valid(candidate, cue):
+		cue.position = candidate
 	cue.previous_position = cue.position
 	queue_redraw()
 
 func _finish_ball_in_hand_placement() -> void:
+	var cue := _ball_by_number(0)
+	if cue == null or not _cue_placement_is_valid(cue.position, cue):
+		status_changed.emit("BOLA NA MÃO • escolha uma área livre da mesa")
+		_haptic(12)
+		queue_redraw()
+		return
 	if lan_mode and not lan_authoritative:
-		var remote_cue := _ball_by_number(0)
-		if remote_cue != null:
-			lan_cue_placement_requested.emit(remote_cue.position)
+		lan_cue_placement_requested.emit(cue.position)
 		_set_ball_in_hand(false)
 		controls_locked = true
 		status_changed.emit("Posição enviada ao anfitrião…")
@@ -1759,7 +2136,7 @@ func _finish_ball_in_hand_placement() -> void:
 	_emit_network_state_now()
 
 func perform_remote_cue_placement(requested_position: Vector2) -> bool:
-	if not lan_mode or not lan_authoritative or rules.current_player != 1 or not ball_in_hand:
+	if not lan_mode or not lan_authoritative or _get_current_player() != 1 or not ball_in_hand:
 		return false
 	if not is_finite(requested_position.x) or not is_finite(requested_position.y):
 		return false
@@ -1767,12 +2144,16 @@ func perform_remote_cue_placement(requested_position: Vector2) -> bool:
 	if cue == null:
 		return false
 	var previous := cue.position
-	var maximum_x := OPENING_PLACEMENT_MAX_X if _opening_placement_active else TABLE_SIZE.x - BALL_RADIUS - 3.0
-	cue.position.x = clampf(requested_position.x, BALL_RADIUS + 3.0, maximum_x)
-	cue.position.y = clampf(requested_position.y, BALL_RADIUS + 3.0, TABLE_SIZE.y - BALL_RADIUS - 3.0)
-	if _position_overlaps_ball(cue):
+	var bounds := _ball_in_hand_bounds()
+	var candidate := Vector2(
+		clampf(requested_position.x, bounds.position.x, bounds.end.x),
+		clampf(requested_position.y, bounds.position.y, bounds.end.y)
+	)
+	if not _cue_placement_is_valid(candidate, cue):
 		cue.position = previous
 		return false
+	cue.position = candidate
+	cue.previous_position = candidate
 	_set_ball_in_hand(false)
 	controls_locked = true
 	_network_status = String(&"status_ai_thinking")
@@ -1784,6 +2165,58 @@ func _position_overlaps_ball(candidate: BallState) -> bool:
 		if ball != candidate and not ball.pocketed and ball.position.distance_to(candidate.position) < BALL_RADIUS * 2.1:
 			return true
 	return false
+
+func _ball_in_hand_bounds() -> Rect2:
+	# A borda jogável começa depois da borracha, não na borda matemática da
+	# mesa. Isso impede que a branca nasça dentro do colisor da tabela/mandíbula.
+	var inset := CUSHION_DEPTH + BALL_RADIUS + JAW_FACE_THICKNESS + BALL_IN_HAND_CLEARANCE
+	var maximum_x := OPENING_PLACEMENT_MAX_X if _opening_placement_active else TABLE_SIZE.x - inset
+	return Rect2(Vector2(inset, inset), Vector2(maxf(1.0, maximum_x - inset), TABLE_SIZE.y - inset * 2.0))
+
+func _cue_placement_is_valid(candidate_position: Vector2, cue: BallState = null) -> bool:
+	var bounds := _ball_in_hand_bounds()
+	if candidate_position.x < bounds.position.x or candidate_position.x > bounds.end.x or candidate_position.y < bounds.position.y or candidate_position.y > bounds.end.y:
+		return false
+	for ball in balls:
+		if ball != cue and not ball.pocketed and candidate_position.distance_to(ball.position) < BALL_RADIUS * 2.1:
+			return false
+	var collision_radius := BALL_RADIUS + JAW_FACE_THICKNESS + BALL_IN_HAND_CLEARANCE
+	for segment in _cushion_collision_segments():
+		var start: Vector2 = segment[0]
+		var finish: Vector2 = segment[1]
+		var edge := finish - start
+		var length_squared := edge.length_squared()
+		if length_squared <= 0.001:
+			continue
+		var along := clampf((candidate_position - start).dot(edge) / length_squared, 0.0, 1.0)
+		if candidate_position.distance_to(start + edge * along) < collision_radius:
+			return false
+	for pocket in _pocket_positions():
+		if candidate_position.distance_to(pocket) <= _pocket_capture_radius(pocket) + BALL_IN_HAND_CLEARANCE:
+			return false
+	return true
+
+func _safe_ai_ball_in_hand_target(requested_position: Vector2, cue: BallState) -> Vector2:
+	var bounds := _ball_in_hand_bounds()
+	var candidate := Vector2(
+		clampf(requested_position.x, bounds.position.x, bounds.end.x),
+		clampf(requested_position.y, bounds.position.y, bounds.end.y)
+	)
+	if _cue_placement_is_valid(candidate, cue):
+		return candidate
+	if _cue_placement_is_valid(cue.position, cue):
+		return cue.position
+	var step := BALL_RADIUS * 2.5
+	var y := bounds.position.y
+	while y <= bounds.end.y:
+		var x := bounds.position.x
+		while x <= bounds.end.x:
+			candidate = Vector2(x, y)
+			if _cue_placement_is_valid(candidate, cue):
+				return candidate
+			x += step
+		y += step
+	return bounds.get_center()
 
 func _all_stopped() -> bool:
 	for ball in balls:
@@ -1798,7 +2231,7 @@ func _ball_by_number(number: int) -> BallState:
 	return null
 
 func _pocket_positions() -> Array[Vector2]:
-	return [Vector2.ZERO, Vector2(TABLE_SIZE.x * 0.5, 0), Vector2(TABLE_SIZE.x, 0), Vector2(0, TABLE_SIZE.y), Vector2(TABLE_SIZE.x * 0.5, TABLE_SIZE.y), TABLE_SIZE]
+	return _cached_pockets
 
 func _pocket_capture_radius(pocket: Vector2) -> float:
 	return CORNER_POCKET_RADIUS if absf(pocket.x - TABLE_SIZE.x * 0.5) > 1.0 else POCKET_RADIUS
@@ -1829,6 +2262,8 @@ func _pocket_jaw_segments() -> Array[PackedVector2Array]:
 	]
 
 func _cushion_collision_segments() -> Array[PackedVector2Array]:
+	if not _cached_cushion_segments.is_empty():
+		return _cached_cushion_segments
 	var segments: Array[PackedVector2Array] = _pocket_jaw_segments()
 	var width := TABLE_SIZE.x
 	var height := TABLE_SIZE.y
@@ -1843,13 +2278,20 @@ func _cushion_collision_segments() -> Array[PackedVector2Array]:
 	segments.append(PackedVector2Array([Vector2(center_x + middle_inner, height - CUSHION_DEPTH), Vector2(width - corner_inner, height - CUSHION_DEPTH)]))
 	segments.append(PackedVector2Array([Vector2(CUSHION_DEPTH, corner_inner), Vector2(CUSHION_DEPTH, height - corner_inner)]))
 	segments.append(PackedVector2Array([Vector2(width - CUSHION_DEPTH, corner_inner), Vector2(width - CUSHION_DEPTH, height - corner_inner)]))
-	return segments
+	_cached_cushion_segments = segments
+	return _cached_cushion_segments
 
 func _resolve_cushion_collision(ball: BallState) -> bool:
 	# Colisor-cápsula: cobre a face inclinada e suas duas pontas. A normal vem
 	# do ponto real de contato, então impactos vindos do centro da mesa, da
 	# lateral ou da entrada da caçapa não atravessam a borracha azul.
 	var collision_radius := BALL_RADIUS + JAW_FACE_THICKNESS
+	# Todos os segmentos estão junto às quatro bordas e chegam no máximo até
+	# CUSHION_DEPTH. Rejeitar o retângulo interno evita testar 18 cápsulas para
+	# cada bola, em cada subpasso, sem alterar nenhuma região de colisão.
+	var inner_limit := CUSHION_DEPTH + collision_radius
+	if ball.position.x > inner_limit and ball.position.x < TABLE_SIZE.x - inner_limit and ball.position.y > inner_limit and ball.position.y < TABLE_SIZE.y - inner_limit:
+		return false
 	for segment in _cushion_collision_segments():
 		var start: Vector2 = segment[0]
 		var finish: Vector2 = segment[1]
@@ -1884,7 +2326,7 @@ func _apply_cushion_response(ball: BallState, normal: Vector2) -> bool:
 	ball.angular_velocity.z *= 0.64
 	ball.angular_velocity.x = lerpf(ball.angular_velocity.x, ball.velocity.y / BALL_RADIUS, 0.42)
 	ball.angular_velocity.y = lerpf(ball.angular_velocity.y, -ball.velocity.x / BALL_RADIUS, 0.42)
-	ball.motion_state = &"rolling"
+	ball.motion_state = &"MOVING"
 	return true
 
 func _input(event: InputEvent) -> void:
@@ -1902,7 +2344,9 @@ func _input(event: InputEvent) -> void:
 		if touch.pressed:
 			var cue := _ball_by_number(0)
 			var edge_cue := _cue_uses_edge_handle()
-			if cue != null and not (edge_cue and _edge_handle_overlaps_cue_ball()) and touch.position.distance_to(_table_to_screen(cue.position)) <= 32.0:
+			if _is_touching_side_cue_handle(touch.position):
+				_begin_side_power_control(touch.index, touch.position)
+			elif cue != null and not (edge_cue and _edge_handle_overlaps_cue_ball()) and touch.position.distance_to(_table_to_screen(cue.position)) <= 44.0:
 				_drag_touch = touch.index
 				_last_drag = touch.position
 			elif edge_cue and _is_touching_cue(touch.position):
@@ -1919,36 +2363,29 @@ func _input(event: InputEvent) -> void:
 				_drag_touch = touch.index
 				_last_drag = touch.position
 		elif not touch.pressed and touch.index == _pull_touch:
-			_pull_touch = -1
-			_pull_inverted = false
-			if cue_pull >= 0.1:
-				shot_power = cue_pull
-				cue_pull = 0.0
-				pull_changed.emit(0.0)
-				shoot()
-			else:
-				cue_pull = 0.0
-				queue_redraw()
+			_finish_power_control()
 		elif not touch.pressed and touch.index == _drag_touch:
 			_drag_touch = -1
 	elif event is InputEventScreenDrag and ball_in_hand and (event as InputEventScreenDrag).index == _placing_touch:
 		_move_cue_ball((event as InputEventScreenDrag).position)
 	elif event is InputEventScreenDrag and (event as InputEventScreenDrag).index == _pull_touch:
 		var pull_drag := event as InputEventScreenDrag
-		var back_direction := -Vector2.RIGHT.rotated(aim_angle)
-		var signed_pull := (pull_drag.position - _pull_start).dot(back_direction)
-		if _pull_inverted:
-			# Perto da borda, aceita tanto puxar para fora quanto deslizar para dentro.
-			signed_pull = absf(signed_pull)
-		cue_pull = clampf(signed_pull / 240.0, 0.0, 1.0)
-		pull_changed.emit(cue_pull)
-		queue_redraw()
+		if _pull_from_side_control:
+			_update_side_power_control(pull_drag.position)
+		else:
+			var back_direction := -Vector2.RIGHT.rotated(aim_angle)
+			var signed_pull := (pull_drag.position - _pull_start).dot(back_direction)
+			if _pull_inverted:
+				# Perto da borda, aceita tanto puxar para fora quanto deslizar para dentro.
+				signed_pull = absf(signed_pull)
+			cue_pull = clampf(signed_pull / 240.0, 0.0, 1.0)
+			pull_changed.emit(cue_pull)
+			queue_redraw()
 	elif event is InputEventScreenDrag and (event as InputEventScreenDrag).index == _drag_touch:
 		var drag := event as InputEventScreenDrag
-		var sensitivity := float(_setting(&"sensitivity", 1.0)) * _player_aim_input_scale()
-		aim_angle += (drag.position.x - _last_drag.x) * 0.0045 * sensitivity
+		var relative := drag.relative if not drag.relative.is_zero_approx() else drag.position - _last_drag
+		_apply_relative_aim_drag(relative)
 		_last_drag = drag.position
-		queue_redraw()
 	elif event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 		var mouse_button := event as InputEventMouseButton
 		if ball_in_hand:
@@ -1961,7 +2398,9 @@ func _input(event: InputEvent) -> void:
 		if mouse_button.pressed:
 			var cue := _ball_by_number(0)
 			var edge_cue := _cue_uses_edge_handle()
-			if cue != null and not (edge_cue and _edge_handle_overlaps_cue_ball()) and mouse_button.position.distance_to(_table_to_screen(cue.position)) <= 32.0:
+			if _is_touching_side_cue_handle(mouse_button.position):
+				_begin_side_power_control(999, mouse_button.position)
+			elif cue != null and not (edge_cue and _edge_handle_overlaps_cue_ball()) and mouse_button.position.distance_to(_table_to_screen(cue.position)) <= 44.0:
 				_drag_touch = 999
 				_last_drag = mouse_button.position
 			elif edge_cue and _is_touching_cue(mouse_button.position):
@@ -1984,32 +2423,68 @@ func _input(event: InputEvent) -> void:
 				_drag_touch = 999
 				_last_drag = mouse_button.position
 		elif not mouse_button.pressed and _pull_touch == 999:
-			_pull_touch = -1
-			_pull_inverted = false
-			_release_mouse_capture()
-			if cue_pull >= 0.1:
-				shot_power = cue_pull
-				cue_pull = 0.0
-				pull_changed.emit(0.0)
-				shoot()
-			else:
-				cue_pull = 0.0
-				queue_redraw()
+			_finish_power_control()
 		elif not mouse_button.pressed and _drag_touch == 999:
 			_drag_touch = -1
 	elif event is InputEventMouseMotion and ball_in_hand and _placing_touch == 999:
 		_move_cue_ball((event as InputEventMouseMotion).position)
 	elif event is InputEventMouseMotion and _pull_touch == 999:
 		var mouse_pull := event as InputEventMouseMotion
-		var mouse_back_direction := -Vector2.RIGHT.rotated(aim_angle)
-		cue_pull = clampf(cue_pull + mouse_pull.relative.dot(mouse_back_direction) / 240.0, 0.0, 1.0)
-		pull_changed.emit(cue_pull)
-		queue_redraw()
+		if _pull_from_side_control:
+			_update_side_power_control(mouse_pull.position)
+		else:
+			var mouse_back_direction := -Vector2.RIGHT.rotated(aim_angle)
+			cue_pull = clampf(cue_pull + mouse_pull.relative.dot(mouse_back_direction) / 240.0, 0.0, 1.0)
+			pull_changed.emit(cue_pull)
+			queue_redraw()
 	elif event is InputEventMouseMotion and _drag_touch == 999:
 		var mouse_aim := event as InputEventMouseMotion
-		var mouse_sensitivity := float(_setting(&"sensitivity", 1.0)) * _player_aim_input_scale()
-		aim_angle += (mouse_aim.position.x - _last_drag.x) * 0.0045 * mouse_sensitivity
+		var mouse_relative := mouse_aim.relative if not mouse_aim.relative.is_zero_approx() else mouse_aim.position - _last_drag
+		_apply_relative_aim_drag(mouse_relative)
 		_last_drag = mouse_aim.position
+
+func _apply_relative_aim_drag(screen_delta: Vector2) -> void:
+	var horizontal := screen_delta.x
+	if is_zero_approx(horizontal):
+		return
+	var sensitivity := float(_setting(&"sensitivity", 1.0)) * _player_aim_input_scale()
+	# Pequenos deslocamentos recebem uma zona fina linear; gestos maiores
+	# convergem suavemente para a velocidade normal, sem aceleração brusca.
+	var fine_factor := lerpf(0.58, 1.0, clampf((absf(horizontal) - 2.0) / 30.0, 0.0, 1.0))
+	aim_angle = wrapf(aim_angle + horizontal * 0.0041 * sensitivity * fine_factor, -PI, PI)
+	queue_redraw()
+
+func _begin_side_power_control(pointer_id: int, screen_position: Vector2) -> void:
+	_pull_touch = pointer_id
+	_pull_start = screen_position
+	_pull_inverted = false
+	_pull_from_side_control = true
+	_power_control_pressed = true
+	_update_side_power_control(screen_position)
+
+func _update_side_power_control(screen_position: Vector2) -> void:
+	var track := _side_power_track_rect()
+	if track.size.y <= 1.0:
+		return
+	cue_pull = clampf((screen_position.y - track.position.y) / track.size.y, 0.0, 1.0)
+	pull_changed.emit(cue_pull)
+	queue_redraw()
+
+func _finish_power_control() -> void:
+	var released_power := cue_pull
+	var release_mouse_capture := _pull_touch == 999 and not _pull_from_side_control
+	_pull_touch = -1
+	_pull_inverted = false
+	_pull_from_side_control = false
+	_power_control_pressed = false
+	if release_mouse_capture:
+		_release_mouse_capture()
+	cue_pull = 0.0
+	pull_changed.emit(0.0)
+	if released_power >= 0.035:
+		shot_power = clampf(released_power, 0.08, 1.0)
+		shoot()
+	else:
 		queue_redraw()
 
 func _release_mouse_capture() -> void:
@@ -2019,13 +2494,17 @@ func _release_mouse_capture() -> void:
 	Input.warp_mouse(_mouse_restore_position)
 
 func cancel_pointer_control() -> void:
+	var release_mouse_capture := _pull_touch == 999 and not _pull_from_side_control
 	_pull_touch = -1
 	_drag_touch = -1
 	_placing_touch = -1
 	_pull_inverted = false
+	_pull_from_side_control = false
+	_power_control_pressed = false
 	cue_pull = 0.0
 	pull_changed.emit(0.0)
-	_release_mouse_capture()
+	if release_mouse_capture:
+		_release_mouse_capture()
 	queue_redraw()
 
 func _is_touching_cue(screen_position: Vector2) -> bool:
@@ -2044,13 +2523,35 @@ func _is_touching_cue(screen_position: Vector2) -> bool:
 	var t := clampf((screen_position - near_end).dot(segment) / maxf(segment.length_squared(), 0.001), 0.0, 1.0)
 	return screen_position.distance_to(near_end + segment * t) <= 48.0
 
+func _side_cue_handle_rect() -> Rect2:
+	if _power_control_area.size.x > 1.0 and _power_control_area.size.y > 1.0:
+		var responsive_width := clampf(_power_control_area.size.x - 18.0, 54.0, 70.0)
+		var responsive_height := clampf(_power_control_area.size.y - 8.0, 216.0, 430.0)
+		return Rect2(
+			_power_control_area.get_center() - Vector2(responsive_width, responsive_height) * 0.5,
+			Vector2(responsive_width, responsive_height)
+		)
+	var table_rect := Rect2(_table_origin, TABLE_SIZE * _render_scale)
+	var viewport_size := get_viewport_rect().size if is_inside_tree() else Vector2(1280, 720)
+	var width := maxf(56.0, 58.0 * _render_scale)
+	var height := clampf(table_rect.size.y * 0.72, 216.0, 400.0)
+	var x := maxf(10.0, table_rect.position.x - width - 15.0 * _render_scale)
+	var y := clampf(table_rect.get_center().y - height * 0.5, 10.0, viewport_size.y - height - 10.0)
+	return Rect2(Vector2(x, y), Vector2(width, height))
+
+func _is_touching_side_cue_handle(screen_position: Vector2) -> bool:
+	var panel := _side_cue_handle_rect()
+	# Visual estreito como a referência, mas hitbox confortável e inteiramente
+	# contida na coluna reservada do controle.
+	var touch_area := Rect2(panel.position - Vector2(12.0, 18.0), panel.size + Vector2(24.0, 36.0))
+	return touch_area.has_point(screen_position)
+
+func _side_power_track_rect() -> Rect2:
+	var panel := _side_cue_handle_rect()
+	return Rect2(panel.get_center().x - 4.0, panel.position.y + 44.0, 8.0, maxf(1.0, panel.size.y - 76.0))
+
 func _cue_uses_edge_handle() -> bool:
-	var cue := _ball_by_number(0)
-	if cue == null:
-		return false
-	var direction := Vector2.RIGHT.rotated(aim_angle)
-	var cue_points := _cue_screen_segment(cue, direction)
-	return Vector2(cue_points.tip).distance_to(Vector2(cue_points.end)) < 322.0 * _render_scale
+	return _ball_by_number(0) != null
 
 func _edge_handle_overlaps_cue_ball() -> bool:
 	var cue := _ball_by_number(0)
@@ -2058,7 +2559,10 @@ func _edge_handle_overlaps_cue_ball() -> bool:
 		return false
 	var direction := Vector2.RIGHT.rotated(aim_angle)
 	var cue_points := _cue_screen_segment(cue, direction)
-	return Vector2(cue_points.handle).distance_to(_table_to_screen(cue.position)) <= 42.0
+	var handle_pos := Vector2(cue_points.handle)
+	if _cue_uses_edge_handle():
+		handle_pos = _side_cue_handle_rect().get_center()
+	return handle_pos.distance_to(_table_to_screen(cue.position)) <= 42.0 * _render_scale
 
 func _screen_to_table(screen_position: Vector2) -> Vector2:
 	var local := (screen_position - _table_origin) / _render_scale
@@ -2085,10 +2589,11 @@ func _draw_table_frame(table_rect: Rect2, render_scale: float) -> void:
 	_draw_rounded_table_layer(table_rect.grow(10.0 * render_scale), Color("#101827"), 13.0 * render_scale)
 	# Tecido com iluminação vertical discreta e centro levemente mais vivo.
 	draw_rect(table_rect, felt_color.darkened(0.08), true, -1.0, true)
-	for band_index in range(12):
-		var progress := float(band_index) / 11.0
-		var band_height := table_rect.size.y / 12.0 + 1.0
-		var band := Rect2(table_rect.position + Vector2(0, band_index * table_rect.size.y / 12.0), Vector2(table_rect.size.x, band_height))
+	var band_count := 6 if _resolved_graphics_quality == &"low" else 12
+	for band_index in range(band_count):
+		var progress := float(band_index) / float(band_count - 1)
+		var band_height := table_rect.size.y / float(band_count) + 1.0
+		var band := Rect2(table_rect.position + Vector2(0, band_index * table_rect.size.y / float(band_count)), Vector2(table_rect.size.x, band_height))
 		var band_color := felt_color.lightened(0.13 * (1.0 - progress)).darkened(0.055 * progress)
 		draw_rect(band, band_color, true, -1.0, true)
 	draw_rect(table_rect.grow(-4.0 * render_scale), felt_color.lightened(0.16), false, 1.15 * render_scale, true)
@@ -2172,182 +2677,12 @@ func _draw_table_pockets(render_scale: float) -> void:
 		draw_arc(pocket_center, collar_radius - 2.5 * render_scale, PI * 1.03, PI * 1.97, 32, rail_color.lightened(0.34), 2.2 * render_scale, true)
 		draw_arc(pocket_center, capture_radius * 1.02 * render_scale, PI * 1.02, PI * 1.98, 30, Color("#596273"), 1.7 * render_scale, true)
 
-func _setup_ball_3d_renderer() -> void:
-	_ball_viewport_3d = SubViewport.new()
-	_ball_viewport_3d.name = "BallRenderer3D"
-	_ball_viewport_3d.size = Vector2i(roundi(TABLE_SIZE.x), roundi(TABLE_SIZE.y))
-	_ball_viewport_3d.transparent_bg = true
-	_ball_viewport_3d.own_world_3d = true
-	_ball_viewport_3d.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	_ball_viewport_3d.msaa_3d = Viewport.MSAA_DISABLED
-	add_child(_ball_viewport_3d)
-
-	_ball_world_3d = Node3D.new()
-	_ball_world_3d.name = "BallWorld"
-	_ball_viewport_3d.add_child(_ball_world_3d)
-
-	var camera := Camera3D.new()
-	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = TABLE_SIZE.y
-	camera.position = Vector3(TABLE_SIZE.x * 0.5, 900.0, TABLE_SIZE.y * 0.5)
-	camera.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-	camera.current = true
-	_ball_world_3d.add_child(camera)
-
-	var key_light := DirectionalLight3D.new()
-	key_light.rotation_degrees = Vector3(-52.0, -32.0, -12.0)
-	key_light.light_color = Color("#fff5df")
-	key_light.light_energy = 0.92
-	key_light.shadow_enabled = false
-	_ball_world_3d.add_child(key_light)
-
-	var fill_light := OmniLight3D.new()
-	fill_light.position = Vector3(TABLE_SIZE.x * 0.72, 260.0, TABLE_SIZE.y * 0.35)
-	fill_light.omni_range = 1250.0
-	fill_light.light_color = Color("#b9e9ff")
-	fill_light.light_energy = 0.26
-	fill_light.shadow_enabled = false
-	_ball_world_3d.add_child(fill_light)
-
-	var world_environment := WorldEnvironment.new()
-	var environment := Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color(0.0, 0.0, 0.0, 0.0)
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color("#d9e8f2")
-	environment.ambient_light_energy = 0.40
-	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	world_environment.environment = environment
-	_ball_world_3d.add_child(world_environment)
-
-	_ball_sphere_mesh_3d = SphereMesh.new()
-	_ball_sphere_mesh_3d.radius = BALL_RADIUS
-	_ball_sphere_mesh_3d.height = BALL_RADIUS * 2.0
-	_ball_sphere_mesh_3d.radial_segments = 32
-	_ball_sphere_mesh_3d.rings = 16
-
-func _create_ball_mesh_3d(ball: BallState) -> MeshInstance3D:
-	var mesh_instance := MeshInstance3D.new()
-	mesh_instance.name = "Ball%d" % ball.number
-	mesh_instance.mesh = _ball_sphere_mesh_3d
-	mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var ball_material := ShaderMaterial.new()
-	ball_material.shader = BALL_SURFACE_3D_SHADER
-	ball_material.set_shader_parameter("surface_texture", _create_ball_surface_texture(ball.number))
-	ball_material.set_shader_parameter("surface_seed", float(ball.number) * 0.713)
-	mesh_instance.material_override = ball_material
-	_ball_world_3d.add_child(mesh_instance)
-	_ball_meshes_3d[ball.number] = mesh_instance
-	return mesh_instance
-
-func _create_ball_surface_texture(number: int) -> Texture2D:
-	var cached_texture: Texture2D = _ball_textures_3d.get(number) as Texture2D
-	if cached_texture != null:
-		return cached_texture
-	var color_hex := "#%s" % COLORS[number].to_html(false)
-	var background_hex := "#e8e5dd" if number >= 9 else color_hex
-	var stripe_svg := ""
-	if number >= 9:
-		stripe_svg = '<rect x="0" y="39" width="256" height="50" fill="%s"/>' % color_hex
-	var markings_svg := ""
-	if number == 0:
-		# Marcas discretas na branca tornam o giro legível sem transformar a
-		# bola em um elemento chamativo.
-		markings_svg = '<circle cx="64" cy="64" r="4" fill="#8d9ba5" opacity="0.42"/><circle cx="192" cy="64" r="4" fill="#8d9ba5" opacity="0.42"/>'
-	else:
-		var digit_scale: float = 1.16 if number >= 9 else 1.0
-		var seam_left_digits := _number_digits_svg(number, Vector2(0.0, 64.0), digit_scale)
-		var first_digits := _number_digits_svg(number, Vector2(64.0, 64.0), digit_scale)
-		var middle_digits := _number_digits_svg(number, Vector2(128.0, 64.0), digit_scale)
-		var second_digits := _number_digits_svg(number, Vector2(192.0, 64.0), digit_scale)
-		var seam_right_digits := _number_digits_svg(number, Vector2(256.0, 64.0), digit_scale)
-		markings_svg = (
-			'<circle cx="0" cy="64" r="27" fill="#f7f4ec"/><circle cx="0" cy="64" r="27" fill="none" stroke="#c9c6bf" stroke-width="1.5"/>'
-			+ seam_left_digits
-			+ '<circle cx="64" cy="64" r="27" fill="#f7f4ec"/><circle cx="64" cy="64" r="27" fill="none" stroke="#c9c6bf" stroke-width="1.5"/>'
-			+ first_digits
-			+ '<circle cx="128" cy="64" r="27" fill="#f7f4ec"/><circle cx="128" cy="64" r="27" fill="none" stroke="#c9c6bf" stroke-width="1.5"/>'
-			+ middle_digits
-			+ '<circle cx="192" cy="64" r="27" fill="#f7f4ec"/><circle cx="192" cy="64" r="27" fill="none" stroke="#c9c6bf" stroke-width="1.5"/>'
-			+ second_digits
-			+ '<circle cx="256" cy="64" r="27" fill="#f7f4ec"/><circle cx="256" cy="64" r="27" fill="none" stroke="#c9c6bf" stroke-width="1.5"/>'
-			+ seam_right_digits
-		)
-	var svg := (
-		'<svg xmlns="http://www.w3.org/2000/svg" width="256" height="128" viewBox="0 0 256 128">'
-		+ '<rect width="256" height="128" fill="%s"/>' % background_hex
-		+ stripe_svg
-		+ markings_svg
-		+ '</svg>'
-	)
-	var image := Image.new()
-	var load_error: Error = image.load_svg_from_string(svg, 1.0)
-	if load_error != OK:
-		push_error("Falha ao criar textura 3D da bola %d" % number)
-		return null
-	var texture := ImageTexture.create_from_image(image)
-	_ball_textures_3d[number] = texture
-	return texture
-
-func _number_digits_svg(number: int, center: Vector2, scale_multiplier: float = 1.0) -> String:
-	if number < 10:
-		return _seven_segment_digit_svg(number, center, 1.48 * scale_multiplier)
-	var tens := floori(float(number) / 10.0)
-	var units: int = number % 10
-	return (
-		_seven_segment_digit_svg(tens, center + Vector2(-8.5, 0.0) * scale_multiplier, 0.94 * scale_multiplier)
-		+ _seven_segment_digit_svg(units, center + Vector2(8.5, 0.0) * scale_multiplier, 0.94 * scale_multiplier)
-	)
-
-func _seven_segment_digit_svg(digit: int, center: Vector2, scale_factor: float) -> String:
-	const SEGMENTS: Array[String] = ["abcdef", "bc", "abdeg", "abcdg", "bcfg", "acdfg", "acdefg", "abc", "abcdefg", "abcdfg"]
-	var active: String = SEGMENTS[clampi(digit, 0, 9)]
-	var definitions: Dictionary = {
-		"a": Rect2(-5.25, -13.0, 10.5, 3.5),
-		"b": Rect2(3.75, -11.0, 3.5, 10.0),
-		"c": Rect2(3.75, 2.0, 3.5, 10.0),
-		"d": Rect2(-5.25, 9.5, 10.5, 3.5),
-		"e": Rect2(-7.25, 2.0, 3.5, 10.0),
-		"f": Rect2(-7.25, -11.0, 3.5, 10.0),
-		"g": Rect2(-5.25, -1.75, 10.5, 3.5),
-	}
-	var svg := ""
-	for segment in active:
-		var rect: Rect2 = definitions[String(segment)]
-		var segment_position: Vector2 = center + rect.position * scale_factor
-		var segment_size: Vector2 = rect.size * scale_factor
-		svg += '<rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="%.2f" fill="#12141b"/>' % [segment_position.x, segment_position.y, segment_size.x, segment_size.y, scale_factor]
-	return svg
-
-func _sync_ball_3d_visuals() -> void:
-	if _ball_viewport_3d == null or _ball_world_3d == null:
-		return
-	var renderer_changed := false
-	for ball in balls:
-		var mesh_instance: MeshInstance3D = _ball_meshes_3d.get(ball.number) as MeshInstance3D
-		if mesh_instance == null:
-			mesh_instance = _create_ball_mesh_3d(ball)
-			renderer_changed = true
-		var should_be_visible: bool = not ball.pocketed
-		if mesh_instance.visible != should_be_visible:
-			mesh_instance.visible = should_be_visible
-			renderer_changed = true
-		if ball.pocketed:
-			continue
-		var visual_position: Vector2 = _visual_ball_position(ball)
-		var target_position := Vector3(visual_position.x, BALL_RADIUS, visual_position.y)
-		var target_orientation: Quaternion = _visual_ball_orientation(ball)
-		if not mesh_instance.position.is_equal_approx(target_position):
-			mesh_instance.position = target_position
-			renderer_changed = true
-		if not mesh_instance.quaternion.is_equal_approx(target_orientation):
-			mesh_instance.quaternion = target_orientation
-			renderer_changed = true
 func _draw_ball_shadow(ball: BallState) -> void:
 	var center: Vector2 = _table_to_screen(_visual_ball_position(ball))
 	var radius: float = BALL_RADIUS * _render_scale
-	draw_circle(center + Vector2(2.5, 3.8) * _render_scale, radius * 1.13, Color(0, 0, 0, 0.17), true, -1.0, true)
-	draw_circle(center + Vector2(1.5, 2.4) * _render_scale, radius * 1.02, Color(0, 0, 0, 0.29), true, -1.0, true)
+	draw_circle(center + Vector2(2.5, 3.8) * _render_scale, radius * 1.13, Color(0, 0, 0, 0.17), true, -1.0, false)
+	if _resolved_graphics_quality != &"low":
+		draw_circle(center + Vector2(1.5, 2.4) * _render_scale, radius * 1.02, Color(0, 0, 0, 0.29), true, -1.0, false)
 
 func _draw() -> void:
 	var table_rect := Rect2(_table_origin, TABLE_SIZE * _render_scale)
@@ -2381,15 +2716,9 @@ func _draw() -> void:
 			draw_circle(Vector2(marker_x_position, marker_y_position) + Vector2(0, 1.2) * table_scale, 3.2 * table_scale, Color(0, 0, 0, 0.32), true, -1.0, true)
 			draw_circle(Vector2(marker_x_position, marker_y_position), 2.5 * table_scale, Color("#e9f5f7"), true, -1.0, true)
 	_draw_table_pockets(table_scale)
-	if _ball_viewport_3d != null:
-		for ball in balls:
-			if not ball.pocketed:
-				_draw_ball_shadow(ball)
-		draw_texture_rect(_ball_viewport_3d.get_texture(), table_rect, false)
-	else:
-		for ball in balls:
-			if not ball.pocketed:
-				_draw_ball(ball)
+	for ball in balls:
+		if not ball.pocketed:
+			_draw_ball_shadow(ball)
 	if physics_debug_enabled:
 		_draw_physics_debug()
 	for effect in _impact_effects:
@@ -2400,37 +2729,68 @@ func _draw() -> void:
 		var pocket_progress := float(effect.time) / 0.42
 		var effect_center := _table_to_screen(effect.position)
 		var effect_radius := BALL_RADIUS * table_scale * lerpf(1.0, 0.18, pocket_progress)
-		draw_circle(effect_center + Vector2(0, pocket_progress * 8.0), effect_radius, Color(effect.color, 1.0 - pocket_progress), true, -1.0, true)
+		_draw_ball_atlas(
+			effect_center + Vector2(0, pocket_progress * 8.0),
+			effect_radius * 2.0,
+			int(effect.number),
+			int(effect.get("frame", 0)),
+			float(effect.get("sprite_rotation", 0.0)),
+			Color(1, 1, 1, 1.0 - pocket_progress)
+		)
 		draw_arc(effect_center, _pocket_capture_radius(Vector2(effect.position)) * table_scale * (0.72 + pocket_progress * 0.6), 0, TAU, 24, Color(table_accent, (1.0 - pocket_progress) * 0.7), 2.0 * table_scale, true)
 	if _cue_sprite != null:
 		_cue_sprite.visible = false
+	if _power_cue_sprite != null:
+		_power_cue_sprite.visible = false
 	if ball_in_hand and not controls_locked:
 		_draw_ball_in_hand()
 	elif not controls_locked and _is_local_turn():
 		_draw_aim()
+		_draw_side_cue_handle()
 	elif _ai_cue_visible:
 		var ai_cue := _ball_by_number(0)
 		if ai_cue != null and not ai_cue.pocketed:
+			_draw_ai_aim_preview(ai_cue)
 			_draw_cue(ai_cue, Vector2.RIGHT.rotated(aim_angle))
 	if _opening_draw_visible:
 		_draw_opening_draw()
+
 
 func _draw_opening_draw() -> void:
 	# This transient card is shown only while controls are locked, before play.
 	# Keeping it inside the stable table canvas restores the draw animation without
 	# allowing it to influence the table layout.
 	var table_rect := Rect2(_table_origin, TABLE_SIZE * _render_scale)
-	var panel_size := Vector2(minf(410.0, table_rect.size.x * 0.62), minf(128.0, table_rect.size.y * 0.44))
-	panel_size.x = maxf(panel_size.x, 270.0)
+	# Reserve the horizontal lane between the cue ball and the rack. Ball visuals
+	# are child Sprite2Ds, so keeping the card out of their bounds also preserves
+	# the intended canvas order without adding another overlay Node.
+	var ball_margin := BALL_RADIUS * _render_scale + 18.0
+	var panel_left := table_rect.position.x + 24.0
+	var panel_right := table_rect.end.x - 24.0
+	for ball in balls:
+		if ball.pocketed:
+			continue
+		var ball_x := _table_to_screen(_visual_ball_position(ball)).x
+		if ball.number == 0:
+			panel_left = maxf(panel_left, ball_x + ball_margin)
+		else:
+			panel_right = minf(panel_right, ball_x - ball_margin)
+	var available_width := maxf(panel_right - panel_left, 1.0)
+	var panel_width := minf(340.0, available_width)
+	var panel_center_x := (panel_left + panel_right) * 0.5
+	if panel_width < 220.0:
+		panel_width = minf(280.0, table_rect.size.x * 0.42)
+		panel_center_x = table_rect.get_center().x
+	var panel_size := Vector2(panel_width, minf(128.0, table_rect.size.y * 0.44))
 	panel_size.y = maxf(panel_size.y, 96.0)
-	var panel := Rect2(table_rect.get_center() - panel_size * 0.5, panel_size)
+	var panel := Rect2(Vector2(panel_center_x, table_rect.get_center().y) - panel_size * 0.5, panel_size)
 	var pulse := 0.5 + sin(_opening_draw_phase * 5.2) * 0.5
 	draw_rect(panel.grow(5.0), Color(0.02, 0.03, 0.08, 0.38), true)
 	draw_rect(panel, Color(0.055, 0.06, 0.13, 0.96), true)
 	draw_rect(panel, Color(table_accent, 0.62 + pulse * 0.22), false, 2.0, true)
 	var font := ThemeDB.fallback_font
 	var title := ("%s COMEÇA" % _opening_starter_name()) if _opening_draw_result_revealed else "SORTEANDO QUEM COMEÇA…"
-	var title_size := maxi(15, roundi(20.0 * minf(_render_scale, 1.0)))
+	var title_size := maxi(14, roundi(18.0 * minf(_render_scale, 1.0)))
 	_draw_opening_text(font, title, panel.position.y + 35.0, title_size, Color.WHITE, panel)
 	var divider_y := panel.position.y + panel.size.y * 0.54
 	draw_line(Vector2(panel.position.x + 22.0, divider_y), Vector2(panel.end.x - 22.0, divider_y), Color(table_accent, 0.26), 1.0, true)
@@ -2451,30 +2811,77 @@ func _draw_ball_in_hand() -> void:
 	if cue == null:
 		return
 	var center := _table_to_screen(cue.position)
-	var pulse := 1.0 + sin(Time.get_ticks_msec() * 0.006) * 0.08
-	draw_circle(center, BALL_RADIUS * 2.35 * _render_scale * pulse, Color(0.2, 0.92, 0.88, 0.12), true, -1.0, true)
-	draw_arc(center, BALL_RADIUS * 2.05 * _render_scale * pulse, 0, TAU, 40, Color("#5ef0df"), 2.5, true)
-	draw_line(center - Vector2(24, 0), center + Vector2(24, 0), Color(1, 1, 1, 0.32), 1.0, true)
-	draw_line(center - Vector2(0, 24), center + Vector2(0, 24), Color(1, 1, 1, 0.32), 1.0, true)
+	var pulse := 1.0 + sin(Time.get_ticks_msec() * 0.006) * 0.04
+	draw_circle(center, BALL_RADIUS * 1.75 * _render_scale * pulse, Color(0.2, 0.92, 0.88, 0.13), true, -1.0, true)
+	var glove_scale := (BALL_RADIUS * 2.04 * _render_scale) / BALL_IN_HAND_GLOVE_BALL_DIAMETER
+	var glove_size := Vector2(BALL_IN_HAND_GLOVE_TEXTURE.get_size()) * glove_scale
+	var glove_position := center - BALL_IN_HAND_GLOVE_BALL_CENTER * glove_scale
+	draw_texture_rect(BALL_IN_HAND_GLOVE_TEXTURE, Rect2(glove_position, glove_size), false)
 
 func _draw_ball(ball: BallState) -> void:
-	var visual_position: Vector2 = _visual_ball_position(ball)
-	var visual_orientation: Quaternion = _visual_ball_orientation(ball)
-	var center := _table_to_screen(visual_position)
-	var radius := BALL_RADIUS * _render_scale
-	draw_circle(center + Vector2(2.4, 3.6) * _render_scale, radius * 1.16, Color(0, 0, 0, 0.18), true, -1.0, true)
-	draw_circle(center + Vector2(1.4, 2.2) * _render_scale, radius * 1.08, Color(0, 0, 0, 0.34), true, -1.0, true)
-	if ball.number >= 9:
-		draw_circle(center, radius, Color("#dedbd2").darkened(0.12), true, -1.0, true)
-		draw_circle(center - Vector2(radius * 0.1, radius * 0.12), radius * 0.92, Color("#f7f4ec"), true, -1.0, true)
-		_draw_spherical_stripe(center, radius * 0.94, COLORS[ball.number], visual_orientation)
-	else:
-		draw_circle(center, radius, COLORS[ball.number].darkened(0.28), true, -1.0, true)
-		draw_circle(center - Vector2(radius * 0.08, radius * 0.1), radius * 0.92, COLORS[ball.number], true, -1.0, true)
-	draw_arc(center, radius * 0.98, 0, TAU, 36, Color(1, 1, 1, 0.16), maxf(0.8, 1.1 * _render_scale), true)
-	_draw_spherical_marking(ball, center, radius, visual_orientation)
-	draw_circle(center - Vector2(radius * 0.34, radius * 0.36), radius * 0.19, Color(1, 1, 1, 0.7), true, -1.0, true)
-	draw_circle(center - Vector2(radius * 0.39, radius * 0.41), radius * 0.075, Color.WHITE, true, -1.0, true)
+	var center := _table_to_screen(_visual_ball_position(ball))
+	var visual_angle := _visual_ball_rotation_angle(ball)
+	var frame: int = BallSpriteSheet.frame_for_angle(visual_angle)
+	_draw_ball_atlas(center, BALL_RADIUS * 2.0 * _render_scale, ball.number, frame)
+
+func _setup_ball_sphere_sprites() -> void:
+	if not _ball_sphere_sprites.is_empty():
+		return
+	_ball_sphere_last_orientations.resize(16)
+	for number in range(16):
+		var sprite := Sprite2D.new()
+		sprite.name = "BallSphere%02d" % number
+		sprite.texture = BALL_SURFACE_ATLAS
+		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		sprite.z_index = 1
+		var sphere_material := ShaderMaterial.new()
+		sphere_material.shader = BALL_SPHERE_SHADER
+		sphere_material.set_shader_parameter(&"ball_index", float(number))
+		sprite.material = sphere_material
+		add_child(sprite)
+		_ball_sphere_sprites.append(sprite)
+		_ball_sphere_last_orientations[number] = Quaternion(2.0, 0.0, 0.0, 0.0)
+	if _cue_sprite != null:
+		_cue_sprite.z_index = 3
+	if _power_cue_sprite != null:
+		_power_cue_sprite.z_index = 3
+
+func _sync_ball_sphere_sprites(force: bool = false) -> void:
+	if _ball_sphere_sprites.size() != 16:
+		return
+	var diameter := BALL_RADIUS * 2.0 * _render_scale
+	var scale_changed := force or not is_equal_approx(diameter, _ball_sphere_last_diameter)
+	if scale_changed:
+		var atlas_size := Vector2(BALL_SURFACE_ATLAS.get_size())
+		var sprite_scale := Vector2(diameter / atlas_size.x, diameter / atlas_size.y)
+		for sprite in _ball_sphere_sprites:
+			sprite.scale = sprite_scale
+		_ball_sphere_last_diameter = diameter
+	for ball in balls:
+		if ball.number < 0 or ball.number >= _ball_sphere_sprites.size():
+			continue
+		var sprite := _ball_sphere_sprites[ball.number]
+		sprite.visible = not ball.pocketed
+		if ball.pocketed:
+			continue
+		sprite.position = _table_to_screen(_visual_ball_position(ball))
+		var orientation := _visual_ball_orientation(ball)
+		if force or not orientation.is_equal_approx(_ball_sphere_last_orientations[ball.number]):
+			var sphere_material := sprite.material as ShaderMaterial
+			sphere_material.set_shader_parameter(&"ball_orientation", Vector4(orientation.x, orientation.y, orientation.z, orientation.w))
+			_ball_sphere_last_orientations[ball.number] = orientation
+
+func _visual_ball_orientation(ball: BallState) -> Quaternion:
+	if not _shot_active or (lan_mode and not lan_authoritative):
+		return ball.orientation
+	var interpolation := clampf(_accumulator / FIXED_STEP, 0.0, 1.0)
+	return ball.previous_orientation.slerp(ball.orientation, interpolation).normalized()
+
+func _draw_ball_atlas(center: Vector2, diameter: float, number: int, frame: int, sprite_rotation: float = 0.0, draw_modulate: Color = Color.WHITE) -> void:
+	var target_rect := Rect2(Vector2.ONE * diameter * -0.5, Vector2.ONE * diameter)
+	draw_set_transform(center, sprite_rotation, Vector2.ONE)
+	draw_texture_rect_region(BALL_SPRITE_ATLAS, target_rect, BallSpriteSheet.frame_region(number, frame), draw_modulate, false)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 func _visual_ball_position(ball: BallState) -> Vector2:
 	if not _shot_active or (lan_mode and not lan_authoritative):
@@ -2482,49 +2889,11 @@ func _visual_ball_position(ball: BallState) -> Vector2:
 	var interpolation: float = clampf(_accumulator / FIXED_STEP, 0.0, 1.0)
 	return ball.previous_position.lerp(ball.position, interpolation)
 
-func _visual_ball_orientation(ball: BallState) -> Quaternion:
+func _visual_ball_rotation_angle(ball: BallState) -> float:
 	if not _shot_active or (lan_mode and not lan_authoritative):
-		return ball.orientation
+		return ball.visual_rotation_angle
 	var interpolation: float = clampf(_accumulator / FIXED_STEP, 0.0, 1.0)
-	return ball.previous_orientation.slerp(ball.orientation, interpolation).normalized()
-
-func _draw_spherical_stripe(center: Vector2, radius: float, color: Color, orientation: Quaternion) -> void:
-	# Rasterização analítica e barata do hemisfério frontal. A faixa é testada
-	# no espaço 3D da bola, portanto dobra no contorno em vez de girar como moeda.
-	var stripe_axis: Vector3 = (orientation * Vector3.UP).normalized()
-	const ROWS := 15
-	const COLUMNS := 29
-	var line_width: float = radius * 2.08 / float(ROWS)
-	for row in range(ROWS):
-		var normalized_y: float = lerpf(-0.94, 0.94, (float(row) + 0.5) / float(ROWS))
-		var half_width: float = sqrt(maxf(0.0, 1.0 - normalized_y * normalized_y))
-		var run_start: float = INF
-		for column in range(COLUMNS + 1):
-			var normalized_x: float = lerpf(-half_width, half_width, float(column) / float(COLUMNS))
-			var normalized_z: float = sqrt(maxf(0.0, 1.0 - normalized_x * normalized_x - normalized_y * normalized_y))
-			var on_stripe: bool = absf(stripe_axis.dot(Vector3(normalized_x, normalized_y, normalized_z))) <= 0.39
-			if on_stripe and is_inf(run_start):
-				run_start = normalized_x
-			if (not on_stripe or column == COLUMNS) and not is_inf(run_start):
-				var run_end: float = normalized_x if on_stripe else lerpf(-half_width, half_width, float(column - 1) / float(COLUMNS))
-				var shade: float = clampf(0.88 + normalized_z * 0.12 - normalized_y * 0.035, 0.78, 1.05)
-				draw_line(center + Vector2(run_start, normalized_y) * radius, center + Vector2(run_end, normalized_y) * radius, Color(color.r * shade, color.g * shade, color.b * shade), line_width, true)
-				run_start = INF
-
-func _draw_spherical_marking(ball: BallState, center: Vector2, radius: float, _orientation: Quaternion) -> void:
-	if ball.number == 0:
-		return
-	# Referência mobile: o selo é uma âncora de leitura. A orientação física
-	# gira faixa e cor, mas nunca desloca o número para fora do centro.
-	var patch_center: Vector2 = center
-	var patch_radius: float = radius * NUMBER_MARKING_RADIUS_RATIO
-	draw_circle(patch_center + Vector2(0.55, 0.85) * _render_scale, patch_radius * 1.06, Color(0, 0, 0, 0.29), true, -1.0, true)
-	draw_circle(patch_center, patch_radius, Color("#fffdf5"), true, -1.0, true)
-	var font := ThemeDB.fallback_font
-	var text := str(ball.number)
-	var font_size := maxi(8, roundi((10.5 if ball.number >= 10 else 11.5) * _render_scale))
-	var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
-	draw_string(font, patch_center - text_size * 0.5 + Vector2(0, text_size.y * 0.72), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color("#11131a"))
+	return lerp_angle(ball.previous_visual_rotation_angle, ball.visual_rotation_angle, interpolation)
 
 func _draw_physics_debug() -> void:
 	var font := ThemeDB.fallback_font
@@ -2559,10 +2928,16 @@ func _draw_aim() -> void:
 			hit.number = -1
 	var start := _table_to_screen(cue.position + direction * BALL_RADIUS * 1.4)
 	var finish := _table_to_screen(hit.position)
-	draw_dashed_line(start, finish, Color("#76e9f5"), maxf(1.5, 2.5 * _render_scale), 10.0)
+	var target_state := _aim_target_state(int(hit.number))
+	var aim_color := _aim_target_color(target_state)
+	# Linha contínua inspirada na referência, mais espessa para permanecer
+	# legível no celular sem cobrir o ponto de contato.
+	draw_line(start, finish, Color(0, 0, 0, 0.30), maxf(5.0, 6.0 * _render_scale), true)
+	draw_line(start, finish, aim_color.lerp(Color.WHITE, 0.52), maxf(3.0, 3.6 * _render_scale), true)
 	if hit.number >= 0:
-		draw_circle(finish, BALL_RADIUS * 2.0 * _render_scale, Color(0.3, 0.95, 1.0, 0.1))
-		draw_arc(finish, BALL_RADIUS * 2.0 * _render_scale, 0, TAU, 40, Color("#8af7ff"), 2.0)
+		draw_circle(finish, BALL_RADIUS * 2.0 * _render_scale, Color(aim_color, 0.10))
+		draw_arc(finish, BALL_RADIUS * 2.0 * _render_scale, 0, TAU, 20, aim_color, 2.0)
+		_draw_aim_target_indicator(int(hit.number), target_state, aim_color)
 		var route := _predict_object_route(int(hit.number), hit.position, direction)
 		if not route.is_empty():
 			if not legendary_trajectory and _powerup_trajectory_shots <= 0:
@@ -2573,28 +2948,118 @@ func _draw_aim() -> void:
 				route.pocket = false
 			var object_start := _table_to_screen(route.start)
 			var object_finish := _table_to_screen(route.finish)
-			draw_dashed_line(object_start, object_finish, Color("#f4c85a"), maxf(1.6, 2.8 * _render_scale), 9.0)
-			draw_circle(object_finish, BALL_RADIUS * _render_scale, Color(0.96, 0.78, 0.28, 0.12))
-			draw_arc(object_finish, BALL_RADIUS * _render_scale, 0, TAU, 32, Color("#f4c85a"), 2.0, true)
+			var object_route_color := aim_color if target_state in [EightBallRules.TARGET_OPPONENT, EightBallRules.TARGET_NOT_AVAILABLE, EightBallRules.TARGET_FINAL] else Color("#f4c85a")
+			draw_line(object_start, object_finish, Color(0, 0, 0, 0.26), maxf(4.4, 5.2 * _render_scale), true)
+			draw_line(object_start, object_finish, object_route_color.lerp(Color.WHITE, 0.34), maxf(2.6, 3.1 * _render_scale), true)
+			draw_circle(object_finish, BALL_RADIUS * _render_scale, Color(object_route_color, 0.12))
+			draw_arc(object_finish, BALL_RADIUS * _render_scale, 0, TAU, 16, object_route_color, 2.0, true)
 			if bool(route.get("pocket", false)):
-				draw_arc(object_finish, POCKET_RADIUS * _render_scale, 0, TAU, 32, Color("#62efbd"), 3.0, true)
+				draw_arc(object_finish, POCKET_RADIUS * _render_scale, 0, TAU, 16, Color("#62efbd"), 3.0, true)
 		var normal: Vector2 = Vector2(route.get("normal", Vector2.ZERO))
 		var deflection := direction - normal * direction.dot(normal)
 		if deflection.length_squared() > 0.025:
 			var aim_quality := float(cue_attribute_effects().aim_quality)
 			var exit_limit := lerpf(80.0, 180.0, aim_quality)
 			var white_exit := Vector2(hit.position) + deflection.normalized() * minf(exit_limit, 70.0 + shot_power * 110.0)
-			draw_dashed_line(finish, _table_to_screen(white_exit), Color(0.55, 0.94, 1.0, 0.68), 1.7, 8.0)
+			draw_line(finish, _table_to_screen(white_exit), Color(0.72, 0.97, 1.0, 0.74), 1.3, true)
 	elif aim_assist_enabled:
 		var cue_route := _predict_cue_cushion_route(cue.position, direction)
 		if not cue_route.is_empty():
 			var route_finish := _table_to_screen(Vector2(cue_route.finish))
 			var route_color := Color("#ff8e91") if bool(cue_route.pocket) else Color(0.55, 0.94, 1.0, 0.72)
-			draw_dashed_line(finish, route_finish, route_color, maxf(1.4, 2.1 * _render_scale), 8.0)
+			draw_line(finish, route_finish, route_color.lerp(Color.WHITE, 0.28), maxf(1.1, 1.4 * _render_scale), true)
 			draw_circle(route_finish, BALL_RADIUS * _render_scale, Color(route_color, 0.12))
-			draw_arc(route_finish, BALL_RADIUS * _render_scale, 0, TAU, 30, route_color, 1.8 * _render_scale, true)
+			draw_arc(route_finish, BALL_RADIUS * _render_scale, 0, TAU, 16, route_color, 1.8 * _render_scale, true)
 			if bool(cue_route.pocket):
-				draw_arc(route_finish, POCKET_RADIUS * _render_scale, 0, TAU, 32, Color("#ff6f76"), 3.0 * _render_scale, true)
+				draw_arc(route_finish, POCKET_RADIUS * _render_scale, 0, TAU, 16, Color("#ff6f76"), 3.0 * _render_scale, true)
+
+func _aim_target_state(ball_number: int) -> StringName:
+	if ball_number <= 0:
+		return EightBallRules.TARGET_SPECIAL
+	match game_mode:
+		&"eight_ball":
+			return rules.target_state(ball_number, balls, rules.current_player)
+		&"nine_ball":
+			return nine_rules.target_state(ball_number, _lowest_active_object_ball())
+		&"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade", &"practice":
+			return EightBallRules.TARGET_VALID
+	return EightBallRules.TARGET_SPECIAL
+
+func _aim_target_color(target_state: StringName) -> Color:
+	match target_state:
+		EightBallRules.TARGET_OPPONENT: return Color("#ff6678")
+		EightBallRules.TARGET_NOT_AVAILABLE: return Color("#ff9b59")
+		EightBallRules.TARGET_FINAL: return Color("#f5ca59")
+		_: return Color("#76e9f5")
+
+func _draw_aim_target_indicator(ball_number: int, target_state: StringName, color: Color) -> void:
+	var target := _ball_by_number(ball_number)
+	if target == null or target.pocketed:
+		return
+	var center := _table_to_screen(target.position)
+	var radius := BALL_RADIUS * _render_scale
+	draw_arc(center, radius * 1.48 + 3.0, 0, TAU, 24, Color(color, 0.92), maxf(2.0, 2.5 * _render_scale), true)
+	if target_state == EightBallRules.TARGET_FINAL:
+		draw_arc(center, radius * 1.74 + 3.0, -PI * 0.72, PI * 0.12, 12, Color("#fff1a8"), maxf(1.5, 2.0 * _render_scale), true)
+	elif target_state in [EightBallRules.TARGET_OPPONENT, EightBallRules.TARGET_NOT_AVAILABLE]:
+		var badge_center := center + Vector2(radius * 1.18, -radius * 1.18)
+		var badge_radius := maxf(7.0, radius * 0.46)
+		draw_circle(badge_center, badge_radius, Color(0.08, 0.03, 0.05, 0.94), true, -1.0, true)
+		draw_arc(badge_center, badge_radius, 0, TAU, 16, color, 2.0, true)
+		draw_line(badge_center - Vector2(2.8, 2.8), badge_center + Vector2(2.8, 2.8), color, 2.0, true)
+		draw_line(badge_center + Vector2(-2.8, 2.8), badge_center + Vector2(2.8, -2.8), color, 2.0, true)
+
+func _draw_side_cue_handle() -> void:
+	var panel := _side_cue_handle_rect()
+	var center_x := panel.get_center().x
+	_power_panel_style.draw(get_canvas_item(), panel)
+	var font := ThemeDB.fallback_font
+	var title_size := 10 if panel.size.x < 76.0 else 11
+	draw_string(font, Vector2(panel.position.x + 7.0, panel.position.y + 23.0), "PUXE", HORIZONTAL_ALIGNMENT_CENTER, panel.size.x - 14.0, title_size, Color("#b9f7fa"))
+	var track_rect := _side_power_track_rect()
+	# Controle inspirado nos jogos de sinuca mobile: o próprio taco se desloca
+	# para baixo, em vez de uma bolinha genérica de slider.
+	var groove := Rect2(Vector2(center_x - 12.0, track_rect.position.y - 6.0), Vector2(24.0, track_rect.size.y + 12.0))
+	draw_rect(groove, Color(0.006, 0.009, 0.017, 0.90), true)
+	draw_rect(groove, Color("#7a6338"), false, 1.5, true)
+	draw_line(Vector2(center_x - 8.0, groove.position.y + 5.0), Vector2(center_x - 8.0, groove.end.y - 5.0), Color(1, 1, 1, 0.08), 1.0, true)
+	draw_line(Vector2(center_x, track_rect.position.y), Vector2(center_x, track_rect.end.y), Color(1, 1, 1, 0.08), 2.0, true)
+	for tick_index in range(5):
+		var tick_y := track_rect.position.y + track_rect.size.y * float(tick_index) / 4.0
+		var tick_width := 8.0 if tick_index in [0, 4] else 5.0
+		draw_line(Vector2(center_x - 18.0, tick_y), Vector2(center_x - 18.0 - tick_width, tick_y), Color(1, 1, 1, 0.28), 1.0, true)
+	var cue_length := clampf(panel.size.y * 0.72, 156.0, 440.0)
+	var travel := maxf(24.0, panel.size.y - cue_length - 72.0)
+	var cue_top := panel.position.y + 38.0 + travel * cue_pull
+	var cue_bottom := cue_top + cue_length
+	if cue_pull > 0.005:
+		draw_line(Vector2(center_x, track_rect.position.y), Vector2(center_x, cue_top - 7.0), Color("#e5b94f"), 4.0, true)
+		draw_line(Vector2(center_x, track_rect.position.y), Vector2(center_x, cue_top - 7.0), Color("#fff1a8"), 1.2, true)
+	# O puxador usa a textura real do taco equipado, não uma representação
+	# geométrica. A mesma textura já carregada para a mesa é reaproveitada.
+	draw_line(Vector2(center_x + 4.0, cue_top + 4.0), Vector2(center_x + 4.0, cue_bottom + 4.0), Color(0, 0, 0, 0.62), 13.0, true)
+	if _power_control_pressed:
+		draw_arc(Vector2(center_x, cue_bottom), 14.0, 0, TAU, 24, Color(cue_accent, 0.86), 2.4, true)
+	_update_power_cue_sprite(cue_top, cue_bottom, center_x)
+	var percent_text := "%d%%" % roundi(cue_pull * 100.0)
+	var percent_width := font.get_string_size(percent_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+	draw_string(font, Vector2(center_x - percent_width * 0.5, panel.end.y - 11.0), percent_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
+
+func _configure_power_control_styles() -> void:
+	_power_panel_style.bg_color = Color(0.018, 0.024, 0.045, 0.97)
+	_power_panel_style.border_color = Color("#a88748")
+	_power_panel_style.set_border_width_all(2)
+	_power_panel_style.set_corner_radius_all(14)
+	_power_panel_style.corner_detail = 8
+	_power_panel_style.shadow_color = Color(0, 0, 0, 0.34)
+	_power_panel_style.shadow_size = 7
+	_power_panel_style.shadow_offset = Vector2(0, 3)
+	_power_track_style.bg_color = Color(0, 0, 0, 0.64)
+	_power_track_style.set_corner_radius_all(4)
+	_power_fill_style.bg_color = cue_accent.lerp(Color.WHITE, 0.18)
+	_power_fill_style.set_corner_radius_all(4)
+	_power_fill_style.shadow_color = Color(cue_accent, 0.25)
+	_power_fill_style.shadow_size = 4
 
 func _draw_cue(cue: BallState, direction: Vector2) -> void:
 	var pull_distance := cue_pull * 115.0
@@ -2634,6 +3099,7 @@ func _draw_cue(cue: BallState, direction: Vector2) -> void:
 	draw_line(end, butt_finish, cue_color.darkened(0.26), 10.5 * _render_scale, true)
 	draw_line(end, butt_finish, cue_accent, 7.0 * _render_scale, true)
 	draw_line(end + direction.orthogonal() * 1.5, tip + direction.orthogonal() * 1.5, Color(1, 1, 1, 0.2), 1.5 * _render_scale, true)
+
 	var band_count := 2 + cue_design_index % 4
 	for band_index in range(band_count):
 		var band_t := 0.08 + float(band_index) * 0.035
@@ -2651,6 +3117,22 @@ func _draw_cue(cue: BallState, direction: Vector2) -> void:
 	if cue_pull > 0.02:
 		var meter_center := _table_to_screen(cue.position) - direction.orthogonal() * 46.0
 		draw_arc(meter_center, 25.0, -PI * 0.5, -PI * 0.5 + TAU * cue_pull, 32, Color("#f2c451"), 6.0)
+
+func _draw_ai_aim_preview(cue: BallState) -> void:
+	if _ai_aim_preview_alpha <= 0.01 or _ai_aim_preview_distance <= 0.0:
+		return
+	var direction := Vector2.RIGHT.rotated(aim_angle)
+	var start := _table_to_screen(cue.position + direction * (BALL_RADIUS + 5.0))
+	var finish := _table_to_screen(cue.position + direction * _ai_aim_preview_distance)
+	var length := start.distance_to(finish)
+	if length <= 2.0:
+		return
+	var segment_count := mini(8, maxi(2, ceili(length / 42.0)))
+	var preview_color := Color(table_accent, _ai_aim_preview_alpha)
+	for segment_index in range(segment_count):
+		var from_ratio := float(segment_index) / float(segment_count)
+		var to_ratio := minf(from_ratio + 0.58 / float(segment_count), 1.0)
+		draw_line(start.lerp(finish, from_ratio), start.lerp(finish, to_ratio), preview_color, maxf(1.0, 1.35 * _render_scale), true)
 
 func _cue_screen_segment(cue: BallState, direction: Vector2, pull_distance: float = 0.0) -> Dictionary:
 	var tip := _table_to_screen(cue.position - direction * (BALL_RADIUS + 10.0 + pull_distance))
@@ -2801,8 +3283,8 @@ func _distance_to_playfield_edge(origin: Vector2, direction: Vector2) -> float:
 		distance = minf(distance, (BALL_RADIUS - origin.y) / direction.y)
 	return maxf(distance, 0.0)
 
-func _setup_equipped_cue_sprite() -> void:
-	if _cue_sprite != null:
+func _setup_equipped_cue_sprite(force_refresh: bool = false) -> void:
+	if _cue_sprite != null and not force_refresh:
 		return
 	var atlas := AtlasTexture.new()
 	var source: Texture2D = CUE_ATLAS if cue_design_index < 35 else CUE_ATLAS_PRO_2
@@ -2815,16 +3297,24 @@ func _setup_equipped_cue_sprite() -> void:
 	# para a mesa quando o taco é rotacionado e redimensionado.
 	atlas.region = Rect2(cell_origin + Vector2(7, 7), cell - Vector2(14, 14))
 	atlas.filter_clip = true
-	_cue_sprite = Sprite2D.new()
+	if _cue_sprite == null:
+		_cue_sprite = Sprite2D.new()
+		_cue_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		var shader := Shader.new()
+		shader.code = "shader_type canvas_item; void fragment(){ vec4 c=texture(TEXTURE,UV); float hi=max(c.r,max(c.g,c.b)); float dark_alpha=smoothstep(0.010,0.045,hi); float navy_relation=min(c.b-c.r*1.18,c.b-c.g*1.02); float navy=smoothstep(0.002,0.035,navy_relation)*(1.0-smoothstep(0.19,0.27,hi)); float edge_alpha=dark_alpha*(1.0-navy); COLOR=vec4(c.rgb,c.a*edge_alpha); }"
+		var cue_material := ShaderMaterial.new()
+		cue_material.shader = shader
+		_cue_sprite.material = cue_material
+		add_child(_cue_sprite)
+	if _power_cue_sprite == null:
+		_power_cue_sprite = Sprite2D.new()
+		_power_cue_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		_power_cue_sprite.material = _cue_sprite.material
+		add_child(_power_cue_sprite)
 	_cue_sprite.texture = atlas
-	_cue_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	var shader := Shader.new()
-	shader.code = "shader_type canvas_item; void fragment(){ vec4 c=texture(TEXTURE,UV); float hi=max(c.r,max(c.g,c.b)); float dark_alpha=smoothstep(0.010,0.045,hi); float navy_relation=min(c.b-c.r*1.18,c.b-c.g*1.02); float navy=smoothstep(0.002,0.035,navy_relation)*(1.0-smoothstep(0.19,0.27,hi)); float edge_alpha=dark_alpha*(1.0-navy); COLOR=vec4(c.rgb,c.a*edge_alpha); }"
-	var cue_material := ShaderMaterial.new()
-	cue_material.shader = shader
-	_cue_sprite.material = cue_material
 	_cue_sprite.visible = false
-	add_child(_cue_sprite)
+	_power_cue_sprite.texture = atlas
+	_power_cue_sprite.visible = false
 
 func _update_equipped_cue_sprite(tip: Vector2, end: Vector2, direction: Vector2) -> void:
 	if _cue_sprite == null:
@@ -2837,6 +3327,19 @@ func _update_equipped_cue_sprite(tip: Vector2, end: Vector2, direction: Vector2)
 	var texture_width := maxf(1.0, _cue_sprite.texture.get_width())
 	var cue_scale := end.distance_to(tip) / texture_width
 	_cue_sprite.scale = Vector2(cue_scale, cue_scale)
+
+func _update_power_cue_sprite(cue_top: float, cue_bottom: float, center_x: float) -> void:
+	if _power_cue_sprite == null:
+		_setup_equipped_cue_sprite()
+	if _power_cue_sprite == null or _power_cue_sprite.texture == null:
+		return
+	_power_cue_sprite.visible = true
+	_power_cue_sprite.position = Vector2(center_x, (cue_top + cue_bottom) * 0.5)
+	# A ponteira fica no topo do puxador, como no taco horizontal da mesa.
+	_power_cue_sprite.rotation = -PI * 0.5
+	var texture_width := maxf(1.0, _power_cue_sprite.texture.get_width())
+	var cue_scale := (cue_bottom - cue_top) / texture_width
+	_power_cue_sprite.scale = Vector2(cue_scale, cue_scale)
 
 func _haptic(milliseconds: int) -> void:
 	var setting := String(_setting(&"vibration", "reduced"))
@@ -2855,9 +3358,10 @@ func _setting(key: StringName, fallback: Variant) -> Variant:
 	return fallback
 
 func _play_audio(method: StringName, intensity: float = 1.0) -> void:
-	var tree := Engine.get_main_loop() as SceneTree
-	if tree == null:
-		return
-	var service := tree.root.get_node_or_null("AudioService")
-	if service != null and service.has_method(method):
-		service.call(method, intensity)
+	if _audio_service == null or not is_instance_valid(_audio_service):
+		var tree := Engine.get_main_loop() as SceneTree
+		if tree == null:
+			return
+		_audio_service = tree.root.get_node_or_null("AudioService")
+	if _audio_service != null and _audio_service.has_method(method):
+		_audio_service.call(method, intensity)
