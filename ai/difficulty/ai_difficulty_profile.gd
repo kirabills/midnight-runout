@@ -39,6 +39,10 @@ func apply_quality(quality: StringName) -> void:
 			maximum_candidates = maxi(8, roundi(maximum_candidates * 0.55))
 			maximum_simulations = maxi(2, roundi(maximum_simulations * 0.45))
 			simulation_steps = maxi(60, roundi(simulation_steps * 0.6))
+		&"balanced":
+			maximum_candidates = maxi(8, roundi(maximum_candidates * 0.8))
+			maximum_simulations = maxi(2, roundi(maximum_simulations * 0.75))
+			simulation_steps = maxi(60, roundi(simulation_steps * 0.8))
 		&"high":
 			maximum_candidates = roundi(maximum_candidates * 1.25)
 			maximum_simulations = roundi(maximum_simulations * 1.35)

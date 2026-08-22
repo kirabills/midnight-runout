@@ -21,6 +21,6 @@ Os recursos em `ai/resources/personalities` são `strategic`, `aggressive`, `def
 
 ## Qualidade no Android
 
-A qualidade computacional fica sempre em **Alta** e não aparece como escolha do jogador. Todos os níveis recebem o snapshot completo da mesa e avaliam ao menos uma rota por bola legal antes das variações. Essa garantia não torna todos os rivais iguais: os recursos de dificuldade continuam definindo profundidade, tipos de jogada disponíveis, quantidade de finalistas simuladas, tolerância a risco e dispersão de mira/força/efeito. Depois da análise, todos escolhem deterministicamente a melhor candidata disponível; personalidade muda os pesos estratégicos, não introduz uma escolha ruim por sorteio.
+Todos os níveis recebem o snapshot completo da mesa. No Android, o orçamento computacional é reduzido proporcionalmente (candidatas, finalistas e passos), mas o repertório permitido pelo perfil continua existindo e nenhuma bola é ocultada. A busca é incremental: geração geométrica, avaliação física e seleção são separadas, e cada tentativa física devolve o controle ao frame seguinte.
 
-Não existe adaptação dinâmica escondida: a dificuldade escolhida permanece fixa durante a partida. A otimização para Android vem de orçamento limitado por perfil, simulação apenas das finalistas e análise geométrica barata, não de ocultar bolas da IA.
+Não existe adaptação dinâmica escondida da dificuldade. A dificuldade escolhida permanece fixa durante a partida; o ajuste mobile limita custo, não regras, informação ou precisão física da mesa.

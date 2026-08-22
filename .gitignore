@@ -5,3 +5,5 @@ build/
 *.jks
 *.apk
 *.aab
+node_modules/
+.wrangler/

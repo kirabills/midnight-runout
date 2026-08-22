@@ -46,7 +46,7 @@ func defaults() -> Dictionary:
 			"control_scheme": "simplified",
 			"aim_assist": true,
 			"vibration": "reduced",
-			"graphics": "medium",
+			"graphics": "auto",
 			"ai_quality": "high",
 			"match_difficulty": "normal",
 			"left_handed": false,

@@ -5,7 +5,7 @@
 - Godot 4.7.1 estável e templates de exportação da mesma versão.
 - OpenJDK 17 e Android SDK configurados em `Editor Settings > Export > Android`.
 - Android 8 (API 26) ou superior. O preset inclui ARMv7 e ARM64, modo imersivo e paisagem.
-- O preset já habilita `INTERNET`, estado da rede/Wi-Fi e multicast Wi-Fi para ENet e descoberta UPnP. São permissões normais do Android e não abrem diálogo em tempo de execução.
+- O preset habilita `INTERNET` para as salas WebSocket. Os dois jogadores fazem somente conexões de saída; não há UPnP, descoberta local ou porta UDP para configurar.
 
 ## APK de teste
 
@@ -27,4 +27,4 @@ No preset Android, selecione o keystore, alias e senhas; altere `Export Format` 
 
 ## Ciclo de vida
 
-O save é executado em pausa do aplicativo e no pedido de fechamento. O botão Voltar fecha modal, abre pausa durante partida ou confirma saída no menu. Em uma partida online, voltar à tela inicial encerra o peer e remove o encaminhamento UPnP criado pelo jogo.
+O save é executado em pausa do aplicativo e no pedido de fechamento. O botão Voltar fecha modal, abre pausa durante partida ou confirma saída no menu. Em uma partida online, voltar à tela inicial encerra o WebSocket da sala.

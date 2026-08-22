@@ -14,6 +14,8 @@ var rng := RandomNumberGenerator.new()
 
 var last_candidates: Array[AIShotCandidate] = []
 var last_rejections: Array[AIShotCandidate] = []
+var last_peak_slice_ms: float = 0.0
+var last_yield_count: int = 0
 
 func _init() -> void:
 	rng.randomize()
@@ -40,9 +42,104 @@ func plan(table: Dictionary, profile: AIDifficultyProfile, personality: AIPerson
 		last_candidates.append(result.selected)
 		return _finish(result, started)
 
-	# Todos os níveis recebem a lista inteira de bolas legais. A primeira passada
-	# garante ao menos a melhor caçapa de cada bola antes de gastar orçamento em
-	# variações da mesma bola.
+	var targets := _generate_candidates(cue, table, profile, personality, physics)
+
+	result.candidates_considered = last_candidates.size() + last_rejections.size()
+	result.candidates_rejected = last_rejections.size()
+	if last_candidates.is_empty():
+		result.selected = _fallback(cue, targets, table, profile)
+		result.reason = "sem corredor completo; contato legal conservador"
+		return _finish(result, started)
+
+	last_candidates.sort_custom(func(a: AIShotCandidate, b: AIShotCandidate) -> bool: return a.total_score > b.total_score)
+	var simulation_candidates := _simulation_candidates(table, profile)
+	var time_limit_usec := int(profile.maximum_think_time * 1000000.0 * 1.5) # Limite firme + 50% gordura
+	for candidate in simulation_candidates:
+		if Time.get_ticks_usec() - started > time_limit_usec:
+			break
+		var calibrated := _simulate_with_power_search(candidate, table, profile, physics)
+		_apply_simulation_result(candidate, calibrated, result, table, profile)
+	return _complete_plan(result, table, profile, personality, started)
+
+func plan_incremental(table: Dictionary, profile: AIDifficultyProfile, personality: AIPersonalityProfile, physics: Dictionary, tree: SceneTree) -> AIShotResult:
+	var started := Time.get_ticks_usec()
+	last_peak_slice_ms = 0.0
+	last_yield_count = 0
+	var result := AIShotResult.new()
+	result.state = &"analyzing"
+	result.complexity = float(table.get("complexity", 0.0))
+	last_candidates.clear()
+	last_rejections.clear()
+	var cue: Dictionary = table.get("cue", {})
+	if cue.is_empty():
+		result.reason = "bola branca ausente"
+		return _finish(result, started)
+	if bool(table.get("is_break", false)):
+		result.selected = _break_candidate(cue, table)
+		result.candidates_considered = 1
+		result.state = &"preparing"
+		result.reason = result.selected.reason
+		last_candidates.append(result.selected)
+		return _finish(result, started)
+
+	var slice_started := Time.get_ticks_usec()
+	var targets := _generate_candidates(cue, table, profile, personality, physics)
+	_record_slice(slice_started)
+	result.candidates_considered = last_candidates.size() + last_rejections.size()
+	result.candidates_rejected = last_rejections.size()
+	if last_candidates.is_empty():
+		result.selected = _fallback(cue, targets, table, profile)
+		result.reason = "sem corredor completo; contato legal conservador"
+		return _finish(result, started)
+
+	# A geração geométrica já terminou; entrega um frame antes das simulações
+	# físicas, evitando somar as duas fases na mesma fatia.
+	last_yield_count += 1
+	await tree.process_frame
+	last_candidates.sort_custom(func(a: AIShotCandidate, b: AIShotCandidate) -> bool: return a.total_score > b.total_score)
+	var simulation_candidates := _simulation_candidates(table, profile)
+	var time_limit_usec := int(profile.maximum_think_time * 1000000.0 * 1.5)
+	for candidate in simulation_candidates:
+		if Time.get_ticks_usec() - started > time_limit_usec:
+			break
+		var calibrated: Dictionary = await _simulate_with_power_search_incremental(candidate, table, profile, physics, tree)
+		_apply_simulation_result(candidate, calibrated, result, table, profile)
+	return _complete_plan(result, table, profile, personality, started)
+
+func _apply_simulation_result(candidate: AIShotCandidate, calibrated: Dictionary, result: AIShotResult, table: Dictionary, profile: AIDifficultyProfile) -> void:
+	candidate.simulation = Dictionary(calibrated.simulation)
+	result.simulations_run += int(calibrated.attempts)
+	if not bool(candidate.simulation.get("valid", false)):
+		candidate.total_score -= 1800.0
+		return
+	candidate.predicted_collisions = int(candidate.simulation.get("collisions", 0))
+	candidate.predicted_cue_position = Vector2(candidate.simulation.get("final_cue", candidate.predicted_cue_position))
+	candidate.next_shot_quality = analyzer.next_shot_quality(candidate.predicted_cue_position, table, [candidate.object_number])
+	if _is_offensive(candidate):
+		var validated_pot := bool(candidate.simulation.get("validated_pot", false))
+		candidate.total_score += 680.0 if validated_pot else -5200.0
+	else:
+		candidate.total_score += 90.0
+	var future_position_weight := (90.0 + float(profile.planning_depth) * 115.0) * profile.position_weight
+	candidate.total_score += candidate.next_shot_quality * future_position_weight
+
+func _complete_plan(result: AIShotResult, table: Dictionary, profile: AIDifficultyProfile, personality: AIPersonalityProfile, started: int) -> AIShotResult:
+	for candidate in last_candidates:
+		if _is_offensive(candidate) and candidate.simulation.is_empty():
+			candidate.total_score -= 900.0
+	last_candidates.sort_custom(func(a: AIShotCandidate, b: AIShotCandidate) -> bool: return a.total_score > b.total_score)
+	result.selected = _select_candidate(profile, personality)
+	result.selected.spin = spin_calculator.calculate(result.selected, table, profile, personality)
+	result.state = &"preparing"
+	result.reason = result.selected.reason
+	return _finish(result, started)
+
+func _record_slice(started_usec: int) -> void:
+	last_peak_slice_ms = maxf(last_peak_slice_ms, float(Time.get_ticks_usec() - started_usec) / 1000.0)
+
+func _generate_candidates(cue: Dictionary, table: Dictionary, profile: AIDifficultyProfile, personality: AIPersonalityProfile, physics: Dictionary) -> Array[int]:
+	# A primeira passada garante a melhor caçapa de cada bola antes de gastar o
+	# orçamento com variações da mesma bola.
 	var target_limit := maxi(1, Array(table.get("legal_numbers", [])).size())
 	var targets := target_selector.select_targets(table, analyzer, target_limit, profile)
 	for target_number: int in targets:
@@ -56,8 +153,6 @@ func plan(table: Dictionary, profile: AIDifficultyProfile, personality: AIPerson
 		var pockets: Array = table.get("pockets", [])
 		var direct := predictor.direct_candidate(cue, target, Vector2(pockets[best_pocket_index]), best_pocket_index, table, analyzer, profile)
 		_add_candidate(direct, table, profile, personality, physics)
-	# Segunda passada: outras caçapas e ângulos, agora sem sacrificar a leitura
-	# global da mesa para favorecer as primeiras bolas ordenadas.
 	for target_number: int in targets:
 		if _budget_used() >= profile.maximum_candidates:
 			break
@@ -70,8 +165,6 @@ func plan(table: Dictionary, profile: AIDifficultyProfile, personality: AIPerson
 			_add_candidate(direct, table, profile, personality, physics)
 			if _budget_used() >= profile.maximum_candidates:
 				break
-
-	# More expensive families are only explored by profiles that can reason about them.
 	if _budget_used() < profile.maximum_candidates and profile.planning_depth >= 1 and personality.bank_preference * profile.bank_frequency >= 0.08:
 		var bank_limit := mini(profile.maximum_candidates, _budget_used() + maxi(4, floori(float(profile.maximum_candidates) / 6.0)))
 		_generate_banks(cue, targets, table, profile, personality, physics, bank_limit)
@@ -85,47 +178,7 @@ func plan(table: Dictionary, profile: AIDifficultyProfile, personality: AIPerson
 			_add_candidate(safety, table, profile, personality, physics)
 			if _budget_used() >= profile.maximum_candidates:
 				break
-
-	result.candidates_considered = last_candidates.size() + last_rejections.size()
-	result.candidates_rejected = last_rejections.size()
-	if last_candidates.is_empty():
-		result.selected = _fallback(cue, targets, table, profile)
-		result.reason = "sem corredor completo; contato legal conservador"
-		return _finish(result, started)
-
-	last_candidates.sort_custom(func(a: AIShotCandidate, b: AIShotCandidate) -> bool: return a.total_score > b.total_score)
-	var simulation_candidates := _simulation_candidates(table, profile)
-	for candidate in simulation_candidates:
-		var calibrated := _simulate_with_power_search(candidate, table, profile, physics)
-		candidate.simulation = Dictionary(calibrated.simulation)
-		result.simulations_run += int(calibrated.attempts)
-		if not bool(candidate.simulation.get("valid", false)):
-			candidate.total_score -= 1800.0
-		else:
-			candidate.predicted_collisions = int(candidate.simulation.get("collisions", 0))
-			candidate.predicted_cue_position = Vector2(candidate.simulation.get("final_cue", candidate.predicted_cue_position))
-			candidate.next_shot_quality = analyzer.next_shot_quality(candidate.predicted_cue_position, table, [candidate.object_number])
-			if _is_offensive(candidate):
-				# A previsao fisica precisa confirmar o encaçape. Antes, uma falha
-				# custava tão pouco que uma bola vistosa, mas improvavel, continuava
-				# acima de uma bola simples que a simulacao realmente encaçapava.
-				var validated_pot := bool(candidate.simulation.get("validated_pot", false))
-				candidate.total_score += 680.0 if validated_pot else -5200.0
-			else:
-				candidate.total_score += 90.0
-			var future_position_weight := (90.0 + float(profile.planning_depth) * 115.0) * profile.position_weight
-			candidate.total_score += candidate.next_shot_quality * future_position_weight
-	# Uma candidata que ficou fora do orçamento de simulação não pode ultrapassar
-	# tacadas já validadas apenas por conservar uma estimativa otimista.
-	for candidate in last_candidates:
-		if _is_offensive(candidate) and candidate.simulation.is_empty():
-			candidate.total_score -= 900.0
-	last_candidates.sort_custom(func(a: AIShotCandidate, b: AIShotCandidate) -> bool: return a.total_score > b.total_score)
-	result.selected = _select_candidate(profile, personality)
-	result.selected.spin = spin_calculator.calculate(result.selected, table, profile, personality)
-	result.state = &"preparing"
-	result.reason = result.selected.reason
-	return _finish(result, started)
+	return targets
 
 func _generate_banks(cue: Dictionary, targets: Array[int], table: Dictionary, profile: AIDifficultyProfile, personality: AIPersonalityProfile, physics: Dictionary, family_limit: int) -> void:
 	for target_number in targets:
@@ -226,11 +279,15 @@ func _break_candidate(cue: Dictionary, table: Dictionary) -> AIShotCandidate:
 			candidate.target_number = number
 			candidate.object_number = number
 			candidate.direction = Vector2(cue.position).direction_to(Vector2(target.position))
-	candidate.power = 0.84
-	candidate.success_probability = 0.72
+	# A força anterior (0,84) deixava de levar quatro bolas às tabelas na maior
+	# parte dos racks. A calibração com a física autoritativa mostrou 100% de
+	# saídas legais em todos os seis níveis a partir de 0,90. A pequena margem
+	# preserva a legalidade mesmo depois do erro de execução de cada dificuldade.
+	candidate.power = 0.92
+	candidate.success_probability = 0.9
 	candidate.offensive_score = 720.0
 	candidate.total_score = 950.0
-	candidate.reason = "saída firme no centro da bola da frente"
+	candidate.reason = "saída legal calibrada no centro da bola da frente"
 	return candidate
 
 func _budget_used() -> int:
@@ -277,9 +334,7 @@ func _simulation_candidates(table: Dictionary, profile: AIDifficultyProfile) -> 
 			seen[candidate] = true
 	return selected
 
-func _simulate_with_power_search(candidate: AIShotCandidate, table: Dictionary, profile: AIDifficultyProfile, physics: Dictionary) -> Dictionary:
-	if not _is_offensive(candidate):
-		return {"simulation": simulator.simulate(candidate, table, profile, physics), "attempts": 1}
+func _create_power_search_job(candidate: AIShotCandidate, table: Dictionary, profile: AIDifficultyProfile, physics: Dictionary) -> Dictionary:
 	var estimated_power := candidate.power
 	var trials: Array[float] = []
 	var offsets := [0.0, 0.07, 0.14] if candidate.shot_type == &"direct" else [0.0, 0.11, 0.20]
@@ -287,81 +342,149 @@ func _simulate_with_power_search(candidate: AIShotCandidate, table: Dictionary, 
 		var trial_power := clampf(estimated_power + float(power_offset), 0.06, 0.94)
 		if trials.is_empty() or absf(trials[-1] - trial_power) > 0.001:
 			trials.append(trial_power)
-	var best_failure: Dictionary = {}
-	var best_failure_distance := INF
-	var best_success: Dictionary = {}
-	var best_success_quality := -INF
-	var best_success_power := estimated_power
-	var best_success_direction := candidate.direction
-	var attempts := 0
-	var required_pocket_speed := 75.0 if candidate.shot_type == &"direct" else 90.0
-	# Real jaw collisions are now the primary entry filter. The capture alignment
-	# is only a final safety margin because valid corner entries can be oblique.
-	var required_pocket_alignment := 0.22 if candidate.shot_type == &"direct" else 0.16
-	for trial_power in trials:
-		candidate.power = trial_power
-		var trial := simulator.simulate(candidate, table, profile, physics)
-		attempts += 1
-		if bool(trial.get("valid", false)) and bool(trial.get("target_pocketed", false)) and bool(trial.get("intended_pocket_matched", false)):
-			var pocket_speed := float(trial.get("target_pocket_speed", 0.0))
-			var pocket_alignment := float(trial.get("target_pocket_alignment", 0.0))
-			var success_quality := pocket_alignment * 220.0 + minf(pocket_speed, 180.0)
-			if success_quality > best_success_quality:
-				best_success = trial
-				best_success_quality = success_quality
-				best_success_power = trial_power
-				best_success_direction = candidate.direction
-			if pocket_speed >= required_pocket_speed and pocket_alignment >= required_pocket_alignment:
-				candidate.validated_power_floor = trial_power
-				trial["validated_pot"] = true
-				trial["calibrated_power"] = trial_power
-				trial["power_trials"] = attempts
-				return {"simulation": trial, "attempts": attempts}
-		var distance := float(trial.get("target_pocket_distance", INF))
-		if bool(trial.get("valid", false)) and distance < best_failure_distance:
-			best_failure = trial
-			best_failure_distance = distance
-	# Se força suficiente não resolve, procura uma pequena correção angular. Isso
-	# compensa o desvio de contato (throw) que agora existe também na previsão.
 	var original_direction := candidate.direction
 	var correction_step := clampf(maxf(candidate.aim_tolerance_rad * 0.45, deg_to_rad(0.22)), deg_to_rad(0.22), deg_to_rad(1.1))
-	var correction_power := clampf(estimated_power + 0.08, 0.06, 0.94)
-	for correction in [-correction_step, correction_step]:
-		candidate.direction = original_direction.rotated(float(correction)).normalized()
-		candidate.power = correction_power
-		var corrected_trial := simulator.simulate(candidate, table, profile, physics)
-		attempts += 1
-		if bool(corrected_trial.get("valid", false)) and bool(corrected_trial.get("target_pocketed", false)) and bool(corrected_trial.get("intended_pocket_matched", false)):
-			var corrected_speed := float(corrected_trial.get("target_pocket_speed", 0.0))
-			var corrected_alignment := float(corrected_trial.get("target_pocket_alignment", 0.0))
-			var corrected_quality := corrected_alignment * 220.0 + minf(corrected_speed, 180.0)
-			if corrected_quality > best_success_quality:
-				best_success = corrected_trial
-				best_success_quality = corrected_quality
-				best_success_power = correction_power
-				best_success_direction = candidate.direction
-			if corrected_speed >= required_pocket_speed and corrected_alignment >= required_pocket_alignment:
-				candidate.validated_power_floor = correction_power
-				corrected_trial["validated_pot"] = true
-				corrected_trial["calibrated_power"] = correction_power
-				corrected_trial["power_trials"] = attempts
-				corrected_trial["aim_correction_rad"] = float(correction)
-				return {"simulation": corrected_trial, "attempts": attempts}
+	return {
+		"candidate": candidate,
+		"table": table,
+		"profile": profile,
+		"physics": physics,
+		"phase": &"single" if not _is_offensive(candidate) else &"power",
+		"index": 0,
+		"trials": trials,
+		"corrections": [-correction_step, correction_step],
+		"estimated_power": estimated_power,
+		"correction_power": clampf(estimated_power + 0.08, 0.06, 0.94),
+		"original_direction": original_direction,
+		"best_failure": {},
+		"best_failure_distance": INF,
+		"best_success": {},
+		"best_success_quality": -INF,
+		"best_success_power": estimated_power,
+		"best_success_direction": original_direction,
+		"attempts": 0,
+		"done": false,
+		"result": {},
+	}
+
+func _advance_power_search(job: Dictionary) -> void:
+	if bool(job.done):
+		return
+	var candidate: AIShotCandidate = job.candidate
+	var table: Dictionary = job.table
+	var profile: AIDifficultyProfile = job.profile
+	var physics: Dictionary = job.physics
+	match StringName(job.phase):
+		&"single":
+			var single_trial := simulator.simulate(candidate, table, profile, physics)
+			job.attempts = 1
+			job.result = {"simulation": single_trial, "attempts": 1}
+			job.done = true
+		&"power":
+			var power_index := int(job.index)
+			var trials: Array = job.trials
+			var trial_power := float(trials[power_index])
+			candidate.power = trial_power
+			var trial := simulator.simulate(candidate, table, profile, physics)
+			job.attempts = int(job.attempts) + 1
+			if _record_power_trial(job, trial, trial_power, candidate.direction, 0.0):
+				return
+			power_index += 1
+			job.index = power_index
+			if power_index >= trials.size():
+				job.phase = &"correction"
+				job.index = 0
+		&"correction":
+			var correction_index := int(job.index)
+			var corrections: Array = job.corrections
+			var correction := float(corrections[correction_index])
+			var original_direction := Vector2(job.original_direction)
+			var correction_power := float(job.correction_power)
+			candidate.direction = original_direction.rotated(correction).normalized()
+			candidate.power = correction_power
+			var corrected_trial := simulator.simulate(candidate, table, profile, physics)
+			job.attempts = int(job.attempts) + 1
+			if _record_power_trial(job, corrected_trial, correction_power, candidate.direction, correction):
+				return
+			correction_index += 1
+			job.index = correction_index
+			if correction_index >= corrections.size():
+				_finalize_power_search(job)
+
+func _record_power_trial(job: Dictionary, trial: Dictionary, trial_power: float, trial_direction: Vector2, correction: float) -> bool:
+	var candidate: AIShotCandidate = job.candidate
+	var matches_pocket := (
+		bool(trial.get("valid", false))
+		and bool(trial.get("target_pocketed", false))
+		and bool(trial.get("intended_pocket_matched", false))
+	)
+	if matches_pocket:
+		var pocket_speed := float(trial.get("target_pocket_speed", 0.0))
+		var pocket_alignment := float(trial.get("target_pocket_alignment", 0.0))
+		var success_quality := pocket_alignment * 220.0 + minf(pocket_speed, 180.0)
+		if success_quality > float(job.best_success_quality):
+			job.best_success = trial
+			job.best_success_quality = success_quality
+			job.best_success_power = trial_power
+			job.best_success_direction = trial_direction
+		var required_pocket_speed := 75.0 if candidate.shot_type == &"direct" else 90.0
+		var required_pocket_alignment := 0.22 if candidate.shot_type == &"direct" else 0.16
+		if pocket_speed >= required_pocket_speed and pocket_alignment >= required_pocket_alignment:
+			candidate.validated_power_floor = trial_power
+			candidate.power = trial_power
+			candidate.direction = trial_direction
+			trial["validated_pot"] = true
+			trial["calibrated_power"] = trial_power
+			trial["power_trials"] = int(job.attempts)
+			if absf(correction) > 0.0:
+				trial["aim_correction_rad"] = correction
+			job.result = {"simulation": trial, "attempts": int(job.attempts)}
+			job.done = true
+			return true
+	var distance := float(trial.get("target_pocket_distance", INF))
+	if bool(trial.get("valid", false)) and distance < float(job.best_failure_distance):
+		job.best_failure = trial
+		job.best_failure_distance = distance
+	return false
+
+func _finalize_power_search(job: Dictionary) -> void:
+	var candidate: AIShotCandidate = job.candidate
+	var best_success: Dictionary = job.best_success
 	if not best_success.is_empty():
-		candidate.direction = best_success_direction
-		candidate.power = best_success_power
-		best_success["calibrated_power"] = best_success_power
-		best_success["power_trials"] = attempts
+		candidate.direction = Vector2(job.best_success_direction)
+		candidate.power = float(job.best_success_power)
+		best_success["calibrated_power"] = candidate.power
+		best_success["power_trials"] = int(job.attempts)
 		best_success["validated_pot"] = false
 		best_success["unsafe_entry_rejected"] = true
-		return {"simulation": best_success, "attempts": attempts}
-	candidate.power = estimated_power
-	candidate.direction = original_direction
-	best_failure["calibrated_power"] = estimated_power
-	best_failure["power_trials"] = attempts
-	return {"simulation": best_failure, "attempts": attempts}
+		job.result = {"simulation": best_success, "attempts": int(job.attempts)}
+	else:
+		candidate.power = float(job.estimated_power)
+		candidate.direction = Vector2(job.original_direction)
+		var best_failure: Dictionary = job.best_failure
+		best_failure["calibrated_power"] = candidate.power
+		best_failure["power_trials"] = int(job.attempts)
+		job.result = {"simulation": best_failure, "attempts": int(job.attempts)}
+	job.done = true
 
-func _select_candidate(profile: AIDifficultyProfile, _personality: AIPersonalityProfile) -> AIShotCandidate:
+func _simulate_with_power_search(candidate: AIShotCandidate, table: Dictionary, profile: AIDifficultyProfile, physics: Dictionary) -> Dictionary:
+	var job := _create_power_search_job(candidate, table, profile, physics)
+	while not bool(job.done):
+		_advance_power_search(job)
+	return Dictionary(job.result)
+
+func _simulate_with_power_search_incremental(candidate: AIShotCandidate, table: Dictionary, profile: AIDifficultyProfile, physics: Dictionary, tree: SceneTree) -> Dictionary:
+	var job := _create_power_search_job(candidate, table, profile, physics)
+	while not bool(job.done):
+		var slice_started := Time.get_ticks_usec()
+		_advance_power_search(job)
+		_record_slice(slice_started)
+		if not bool(job.done):
+			last_yield_count += 1
+			await tree.process_frame
+	return Dictionary(job.result)
+
+func _select_candidate(profile: AIDifficultyProfile, personality: AIPersonalityProfile) -> AIShotCandidate:
 	var best := last_candidates[0]
 	if _is_offensive(best) and not best.simulation.is_empty() and not bool(best.simulation.get("validated_pot", false)):
 		for alternative in last_candidates:
@@ -377,7 +500,9 @@ func _select_candidate(profile: AIDifficultyProfile, _personality: AIPersonality
 	for candidate in last_candidates:
 		if not _is_offensive(candidate):
 			continue
-		if candidate.success_probability < maxf(0.52, profile.minimum_success):
+		# Uma encaçapada fisicamente confirmada não deve ser descartada por uma
+		# defesa marginal. O limiar continua mais exigente nos níveis superiores.
+		if candidate.success_probability < maxf(0.50, profile.minimum_success - 0.04):
 			continue
 		if not bool(candidate.simulation.get("validated_pot", false)):
 			continue
@@ -394,7 +519,13 @@ func _select_candidate(profile: AIDifficultyProfile, _personality: AIPersonality
 		return same_ball_reliable
 	if reliable == best:
 		return best
-	if best.shot_type == &"safety" and reliable.total_score >= best.total_score - 520.0:
+	var offensive_commitment := (
+		760.0
+		* profile.offense_weight
+		* personality.offense_multiplier
+		/ maxf(personality.safety_multiplier, 0.5)
+	)
+	if best.shot_type == &"safety" and reliable.total_score >= best.total_score - offensive_commitment:
 		return reliable
 	if _is_offensive(best) and reliable.success_probability >= best.success_probability + 0.12 and reliable.total_score >= best.total_score - 500.0:
 		return reliable

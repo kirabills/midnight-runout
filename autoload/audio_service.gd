@@ -13,10 +13,10 @@ const _PATH_POCKET  := "res://assets/audio/ball_pocket_cc0_routenote.mp3"
 
 var _players: Array[AudioStreamPlayer] = []
 var _cursor: int = 0
-var _cue_stream: AudioStream
-var _ball_stream: AudioStream
-var _cushion_stream: AudioStream
-var _pocket_stream: AudioStream
+var _cue_stream: AudioStream = preload(_PATH_CUE)
+var _ball_stream: AudioStream = preload(_PATH_BALL)
+var _cushion_stream: AudioStream = preload(_PATH_CUSHION)
+var _pocket_stream: AudioStream = preload(_PATH_POCKET)
 var _foul_stream: AudioStreamWAV
 var _ui_stream: AudioStreamWAV
 var _cue_player: AudioStreamPlayer
@@ -24,13 +24,9 @@ var _cue_time_remaining: float = 0.0
 var _cue_base_volume: float = -6.0
 
 func _ready() -> void:
-	# Solicita carregamento assíncrono dos streams de áudio — não bloqueia a Main Thread
-	ResourceLoader.load_threaded_request(_PATH_CUE)
-	ResourceLoader.load_threaded_request(_PATH_BALL)
-	ResourceLoader.load_threaded_request(_PATH_CUSHION)
-	ResourceLoader.load_threaded_request(_PATH_POCKET)
 	_cue_player = AudioStreamPlayer.new()
 	_cue_player.name = "CueStrike"
+	_cue_player.stream = _cue_stream
 	add_child(_cue_player)
 	for index in range(PLAYER_COUNT):
 		var player := AudioStreamPlayer.new()
@@ -41,19 +37,7 @@ func _ready() -> void:
 	_foul_stream = _make_impact(0.34, 310.0, 116.0, 0.08, 5.5, 0.16)
 	_ui_stream = _make_impact(0.045, 980.0, 490.0, 0.04, 48.0, 0.04)
 
-func _get_stream(path: String, cached: AudioStream) -> AudioStream:
-	if cached != null:
-		return cached
-	var status := ResourceLoader.load_threaded_get_status(path)
-	if status == ResourceLoader.THREAD_LOAD_LOADED:
-		return ResourceLoader.load_threaded_get(path) as AudioStream
-	# Fallback síncrono caso o recurso ainda não tenha terminado de carregar
-	return ResourceLoader.load(path) as AudioStream
-
 func play_cue(intensity: float = 1.0) -> void:
-	if _cue_stream == null:
-		_cue_stream = _get_stream(_PATH_CUE, null)
-		_cue_player.stream = _cue_stream
 	var amount := clampf(intensity, 0.0, 1.0)
 	_cue_player.stop()
 	_cue_base_volume = lerpf(-13.0, -3.5, amount)
@@ -80,18 +64,12 @@ func stop_cue(_intensity: float = 0.0) -> void:
 		_cue_player.stop()
 
 func play_ball_collision(intensity: float = 1.0) -> void:
-	if _ball_stream == null:
-		_ball_stream = _get_stream(_PATH_BALL, null)
 	_play(_ball_stream, lerpf(-20.0, -5.5, clampf(intensity, 0.0, 1.0)), randf_range(0.96, 1.045))
 
 func play_cushion(intensity: float = 1.0) -> void:
-	if _cushion_stream == null:
-		_cushion_stream = _get_stream(_PATH_CUSHION, null)
 	_play(_cushion_stream, lerpf(-21.0, -8.0, clampf(intensity, 0.0, 1.0)), randf_range(0.97, 1.025))
 
 func play_pocket(intensity: float = 1.0) -> void:
-	if _pocket_stream == null:
-		_pocket_stream = _get_stream(_PATH_POCKET, null)
 	_play(_pocket_stream, lerpf(-16.0, -6.0, clampf(intensity, 0.0, 1.0)), randf_range(0.985, 1.015))
 
 func play_foul(_intensity: float = 1.0) -> void:

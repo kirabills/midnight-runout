@@ -30,6 +30,10 @@ func adjust_candidate(candidate: AIShotCandidate, table: Dictionary, profile: AI
 		if score_difference < -18:
 			candidate.total_score -= absf(float(score_difference)) * 12.0 * depth
 		candidate.total_score -= candidate.scratch_risk * float(highest_active) * 72.0 * depth
+		# Um contato defensivo em bola alta também remove uma ameaça valiosa e pode
+		# preparar pontuação; entre defesas geométricas parecidas, preserve essa
+		# prioridade específica do 61.
+		candidate.total_score += float(clampi(candidate.object_number, 1, 15)) * 38.0 * depth
 		candidate.reason = "defesa para proteger o placar e dificultar bolas altas"
 		return
 	var ball_value: int = clampi(candidate.object_number, 1, 15)

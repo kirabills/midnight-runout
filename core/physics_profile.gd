@@ -21,7 +21,7 @@ extends Resource
 @export_range(0.1, 8.0) var sleep_speed: float = 2.6
 @export_range(0.1, 4.0) var sleep_angular_speed: float = 0.24
 @export_range(1.0, 20.0) var low_speed_damping: float = 7.5
-@export_range(1, 12) var maximum_substeps: int = 9
+@export_range(1, 12) var maximum_substeps: int = 5
 @export_range(100.0, 2000.0) var maximum_speed: float = 1220.0
 
 func shot_speed(normalized_power: float, multiplier: float = 1.0) -> float:

@@ -6,6 +6,7 @@ signal state_changed(state: StringName)
 var profile := AIDifficultyProfile.for_id(&"normal")
 var personality := AIPersonalityProfile.from_descriptor(&"strategic")
 const FIXED_COMPUTE_QUALITY: StringName = &"high"
+const MOBILE_COMPUTE_QUALITY: StringName = &"balanced"
 
 var quality: StringName = FIXED_COMPUTE_QUALITY
 var planner := AIShotPlanner.new()
@@ -18,6 +19,15 @@ var last_table: Dictionary = {}
 func _init() -> void:
 	rng.randomize()
 
+func clone_for_thread() -> PoolAIController:
+	var copy: PoolAIController = get_script().new()
+	# Resources compartilhados entre threads ainda podem carregar estado interno
+	# do engine. O worker recebe cópias independentes e só manipula dados simples.
+	copy.profile = profile.duplicate() as AIDifficultyProfile
+	copy.personality = personality.duplicate() as AIPersonalityProfile
+	copy.quality = quality
+	return copy
+
 func configure(difficulty: StringName, personality_descriptor: Variant = &"strategic") -> void:
 	profile = AIDifficultyProfile.for_id(difficulty)
 	profile.apply_quality(quality)
@@ -25,8 +35,10 @@ func configure(difficulty: StringName, personality_descriptor: Variant = &"strat
 
 func configure_quality(_value: StringName) -> void:
 	# Qualidade de cálculo não é uma opção de jogo: todos os níveis recebem a
-	# análise completa. O perfil ainda controla estratégia e erro de execução.
-	quality = FIXED_COMPUTE_QUALITY
+	# melhor análise adequada à plataforma. O perfil ainda controla estratégia e
+	# erro de execução. No Android, o orçamento balanceado preserva mais candidatas
+	# e simulações sem voltar ao pico do perfil desktop integral.
+	quality = MOBILE_COMPUTE_QUALITY if OS.has_feature("android") else FIXED_COMPUTE_QUALITY
 	var difficulty := profile.id
 	profile = AIDifficultyProfile.for_id(difficulty)
 	profile.apply_quality(quality)
@@ -43,6 +55,22 @@ func choose_shot(balls: Array, legal_numbers: Array[int], radius: float, context
 	last_table = analyzer.analyze(balls, legal_numbers, pockets, radius, Vector2(context.get("table_size", Vector2(1000, 500))), context)
 	state_changed.emit(&"choosing")
 	last_result = planner.plan(last_table, profile, personality, Dictionary(context.get("physics", {})))
+	_apply_human_error(last_result.selected)
+	metrics.record_decision(last_result)
+	state_changed.emit(&"preparing")
+	return last_result.to_dictionary()
+
+func choose_shot_incremental(balls: Array, legal_numbers: Array[int], radius: float, context: Dictionary, tree: SceneTree) -> Dictionary:
+	state_changed.emit(&"scan_table")
+	var pockets: Array[Vector2] = []
+	for value: Variant in context.get("pockets", _default_pockets()):
+		pockets.append(Vector2(value))
+	last_table = analyzer.analyze(balls, legal_numbers, pockets, radius, Vector2(context.get("table_size", Vector2(1000, 500))), context)
+	# Separa o snapshot da geração de candidatas para que a troca de turno nunca
+	# acumule todo o trabalho no mesmo frame.
+	await tree.process_frame
+	state_changed.emit(&"evaluate_shots")
+	last_result = await planner.plan_incremental(last_table, profile, personality, Dictionary(context.get("physics", {})), tree)
 	_apply_human_error(last_result.selected)
 	metrics.record_decision(last_result)
 	state_changed.emit(&"preparing")
@@ -86,6 +114,82 @@ func choose_ball_in_hand_position(balls: Array, legal_numbers: Array[int], radiu
 	if opening:
 		best.y = clampf(best.y + rng.randf_range(-8.0, 8.0), bounds.position.y, bounds.end.y)
 	return best
+
+func choose_ball_in_hand_position_incremental(balls: Array, legal_numbers: Array[int], radius: float, context: Dictionary, tree: SceneTree) -> Vector2:
+	state_changed.emit(&"scan_table")
+	var pockets: Array[Vector2] = []
+	for value: Variant in context.get("pockets", _default_pockets()):
+		pockets.append(Vector2(value))
+	var table_size := Vector2(context.get("table_size", Vector2(1000, 500)))
+	var table := analyzer.analyze(balls, legal_numbers, pockets, radius, table_size, context)
+	var default_bounds := Rect2(Vector2(radius + 3.0, radius + 3.0), table_size - Vector2.ONE * (radius + 3.0) * 2.0)
+	var bounds: Rect2 = context.get("ball_in_hand_bounds", default_bounds)
+	var opening := bool(context.get("opening_placement", false))
+	var candidates: Array[Vector2] = await _ball_in_hand_candidates_incremental(table, bounds, legal_numbers, radius, tree)
+	var best := bounds.get_center()
+	var best_score := -INF
+	var target := _opening_break_target(table, legal_numbers) if opening else {}
+	var slice_started := Time.get_ticks_usec()
+	for position: Vector2 in candidates:
+		var safety_score := clampf(analyzer.distance_to_nearest_pocket(position, table) / 180.0, 0.0, 1.0)
+		var center_score := 1.0 - absf(position.y - table_size.y * 0.5) / (table_size.y * 0.5)
+		var score: float
+		if opening and not target.is_empty():
+			var target_position := Vector2(target.position)
+			var alignment := 1.0 - clampf(absf(position.y - target_position.y) / (table_size.y * 0.35), 0.0, 1.0)
+			var preferred_x := bounds.end.x - minf(24.0, bounds.size.x * 0.12)
+			var stance_score := 1.0 - clampf(absf(position.x - preferred_x) / maxf(bounds.size.x, 1.0), 0.0, 1.0)
+			score = alignment * 0.56 + stance_score * 0.25 + safety_score * 0.12 + center_score * 0.07
+		else:
+			var opportunity := analyzer.ball_in_hand_opportunity(position, table)
+			var rail_room := clampf(analyzer.distance_to_nearest_rail(position, table) / (radius * 8.0), 0.0, 1.0)
+			score = float(opportunity.get("score", 0.0)) * 0.82 + safety_score * 0.08 + rail_room * 0.07 + center_score * 0.03
+		if score > best_score:
+			best_score = score
+			best = position
+		if Time.get_ticks_usec() - slice_started >= 2000:
+			await tree.process_frame
+			slice_started = Time.get_ticks_usec()
+	if opening:
+		best.y = clampf(best.y + rng.randf_range(-8.0, 8.0), bounds.position.y, bounds.end.y)
+	state_changed.emit(&"preparing")
+	return best
+
+func _ball_in_hand_candidates_incremental(table: Dictionary, bounds: Rect2, legal_numbers: Array[int], radius: float, tree: SceneTree) -> Array[Vector2]:
+	var candidates: Array[Vector2] = []
+	var seen: Dictionary = {}
+	var x_step := maxf(radius * 3.5, bounds.size.x / 8.0)
+	var y_step := maxf(radius * 3.5, bounds.size.y / 7.0)
+	var slice_started := Time.get_ticks_usec()
+	var x := bounds.position.x
+	while x <= bounds.end.x + 0.01:
+		var y := bounds.position.y
+		while y <= bounds.end.y + 0.01:
+			_append_placement_candidate(candidates, seen, Vector2(x, y), table, bounds, radius)
+			y += y_step
+			if Time.get_ticks_usec() - slice_started >= 2000:
+				await tree.process_frame
+				slice_started = Time.get_ticks_usec()
+		x += x_step
+	for number: int in legal_numbers:
+		var ball := analyzer.find_ball(table, number)
+		if ball.is_empty() or bool(ball.pocketed):
+			continue
+		for pocket: Vector2 in Array(table.get("pockets", [])):
+			var route := pocket - Vector2(ball.position)
+			if route.length_squared() < 1.0:
+				continue
+			var line := route.normalized()
+			var ghost := Vector2(ball.position) - line * radius * 2.0
+			for distance in [radius * 4.0, radius * 7.0, radius * 12.0, radius * 20.0]:
+				var base := ghost - line * float(distance)
+				_append_placement_candidate(candidates, seen, base, table, bounds, radius)
+				_append_placement_candidate(candidates, seen, base + line.orthogonal() * radius * 0.7, table, bounds, radius)
+				_append_placement_candidate(candidates, seen, base - line.orthogonal() * radius * 0.7, table, bounds, radius)
+				if Time.get_ticks_usec() - slice_started >= 2000:
+					await tree.process_frame
+					slice_started = Time.get_ticks_usec()
+	return candidates
 
 func _ball_in_hand_candidates(table: Dictionary, bounds: Rect2, legal_numbers: Array[int], radius: float) -> Array[Vector2]:
 	var candidates: Array[Vector2] = []
@@ -152,6 +256,7 @@ func debug_snapshot() -> Dictionary:
 		"candidates": planner.last_candidates.map(func(item: AIShotCandidate) -> Dictionary: return item.to_dictionary()),
 		"rejections": planner.last_rejections.map(func(item: AIShotCandidate) -> Dictionary: return item.to_dictionary()),
 		"metrics": metrics.snapshot(),
+		"incremental": {"peak_slice_ms": planner.last_peak_slice_ms, "yield_count": planner.last_yield_count},
 	}
 
 func _apply_human_error(candidate: AIShotCandidate) -> void:

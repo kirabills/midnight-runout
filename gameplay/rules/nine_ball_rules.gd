@@ -1,6 +1,11 @@
 class_name NineBallRules
 extends RefCounted
 
+const TARGET_VALID: StringName = &"VALID_TARGET"
+const TARGET_FINAL: StringName = &"FINAL_BALL"
+const TARGET_NOT_AVAILABLE: StringName = &"NOT_AVAILABLE"
+const TARGET_SPECIAL: StringName = &"SPECIAL_STATE"
+
 var current_player: int = 0
 var consecutive_fouls: Array[int] = [0, 0]
 var winner: int = -1
@@ -11,6 +16,13 @@ func reset() -> void:
 	consecutive_fouls = [0, 0]
 	winner = -1
 	is_finished = false
+
+func target_state(number: int, lowest_ball: int) -> StringName:
+	if is_finished or number <= 0 or lowest_ball <= 0:
+		return TARGET_SPECIAL
+	if number != lowest_ball:
+		return TARGET_NOT_AVAILABLE
+	return TARGET_FINAL if number == 9 else TARGET_VALID
 
 func evaluate_shot(
 	first_hit: int,
@@ -27,7 +39,7 @@ func evaluate_shot(
 		if number > 0:
 			pocketed_object = true
 			break
-	var correct_first_ball := lowest_ball > 0 and first_hit == lowest_ball
+	var correct_first_ball := target_state(first_hit, lowest_ball) in [TARGET_VALID, TARGET_FINAL]
 	var foul := cue_scratch or not correct_first_ball
 	if correct_first_ball and not pocketed_object and not rail_or_pocket_after_contact:
 		foul = true

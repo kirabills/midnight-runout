@@ -3,6 +3,12 @@ extends RefCounted
 
 enum Group { OPEN, SOLIDS, STRIPES }
 
+const TARGET_VALID: StringName = &"VALID_TARGET"
+const TARGET_OPPONENT: StringName = &"OPPONENT_BALL"
+const TARGET_FINAL: StringName = &"FINAL_BALL"
+const TARGET_NOT_AVAILABLE: StringName = &"NOT_AVAILABLE"
+const TARGET_SPECIAL: StringName = &"SPECIAL_STATE"
+
 var groups: Array[int] = [Group.OPEN, Group.OPEN]
 var current_player: int = 0
 var winner: int = -1
@@ -15,31 +21,48 @@ func reset() -> void:
 	is_finished = false
 
 func group_for_ball(number: int) -> int:
+	return group_for_number(number)
+
+static func group_for_number(number: int) -> int:
 	if number >= 1 and number <= 7:
 		return Group.SOLIDS
 	if number >= 9 and number <= 15:
 		return Group.STRIPES
 	return Group.OPEN
 
+static func is_striped_number(number: int) -> bool:
+	return group_for_number(number) == Group.STRIPES
+
+func target_state(number: int, balls: Array, player: int = -1) -> StringName:
+	if is_finished or number <= 0:
+		return TARGET_SPECIAL
+	var target_player := current_player if player < 0 else clampi(player, 0, 1)
+	var own_group := groups[target_player]
+	var own_remaining := _remaining_in_group(balls, own_group)
+	return _target_state_with_remaining(number, own_group, own_remaining)
+
+func _target_state_with_remaining(number: int, own_group: int, own_remaining: int) -> StringName:
+	if own_group == Group.OPEN:
+		return TARGET_NOT_AVAILABLE if number == 8 else (TARGET_VALID if group_for_ball(number) != Group.OPEN else TARGET_SPECIAL)
+	if number == 8:
+		return TARGET_FINAL if own_remaining == 0 else TARGET_NOT_AVAILABLE
+	var ball_group := group_for_ball(number)
+	if ball_group == own_group:
+		return TARGET_VALID
+	if ball_group in [Group.SOLIDS, Group.STRIPES]:
+		return TARGET_OPPONENT
+	return TARGET_SPECIAL
+
 func legal_targets(balls: Array) -> Array[int]:
 	var result: Array[int] = []
 	var own_group := groups[current_player]
-	var own_remaining := 0
+	var own_remaining := _remaining_in_group(balls, own_group)
 	for ball: Variant in balls:
-		if ball.pocketed or ball.number == 0:
+		if ball.pocketed:
 			continue
-		if group_for_ball(ball.number) == own_group:
-			own_remaining += 1
-	if own_group == Group.OPEN:
-		for ball: Variant in balls:
-			if not ball.pocketed and ball.number != 0 and ball.number != 8:
-				result.append(ball.number)
-	elif own_remaining == 0:
-		result.append(8)
-	else:
-		for ball: Variant in balls:
-			if not ball.pocketed and group_for_ball(ball.number) == own_group:
-				result.append(ball.number)
+		var state := _target_state_with_remaining(int(ball.number), own_group, own_remaining)
+		if state in [TARGET_VALID, TARGET_FINAL]:
+			result.append(int(ball.number))
 	return result
 
 func evaluate_shot(first_hit: int, pocketed: Array[int], cue_scratch: bool, balls: Array, rail_or_pocket_after_contact: bool = true, is_break: bool = false, break_rail_count: int = 4) -> Dictionary:

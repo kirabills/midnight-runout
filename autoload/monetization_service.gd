@@ -8,6 +8,7 @@ signal reward_completed(coins: int)
 signal store_updated
 
 const REWARDED_COINS := 300
+const BILLING_CLIENT_SCRIPT := preload("res://addons/GodotGooglePlayBilling/BillingClient.gd")
 const PRODUCTS := [
 	{"id":"coins_5000", "coins":5000, "label":"5.000 MOEDAS"},
 	{"id":"coins_15000", "coins":15000, "label":"15.000 MOEDAS"},
@@ -32,7 +33,7 @@ func _ready() -> void:
 	_find_admob_node()
 
 func billing_available() -> bool:
-	return OS.has_feature("android") and Engine.has_singleton("GodotGooglePlayBilling") and ClassDB.can_instantiate("BillingClient")
+	return OS.has_feature("android") and Engine.has_singleton("GodotGooglePlayBilling")
 
 func purchase_enabled(product_id: String = "") -> bool:
 	if not billing_available() or not _billing_ready or _purchase_in_progress:
@@ -132,7 +133,9 @@ func _initialize_billing() -> void:
 	if not billing_available():
 		_billing_status = "Google Play Billing não foi carregado neste APK." if OS.has_feature("android") else "Compras disponíveis somente no Android."
 		return
-	_billing_client = ClassDB.instantiate("BillingClient")
+	# BillingClient é uma classe GDScript do addon, não uma classe nativa do
+	# ClassDB. Instanciar o script diretamente evita o erro no APK Android.
+	_billing_client = BILLING_CLIENT_SCRIPT.new()
 	if _billing_client == null:
 		_billing_status = "Não foi possível iniciar o Google Play Billing."
 		return

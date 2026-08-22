@@ -12,12 +12,14 @@ const REMATCH_REWARD_RATE := 0.25
 const DISTRICT_COMPLETION_BONUSES: Array[int] = [300, 450, 650, 900, 1250, 1800]
 
 const QUICK_MATCH_REWARDS := {
-	&"beginner": 80,
-	&"easy": 120,
-	&"normal": 200,
-	&"hard": 350,
-	&"professional": 600,
-	&"master": 1000,
+	# Partida Rápida é repetível e não deve superar a progressão da história.
+	# A dificuldade ainda aumenta bem o prêmio, mas sem permitir farm excessivo.
+	&"beginner": 20,
+	&"easy": 30,
+	&"normal": 45,
+	&"hard": 70,
+	&"professional": 110,
+	&"master": 200,
 }
 
 static func cue_price(index: int) -> int:

@@ -501,6 +501,19 @@ func _test_modular_pool_ai() -> void:
 	ai.configure(&"hard", &"technical")
 	ai.configure_quality(&"balanced")
 	_expect(ai.quality == &"high", "AI compute quality must remain high even when an old save requests another setting")
+	_expect(PoolAIController.MOBILE_COMPUTE_QUALITY == &"balanced", "Android must use the balanced AI compute budget")
+	var ai_visual := PoolSimulation.new()
+	var easy_visual := ai_visual._ai_preparation_motion_profile(&"easy", 0.25, 0.3)
+	var master_visual := ai_visual._ai_preparation_motion_profile(&"master", 0.25, 0.3)
+	var strong_visual := ai_visual._ai_preparation_motion_profile(&"master", 0.90, 0.3)
+	_expect(int(easy_visual.adjustments) < int(master_visual.adjustments), "Master cue preparation should use more deliberate micro-adjustments than Easy")
+	_expect(float(easy_visual.correction_rad) > float(master_visual.correction_rad), "Higher difficulties must make smaller and more precise visual corrections")
+	_expect(float(strong_visual.pull_target) > float(master_visual.pull_target), "AI cue pullback must visibly follow the selected physical power")
+	_expect(PoolSimulation.AI_IDLE == &"AI_IDLE" and PoolSimulation.AI_WAITING == &"AI_WAITING", "AI preparation must expose the requested explicit state contract")
+	ai_visual.free()
+	var mobile_master := AIDifficultyProfile.for_id(&"master")
+	mobile_master.apply_quality(&"balanced")
+	_expect(mobile_master.maximum_candidates == 38 and mobile_master.maximum_simulations == 8 and mobile_master.simulation_steps == 160, "Balanced Master AI must preserve a stronger mobile search budget")
 	ai.set_deterministic_seed(42017)
 	var balls: Array = [
 		AIFakeBall.new(0, Vector2(500, 400)),
@@ -560,7 +573,7 @@ func _test_modular_pool_ai() -> void:
 	var master := AIDifficultyProfile.for_id(&"master")
 	_expect(beginner.aim_sigma > master.aim_sigma and beginner.maximum_candidates < master.maximum_candidates, "Difficulty must scale execution error and reasoning budget independently")
 	_expect(beginner.aim_sigma <= 0.032 and beginner.minimum_success >= 0.45 and beginner.planning_depth >= 1, "Even Beginner AI must retain competent aim, reject bad odds, and plan beyond a blind direct hit")
-	_expect(master.maximum_candidates == 96 and master.maximum_simulations == 20 and master.simulation_steps == 360, "Master AI must use the maximum strategic search budget")
+	_expect(master.maximum_candidates == 48 and master.maximum_simulations == 10 and master.simulation_steps == 200, "Master AI must use the tuned strategic search budget")
 	_expect(master.aim_sigma > 0.0 and master.aim_sigma < normal.aim_sigma * 0.1, "Master must retain a tiny nonzero execution dispersion while being far more precise than Normal")
 	var power_calculator := AIPowerCalculator.new()
 	var physics := Dictionary(context.physics)
@@ -580,6 +593,11 @@ func _test_modular_pool_ai() -> void:
 		_expect(float(level_shot.power) >= float(level_shot.validated_power_floor), "Every difficulty must preserve the calibrated minimum force after execution error")
 		var geometric_direction := Vector2(balls[0].position).direction_to(Vector2(level_shot.ghost))
 		_expect(absf(Vector2(level_shot.direction).angle_to(geometric_direction)) < 0.0001, "Difficulty execution must not corrupt a physically validated direction")
+		var break_context := context.duplicate(true)
+		break_context["is_break"] = true
+		var break_shot := pocket_ai.choose_shot(balls, [1], 12.0, break_context)
+		_expect(String(break_shot.type) == "break", "Every difficulty must use the dedicated calibrated break")
+		_expect(float(break_shot.power) >= 0.88, "Every difficulty must preserve enough break power to satisfy the four-rail rule after execution error")
 	var choice_planner := AIShotPlanner.new()
 	var ranked_choices: Array[AIShotCandidate] = []
 	for score in [1000.0, 930.0, 875.0]:
@@ -636,6 +654,23 @@ func _test_modular_pool_ai() -> void:
 	legal_safety.simulation = {"valid": true, "cue_pocketed": false}
 	choice_planner.last_candidates = [rejected_winner, legal_safety]
 	_expect(choice_planner._select_candidate(master, AIPersonalityProfile.new()) == legal_safety, "A physically rejected winning attempt must not override a valid safety")
+	var reasonable_offense := AIShotCandidate.new()
+	reasonable_offense.shot_type = &"direct"
+	reasonable_offense.object_number = 3
+	reasonable_offense.total_score = 360.0
+	reasonable_offense.success_probability = 0.88
+	reasonable_offense.simulation = {"valid": true, "target_pocketed": true, "validated_pot": true, "cue_pocketed": false}
+	var marginal_safety := AIShotCandidate.new()
+	marginal_safety.shot_type = &"safety"
+	marginal_safety.total_score = 1000.0
+	marginal_safety.success_probability = 0.91
+	marginal_safety.simulation = {"valid": true, "cue_pocketed": false}
+	for difficulty_id in [&"beginner", &"easy", &"normal", &"hard", &"professional", &"master"]:
+		choice_planner.last_candidates = [marginal_safety, reasonable_offense]
+		var commitment_profile := AIDifficultyProfile.for_id(difficulty_id)
+		_expect(choice_planner._select_candidate(commitment_profile, AIPersonalityProfile.from_descriptor(&"strategic")) == reasonable_offense, "Every difficulty must take a confirmed reasonable pot over a marginal strategic safety")
+	choice_planner.last_candidates = [marginal_safety, reasonable_offense]
+	_expect(choice_planner._select_candidate(normal, AIPersonalityProfile.from_descriptor(&"defensive")) == marginal_safety, "A genuinely defensive personality must retain its tactical identity")
 	var budget_bank := AIShotCandidate.new()
 	budget_bank.target_number = 5
 	budget_bank.object_number = 5
@@ -661,13 +696,17 @@ func _test_modular_pool_ai() -> void:
 	_expect(not blocked.accepted, "A ball inside the true two-radius cue corridor must reject a false direct pot")
 	var safety := AISafetyPlanner.new().generate(blocked_table, analyzer, master, AIPersonalityProfile.from_descriptor(&"defensive"))
 	_expect(not safety.is_empty() or not predictor.kick_candidates(blocked_table.cue, analyzer.find_ball(blocked_table, 1), blocked_table, analyzer, master).is_empty(), "A blocked offense should expose a legal safety or one-rail escape")
+	var strategic_safety := AISafetyPlanner.new().generate(blocked_table, analyzer, master, AIPersonalityProfile.from_descriptor(&"strategic"))
+	if not safety.is_empty() and not strategic_safety.is_empty():
+		_expect(is_equal_approx(safety[0].defensive_score, strategic_safety[0].defensive_score), "Safety geometry must be personality-neutral before the central ranking applies the personality exactly once")
 
 func _test_direct_multiplayer_contract() -> void:
-	_expect(LanMultiplayerService.normalize_address(" 192.168.1.20 ") == "192.168.1.20", "Direct multiplayer should normalize a valid IPv4 address")
-	_expect(LanMultiplayerService.normalize_address("not an address").is_empty(), "Direct multiplayer should reject malformed addresses")
-	_expect(LanMultiplayerService.is_private_ipv4("10.0.0.8"), "Direct multiplayer should recognize private Wi-Fi addresses")
-	var internet_endpoint := LanMultiplayerService.parse_endpoint("pool.example.com:8123")
-	_expect(String(internet_endpoint.get("address", "")) == "pool.example.com" and int(internet_endpoint.get("port", 0)) == 8123, "Direct multiplayer should accept internet domains with a custom port")
+	_expect(not FileAccess.file_exists("res://autoload/lan_multiplayer_service.gd"), "The obsolete ENet transport must stay removed so full snapshots never exceed its UDP MTU")
+	_expect(OnlineMultiplayerService.normalize_room_code(" ab-c 29 ") == "ABC29", "Online multiplayer should normalize a partially typed room code")
+	_expect(OnlineMultiplayerService.normalize_room_code("ABCI01") == "ABC", "Room codes should reject ambiguous characters that are difficult to read on a phone")
+	ProjectSettings.set_setting(OnlineMultiplayerService.RELAY_URL_SETTING, "https://relay.example.workers.dev/")
+	_expect(OnlineMultiplayerService.configured_relay_url() == "wss://relay.example.workers.dev", "The online relay should automatically use encrypted WebSockets")
+	ProjectSettings.set_setting(OnlineMultiplayerService.RELAY_URL_SETTING, "")
 	var host := PoolSimulation.new()
 	host.configure_mode(&"eight_ball")
 	host.configure_lan(0, true)
@@ -680,6 +719,15 @@ func _test_direct_multiplayer_contract() -> void:
 	guest.new_match()
 	guest.apply_network_state(initial_state)
 	_expect(guest.controls_locked and guest.rules.current_player == 0, "The guest must wait for the host's opening turn")
+	guest.rules.current_player = 1
+	guest.controls_locked = false
+	guest.aim_angle = 0.42
+	var stale_host_state := initial_state.duplicate(true)
+	stale_host_state.current_player = 1
+	stale_host_state.aim_angle = -1.2
+	stale_host_state.shot_active = false
+	guest.apply_network_state(stale_host_state)
+	_expect(is_equal_approx(guest.aim_angle, 0.42), "Host snapshots must never overwrite the guest's local aim during its turn")
 	host.rules.current_player = 1
 	host.controls_locked = true
 	_expect(host.perform_remote_cue_placement(Vector2(270, 250)), "The remote opening player should confirm free cue-ball placement through the host")
@@ -712,18 +760,45 @@ func _test_spherical_ball_physics() -> void:
 	var simulation := PoolSimulation.new()
 	var ball: Variant = PoolSimulation.BallState.new(10, Vector2(200, 250))
 	var initial_orientation: Quaternion = ball.orientation
+	var initial_visual_angle: float = ball.visual_rotation_angle
+	var expected_visual_angle := initial_visual_angle
 	simulation._prepare_ball_shot(ball, Vector2.RIGHT, simulation.profile.shot_speed(0.5), Vector2(0.35, -0.25))
-	_expect(ball.spin.length() <= 1.001 and ball.motion_state == &"sliding", "A struck ball must start with normalized English in the sliding state")
+	_expect(ball.spin.length() <= 1.001 and ball.motion_state == &"MOVING", "A struck ball must start with normalized English in the moving state")
 	for step in range(120):
+		var visual_distance: float = ball.velocity.length() * PoolSimulation.FIXED_STEP
 		ball.position += ball.velocity * PoolSimulation.FIXED_STEP
 		simulation._apply_motion_decay(ball, PoolSimulation.FIXED_STEP)
-		simulation._integrate_ball_orientation(ball, PoolSimulation.FIXED_STEP)
+		simulation._integrate_ball_orientation(ball, PoolSimulation.FIXED_STEP, visual_distance)
+		expected_visual_angle = fposmod(expected_visual_angle + visual_distance / PoolSimulation.BALL_RADIUS, TAU)
 	_expect(not ball.orientation.is_equal_approx(initial_orientation), "Distance travelled must change the full spherical orientation")
+	_expect(not is_equal_approx(ball.visual_rotation_angle, initial_visual_angle), "Travel distance must advance the persistent 2D sprite rotation")
+	_expect(absf(angle_difference(ball.visual_rotation_angle, expected_visual_angle)) < 0.0001, "The sprite must rotate one exact radian per ball radius travelled so it never looks like it is sliding")
 	_expect(ball.angular_velocity.length() > 0.0 and ball.velocity.length() < simulation.profile.shot_speed(0.5), "Rolling must remain synchronized while cloth friction removes speed")
 	_expect(simulation.profile.shot_speed(0.2) < simulation.profile.shot_speed(0.6) and simulation.profile.shot_speed(0.6) < simulation.profile.shot_speed(1.0), "The centralized shot curve must be monotonic")
 	_expect(not bool(ProjectSettings.get_setting("debug/physics_visualizer", true)), "The physics visualizer must remain disabled in normal builds")
-	var numbered_surface: Texture2D = simulation._create_ball_surface_texture(10)
-	_expect(numbered_surface != null and numbered_surface.get_width() == 256, "The 3D ball texture must carry its number and stripe on the rotating sphere")
+	var atlas: Texture2D = load("res://assets/balls/pool_ball_64f_atlas.png")
+	_expect(atlas != null and atlas.get_width() == BallSpriteSheet.ATLAS_SIZE, "All sixteen balls must share the pre-rendered sprite atlas")
+	var surface_atlas: Texture2D = load("res://assets/balls/pool_ball_surface_atlas.png")
+	_expect(surface_atlas != null and surface_atlas.get_size() == Vector2(1152, 640), "Live ball rendering must share one padded lossless spherical surface atlas")
+	var drawer_atlas: Texture2D = load("res://assets/balls/pool_ball_drawer_atlas.png")
+	_expect(drawer_atlas != null and drawer_atlas.get_size() == Vector2(512, 512), "The drawer must use its dedicated high-resolution lossless ball atlas")
+	var drawer_source := FileAccess.get_file_as_string("res://ui/pocketed_ball_drawer.gd")
+	_expect(drawer_source.find("DRAWER_BALL_ATLAS") >= 0 and drawer_source.find("pool_ball_64f_atlas") == -1, "The drawer must not sample the large compressed animation atlas")
+	simulation._setup_ball_sphere_sprites()
+	_expect(simulation._ball_sphere_sprites.size() == 16 and simulation._ball_sphere_sprites[10].material is ShaderMaterial, "Gameplay must render sixteen CanvasItem spheres without a 3D viewport")
+	_expect(BallSpriteSheet.FRAME_COUNT == 64 and BallSpriteSheet.frame_for_angle(0.0) == 0 and BallSpriteSheet.frame_for_angle(TAU - 0.0001) == 63, "One complete visual rotation must map continuously to exactly 64 frames")
+	_expect(BallSpriteSheet.frame_region(8, 0) != BallSpriteSheet.frame_region(9, 0), "Ball 8 and striped ball 9 must keep distinct atlas regions")
+	var right_roll: Variant = PoolSimulation.BallState.new(10, Vector2.ZERO)
+	var diagonal_roll: Variant = PoolSimulation.BallState.new(10, Vector2.ZERO)
+	right_roll.velocity = Vector2.RIGHT * 120.0
+	diagonal_roll.velocity = Vector2(0.7, 0.7).normalized() * 120.0
+	simulation._integrate_ball_orientation(right_roll, PoolSimulation.FIXED_STEP, PoolSimulation.BALL_RADIUS)
+	simulation._integrate_ball_orientation(diagonal_roll, PoolSimulation.FIXED_STEP, PoolSimulation.BALL_RADIUS)
+	_expect(not right_roll.orientation.is_equal_approx(diagonal_roll.orientation), "The visible spherical rotation axis must follow the actual travel direction")
+	var stopped_visual_angle: float = ball.visual_rotation_angle
+	simulation._reset_ball_motion(ball)
+	simulation._integrate_ball_orientation(ball, PoolSimulation.FIXED_STEP)
+	_expect(is_equal_approx(ball.visual_rotation_angle, stopped_visual_angle), "A stopped ball must preserve its current sprite frame")
 	simulation.free()
 
 func _test_group_assignment() -> void:
@@ -855,6 +930,7 @@ func _test_economy_balance() -> void:
 	_expect(int(cues[15].price) <= campaign_reward and int(cues[16].price) > campaign_reward, "A no-spend story completion should reach roughly one quarter of the long cue catalog")
 	_expect(int(GameContent.POWERUPS[0].price) >= 5000 and int(GameContent.POWERUPS[-1].price) >= 18000, "Power-ups must be rare and expensive strategic consumables")
 	_expect(EconomyBalance.quick_match_reward(&"master") >= EconomyBalance.quick_match_reward(&"beginner") * 10, "Post-story master matches must support the high-end economy")
+	_expect(EconomyBalance.quick_match_reward(&"normal") <= 45 and EconomyBalance.quick_match_reward(&"master") <= 200, "Repeatable quick matches must not overpower story progression")
 	_expect(EconomyBalance.rematch_reward(int(GameContent.npc("n00").reward)) < int(GameContent.npc("n00").reward), "Rematches must pay less than first victories to prevent easy farming")
 	_expect(EconomyBalance.earned_coins(false, 5, 999) == 5 * EconomyBalance.LOSS_BALL_BONUS, "Defeats should pay only a small performance consolation")
 
@@ -927,8 +1003,22 @@ func _test_android_interaction_contracts() -> void:
 	simulation.new_match()
 	simulation._table_origin = Vector2(80.0, 80.0)
 	simulation._render_scale = 0.9
+	for table_point in [Vector2.ZERO, Vector2(250, 125), Vector2(999, 499)]:
+		_expect(simulation._screen_to_table(simulation._table_to_screen(table_point)).is_equal_approx(table_point), "Touch/table coordinate conversion must round-trip without scale or offset error")
 	var initial_origin := simulation._table_origin
 	var initial_scale := simulation._render_scale
+	var fine_start := simulation.aim_angle
+	simulation._apply_relative_aim_drag(Vector2(10.0, 0.0))
+	var fine_delta := absf(angle_difference(fine_start, simulation.aim_angle))
+	simulation.aim_angle = fine_start
+	simulation._apply_relative_aim_drag(Vector2(50.0, 0.0))
+	var medium_delta := absf(angle_difference(fine_start, simulation.aim_angle))
+	simulation.aim_angle = fine_start
+	simulation._apply_relative_aim_drag(Vector2(100.0, 0.0))
+	var large_delta := absf(angle_difference(fine_start, simulation.aim_angle))
+	_expect(fine_delta > 0.0 and fine_delta < medium_delta and medium_delta < large_delta, "Relative touch aiming must respond proportionally at 10, 50 and 100 pixel drags")
+	_expect(fine_delta < deg_to_rad(2.2), "A ten-pixel touch drag must remain inside the fine aiming range")
+	simulation.aim_angle = fine_start
 	var cue: Variant = simulation.balls[0]
 	var cue_screen: Vector2 = simulation._table_to_screen(cue.position)
 	var press := InputEventScreenTouch.new()
@@ -944,13 +1034,86 @@ func _test_android_interaction_contracts() -> void:
 	_expect(simulation._table_origin.is_equal_approx(initial_origin) and is_equal_approx(simulation._render_scale, initial_scale), "Aiming gestures must never move or zoom the automatically fitted table")
 	var reserved_area := Rect2(Vector2(120, 90), Vector2(980, 500))
 	simulation.set_play_area(reserved_area)
-	var table_visual_rect := Rect2(simulation._table_origin - Vector2.ONE * 40.0 * simulation._render_scale, (PoolSimulation.TABLE_SIZE + Vector2.ONE * 80.0) * simulation._render_scale)
+	var table_visual_rect := Rect2(simulation._table_origin - PoolSimulation.TABLE_VISUAL_MARGIN * 0.5 * simulation._render_scale, (PoolSimulation.TABLE_SIZE + PoolSimulation.TABLE_VISUAL_MARGIN) * simulation._render_scale)
 	_expect(reserved_area.encloses(table_visual_rect), "Automatic table fitting must keep rails and pockets completely inside the reserved play area")
+	var tested_resolutions := [Vector2(720, 1280), Vector2(1080, 1920), Vector2(1080, 2340), Vector2(1080, 2400), Vector2(1440, 3200), Vector2(1280, 800), Vector2(1920, 1080), Vector2(2560, 1440)]
+	for requested_size: Vector2 in tested_resolutions:
+		# Android is locked to landscape; portrait-reported panel dimensions are
+		# normalized to the actual gameplay orientation.
+		var landscape_size := Vector2(maxf(requested_size.x, requested_size.y), minf(requested_size.x, requested_size.y))
+		var safe_margin := clampf(minf(landscape_size.x, landscape_size.y) * 0.035, 18.0, 38.0)
+		var responsive_area := Rect2(
+			Vector2(safe_margin + 76.0 + 92.0 + 16.0, safe_margin + 70.0),
+			Vector2(landscape_size.x - safe_margin * 2.0 - 296.0, landscape_size.y - safe_margin * 2.0 - 88.0)
+		)
+		simulation.set_play_area(responsive_area)
+		var expected_scale := minf(responsive_area.size.x / (PoolSimulation.TABLE_SIZE.x + PoolSimulation.TABLE_VISUAL_MARGIN.x), responsive_area.size.y / (PoolSimulation.TABLE_SIZE.y + PoolSimulation.TABLE_VISUAL_MARGIN.y))
+		_expect(is_equal_approx(simulation._render_scale, expected_scale), "Every requested aspect ratio must fit the largest undistorted table inside its available area")
+		_expect(PoolSimulation.BALL_RADIUS * simulation._render_scale >= 5.0, "Balls must remain proportional and legible at every supported Android resolution")
+
+	var cue_for_placement: Variant = simulation._ball_by_number(0)
+	_expect(not simulation._cue_placement_is_valid(Vector2(16, 250), cue_for_placement), "Ball in hand must reject positions inside a side cushion")
+	_expect(not simulation._cue_placement_is_valid(Vector2(20, 20), cue_for_placement), "Ball in hand must reject corner and pocket collision areas")
+	var safe_ai_target: Vector2 = simulation._safe_ai_ball_in_hand_target(Vector2(8, 8), cue_for_placement)
+	_expect(simulation._cue_placement_is_valid(safe_ai_target, cue_for_placement), "AI ball-in-hand placement must be sanitized by the same physical validator")
+	simulation.ball_in_hand = true
+	cue_for_placement.position = Vector2(8, 8)
+	simulation._finish_ball_in_hand_placement()
+	_expect(simulation.ball_in_hand, "Releasing an invalid cue-ball placement must keep ball in hand active")
+	cue_for_placement.position = safe_ai_target
+	simulation.ball_in_hand = false
+
+	simulation.game_mode = &"eight_ball"
+	simulation.rules.groups = [EightBallRules.Group.SOLIDS, EightBallRules.Group.STRIPES]
+	simulation.rules.current_player = 0
+	_expect(simulation._aim_target_state(1) == EightBallRules.TARGET_VALID, "A player's own solid must be a valid visual target")
+	_expect(simulation._aim_target_state(10) == EightBallRules.TARGET_OPPONENT, "An opponent stripe must be marked invalid without blocking aim")
+	_expect(simulation._aim_target_state(8) == EightBallRules.TARGET_NOT_AVAILABLE, "The final eight ball must remain unavailable while the player's group remains")
+	for own_number in range(1, 8):
+		var own_ball: Variant = simulation._ball_by_number(own_number)
+		if own_ball != null:
+			own_ball.pocketed = true
+	_expect(simulation._aim_target_state(8) == EightBallRules.TARGET_FINAL, "The real eight-ball rules must expose the final ball only after the assigned group is cleared")
+	simulation.game_mode = &"nine_ball"
+	for active_number in range(1, 10):
+		var active_ball: Variant = simulation._ball_by_number(active_number)
+		if active_ball != null:
+			active_ball.pocketed = false
+	_expect(simulation._aim_target_state(1) == NineBallRules.TARGET_VALID and simulation._aim_target_state(9) == NineBallRules.TARGET_NOT_AVAILABLE, "Nine-ball aim feedback must follow the lowest active ball instead of hard-coding ball nine")
+	for cleared_number in range(1, 9):
+		var cleared_ball: Variant = simulation._ball_by_number(cleared_number)
+		if cleared_ball != null:
+			cleared_ball.pocketed = true
+	_expect(simulation._aim_target_state(9) == NineBallRules.TARGET_FINAL, "Ball nine must become the final valid target when it is the lowest active ball")
 	simulation._set_ball_in_hand(false)
 	var before_adjustment := simulation.aim_angle
 	simulation.adjust_aim(deg_to_rad(0.35))
 	_expect(is_equal_approx(simulation.aim_angle, before_adjustment + deg_to_rad(0.35)), "Bottom aim controls must adjust the player direction in precise fixed steps")
 	simulation.free()
+	var slider_simulation := PoolSimulation.new()
+	slider_simulation.new_match()
+	_finish_opening_for_test(slider_simulation)
+	slider_simulation.set_power_control_area(Rect2(Vector2(20, 120), Vector2(80, 400)))
+	var slider_track := slider_simulation._side_power_track_rect()
+	var slider_press := InputEventScreenTouch.new()
+	slider_press.index = 41
+	slider_press.pressed = true
+	slider_press.position = slider_track.position + Vector2(slider_track.size.x * 0.5, slider_track.size.y * 0.25)
+	slider_simulation._input(slider_press)
+	_expect(is_equal_approx(slider_simulation.cue_pull, 0.25), "The side power slider must accept a comfortable touch anywhere along its track")
+	var slider_drag := InputEventScreenDrag.new()
+	slider_drag.index = 41
+	slider_drag.position = slider_track.position + Vector2(slider_track.size.x * 0.5, slider_track.size.y * 0.75)
+	slider_drag.relative = Vector2(0, slider_track.size.y * 0.5)
+	slider_simulation._input(slider_drag)
+	_expect(is_equal_approx(slider_simulation.cue_pull, 0.75), "The vertical power slider must map absolute touch position precisely from 0 to 100 percent")
+	var slider_release := InputEventScreenTouch.new()
+	slider_release.index = 41
+	slider_release.pressed = false
+	slider_release.position = slider_drag.position
+	slider_simulation._input(slider_release)
+	_expect(slider_simulation.controls_locked and slider_simulation._ball_by_number(0).velocity.length() > 0.0, "Releasing the Android power slider must launch the selected force")
+	slider_simulation.free()
 	var touch_scroll_script: Script = load("res://ui/touch_scroll_container.gd")
 	var touch_scroll: ScrollContainer = touch_scroll_script.new()
 	_expect(touch_scroll.has_method(&"_input"), "Mobile lists must expose direct touch-drag scrolling")
@@ -959,21 +1122,31 @@ func _test_android_interaction_contracts() -> void:
 	_expect(app_source.find("OptionButton.new()") == -1, "Android selectors must use touch-sized segmented controls instead of native popup OptionButtons")
 	_expect(app_source.find("cycle_camera") == -1 and app_source.find("_on_camera") == -1, "Match UI must not expose manual camera modes after automatic table fitting")
 	_expect(app_source.find("_match_table_slot.resized.connect") == -1, "Ordinary HUD changes must not continually resize the table during a match")
+	_expect(app_source.find("button_down.connect(Callable(self, \"_start_aim_hold\")") >= 0 and app_source.find("_aim_hold_ticks += 1") >= 0 and app_source.find("_aim_hold_timer.start(lerpf(0.050, 0.030") >= 0, "Holding either aim button must accelerate repeated aim adjustments without per-frame polling")
+	_expect(app_source.find("area.size.y = maxf(1.0, area.size.y - bottom_margin)") >= 0, "The table must reserve a lower margin instead of allowing controls to overlap it")
+	_expect(app_source.find("safe_root.z_index = 10") >= 0 and app_source.find("modal.z_index = 100") >= 0 and app_source.find("_group_notice.z_index = 100") >= 0, "Balls and cues must always remain below HUD controls, notices and modal dialogs")
+	_expect(app_source.find("CÓDIGO DE 6 CARACTERES") >= 0 and app_source.find("join_room(_lan_address_text)") >= 0 and app_source.find("IP, domínio") == -1, "The Android versus screen must use a visible room code instead of an IP address")
 	var simulation_source := FileAccess.get_file_as_string("res://gameplay/physics/pool_simulation.gd")
 	_expect(simulation_source.find("size_changed.connect(_refresh_layout)") == -1, "Table fitting must be controlled by the settled match layout instead of reacting independently to every resize event")
 	_expect(simulation_source.find("_draw_opening_draw()") >= 0, "The animated opening draw interface must remain visible before the first turn")
+	_expect(simulation_source.find("IA POSICIONANDO") == -1 and simulation_source.find("duration := clampf(0.88 + distance / 650.0") >= 0, "AI ball-in-hand placement must be a smooth visible ball movement without text or target graphics")
+	_expect(simulation_source.find("SubViewport.new()") == -1 and simulation_source.find("BALL_SPRITE_ATLAS") >= 0 and simulation_source.find("frame_for_angle") >= 0, "Android ball rendering must use only the pre-rendered 64-frame 2D atlas")
+	_expect(simulation_source.find("BALL_IN_HAND_GLOVE_TEXTURE") >= 0 and FileAccess.file_exists("res://assets/ui/ball_in_hand_glove.png"), "Ball in hand must use the compact glove reference instead of the rejected realistic hand")
+	_expect(simulation_source.find("if lan_mode and lan_authoritative and _shot_active:") >= 0, "Online snapshots must stop while the table is idle to save Android radio, CPU and relay quota")
 	_expect(simulation_source.find("shot_speed(float(rival_shot.power), 0.92)") == -1, "Mode 61 must execute exactly the force physically validated by the AI")
 	var audio_script: Script = load("res://autoload/audio_service.gd")
 	_expect(audio_script.get_source_code().find("load_from_file") == -1, "Android audio must use imported resources instead of loose file access")
 	_expect(FileAccess.file_exists("res://addons/GodotGooglePlayBilling/BillingClient.gd"), "The Android build must package the Google Play Billing client")
 	_expect(bool(ProjectSettings.get_setting("editor_plugins/enabled", PackedStringArray()).has("res://addons/GodotGooglePlayBilling/plugin.cfg")), "The Google Play Billing export plugin must stay enabled")
 	var monetization_source := FileAccess.get_file_as_string("res://autoload/monetization_service.gd")
+	_expect(monetization_source.find("BILLING_CLIENT_SCRIPT.new()") >= 0 and monetization_source.find("ClassDB.instantiate(\"BillingClient\")") == -1, "Google Play Billing must instantiate its GDScript client without a ClassDB runtime error")
 	_expect(monetization_source.find("store_test_mode") == -1 and monetization_source.find("local_store") == -1, "The commercial store must never grant simulated purchases")
 	_expect(monetization_source.find("purchase_state") >= 0 and monetization_source.find("purchase_token") >= 0 and monetization_source.find("consume_purchase") >= 0, "Real billing must validate the purchase state, deduplicate the Play token and consume coin products")
 	for product_id in ["coins_5000", "coins_15000", "coins_50000", "coins_150000"]:
 		_expect(monetization_source.find(product_id) >= 0, "Every configured Play Console product ID must remain in the billing catalog")
 	var export_source := FileAccess.get_file_as_string("res://export_presets.cfg")
 	_expect(export_source.find("gradle_build/export_format=1") >= 0 and export_source.find("midnight-runout.aab") >= 0, "The Google Play production preset must export an Android App Bundle")
+	_expect(export_source.find("permissions/vibrate=true") >= 0, "Android exports must declare vibration permission before gameplay requests haptic feedback")
 
 func _test_editor_admin_unlock() -> void:
 	var app_source := FileAccess.get_file_as_string("res://ui/app.gd")
@@ -1010,6 +1183,27 @@ func _test_mouse_cue_shot() -> void:
 	_expect(simulation.controls_locked, "Mouse pull on PC should trigger the same shot state as touch")
 	_expect(cue.velocity.length() > 200.0, "Mouse cue pull should impart velocity for desktop testing")
 	simulation.free()
+	var slider_simulation := PoolSimulation.new()
+	slider_simulation.new_match()
+	_finish_opening_for_test(slider_simulation)
+	slider_simulation.set_power_control_area(Rect2(Vector2(20, 100), Vector2(80, 420)))
+	var track := slider_simulation._side_power_track_rect()
+	var slider_press := InputEventMouseButton.new()
+	slider_press.button_index = MOUSE_BUTTON_LEFT
+	slider_press.pressed = true
+	slider_press.position = track.position + Vector2(track.size.x * 0.5, track.size.y * 0.4)
+	slider_simulation._input(slider_press)
+	var slider_motion := InputEventMouseMotion.new()
+	slider_motion.position = track.position + Vector2(track.size.x * 0.5, track.size.y * 0.62)
+	slider_motion.relative = Vector2(0, track.size.y * 0.22)
+	slider_simulation._input(slider_motion)
+	var slider_release := InputEventMouseButton.new()
+	slider_release.button_index = MOUSE_BUTTON_LEFT
+	slider_release.pressed = false
+	slider_release.position = slider_motion.position
+	slider_simulation._input(slider_release)
+	_expect(slider_simulation.controls_locked and slider_simulation._ball_by_number(0).velocity.length() > 0.0, "The vertical power slider must support click, drag and release on PC")
+	slider_simulation.free()
 
 func _test_special_modes() -> void:
 	var expected_ball_counts := {
@@ -1090,16 +1284,21 @@ func _test_edge_cue_and_ball_drawer() -> void:
 	var drawer := PocketedBallDrawer.new()
 	drawer.size = Vector2(76, 440)
 	drawer.add_ball(3)
+	drawer.add_ball(10)
 	drawer.add_ball(0)
-	_expect(drawer._entries.size() == 1, "The drawer should retain object balls but not a respotted cue ball")
+	_expect(drawer._entries.size() == 2, "The drawer should retain object balls but not a respotted cue ball")
+	_expect(int(drawer._entries[1].number) == 10 and drawer.ball_visual_kind(10) == &"stripe", "A pocketed stripe must preserve its number and striped identity in the drawer")
+	_expect(drawer.ball_visual_kind(3) == &"solid", "A pocketed solid must preserve its solid identity in the drawer")
 	drawer._process(0.1)
 	_expect(float(drawer._entries[0].progress) > 0.0 and float(drawer._entries[0].progress) < 1.0, "A pocketed ball should visibly travel through the drawer chute")
-	var falling_state := drawer._entry_visual_state(0, 0.08)
-	_expect(Vector2(falling_state.center).y > 64.0, "The drawer ball should begin descending immediately without an entrance pause")
+	var entering_state := drawer._entry_visual_state(0, 0.08)
+	_expect(Vector2(entering_state.center).x > drawer.size.x * 0.5, "The drawer ball should enter laterally before reaching the return chute")
+	var falling_state := drawer._entry_visual_state(0, 0.32)
+	_expect(Vector2(falling_state.center).y > 60.0, "After the lateral entrance, the drawer ball should descend through the chute")
 	var resting_state := drawer._entry_visual_state(0, 1.0)
 	_expect(Vector2(resting_state.center).y >= drawer.size.y - 25.0, "The first pocketed ball should rest at the bottom of the return drawer")
 	drawer.remove_ball(3)
-	_expect(drawer._entries.is_empty(), "A spotted object ball should leave the pocket drawer")
+	_expect(drawer._entries.size() == 1 and int(drawer._entries[0].number) == 10, "A spotted object ball should leave the pocket drawer without changing another ball")
 	drawer.free()
 	var audio_script: Script = load("res://autoload/audio_service.gd")
 	var audio_service: Node = audio_script.new()
