@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="AIPersonalityProfile" load_steps=2 format=3]
+[ext_resource path="res://ai/personality/ai_personality_profile.gd" type="Script" id="1"]
+[resource]
+script = ExtResource("1")
+id = &"aggressive"
+display_name = "Agressivo"
+offense_multiplier = 1.3
+position_multiplier = 0.82
+safety_multiplier = 0.62
+risk_tolerance = 1.35
+choice_variance = 0.1
+thinking_multiplier = 0.88

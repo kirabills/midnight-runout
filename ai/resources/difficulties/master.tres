@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="AIDifficultyProfile" load_steps=2 format=3]
+
+[ext_resource path="res://ai/difficulty/ai_difficulty_profile.gd" type="Script" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"master"
+display_name = "Mestre"
+aim_sigma = 0.0018
+power_sigma = 0.004
+spin_sigma = 0.003
+maximum_cut_angle = 88.0
+corridor_margin = 5.5
+maximum_candidates = 48
+maximum_simulations = 10
+simulation_steps = 200
+planning_depth = 3
+minimum_success = 0.72
+offense_weight = 1.12
+position_weight = 1.75
+safety_weight = 1.55
+risk_weight = 2.2
+bank_frequency = 0.58
+combination_frequency = 0.5
+selection_temperature = 0.0
+minimum_think_time = 0.75
+maximum_think_time = 2.5

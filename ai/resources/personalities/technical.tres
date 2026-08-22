@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="AIPersonalityProfile" load_steps=2 format=3]
+[ext_resource path="res://ai/personality/ai_personality_profile.gd" type="Script" id="1"]
+[resource]
+script = ExtResource("1")
+id = &"technical"
+display_name = "Técnico"
+offense_multiplier = 0.98
+position_multiplier = 1.38
+safety_multiplier = 1.08
+risk_tolerance = 0.88
+spin_preference = 1.3
+choice_variance = 0.025
+thinking_multiplier = 1.12

@@ -1,0 +1,6 @@
+[gd_resource type="Resource" script_class="AIPersonalityProfile" load_steps=2 format=3]
+[ext_resource path="res://ai/personality/ai_personality_profile.gd" type="Script" id="1"]
+[resource]
+script = ExtResource("1")
+id = &"strategic"
+display_name = "Estratégico"

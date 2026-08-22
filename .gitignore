@@ -1,0 +1,9 @@
+.godot/
+.tooling/
+build/
+*.keystore
+*.jks
+*.apk
+*.aab
+node_modules/
+.wrangler/

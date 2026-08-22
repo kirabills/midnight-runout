@@ -1,0 +1,60 @@
+keys,en,es,pt_BR
+tagline,NIGHT POOL OFFLINE,SIN INTERNET. SINUCA NOCTURNA,SINUCA NOTURNA OFFLINE
+choose_mode,Choose a mode,Elige un modo,Escolha um modo
+menu_stats,Wins: %d   •   Credits: %d,Victorias: %d   •   Créditos: %d,Vitórias: %d   •   Créditos: %d
+mode_quick,Quick Match,Partida rápida,Partida rápida
+mode_quick_desc,8-Ball vs AI,Bola 8 contra IA,Bola 8 contra IA
+mode_practice,Practice,Práctica,Prática
+mode_practice_desc,Free aim training,Entrenamiento libre,Treino livre de mira
+settings,Settings,Ajustes,Configurações
+credits,Credits,Créditos,Créditos
+quit,Quit,Salir,Sair
+player_you,YOU,TÚ,VOCÊ
+player_rival,RIVAL,RIVAL,RIVAL
+group_open,Open table,Mesa abierta,Mesa aberta
+group_solids,Solids,Lisas,Lisas
+group_stripes,Stripes,Rayadas,Listradas
+status_your_turn,Your turn,Tu turno,Sua vez
+status_ai_thinking,Rival is lining up…,El rival está apuntando…,Rival preparando a tacada…
+status_balls_moving,Balls in motion…,Bolas en movimiento…,Bolas em movimento…
+turn_changed,Turn changed,Cambio de turno,Turno alterado
+wrong_first_ball,Wrong first ball,Bola inicial incorrecta,Bola inicial incorreta
+no_rail_after_contact,Foul — no rail after contact,Falta — ninguna banda tras el contacto,Falta — nenhuma tabela após o contato
+illegal_break,Illegal break,Salida ilegal,Saída ilegal
+foul,Foul — ball in hand,Falta — bola en mano,Falta — bola na mão
+eight_ball_win,8-ball! Match won,¡Bola 8! Partida ganada,Bola 8! Partida vencida
+early_eight_ball,Early 8-ball,La bola 8 entró antes,Bola 8 encaçapada cedo
+power,POWER,POTENCIA,FORÇA
+spin,SPIN,EFECTO,EFEITO
+shoot,SHOOT,TIRAR,TACADA
+camera,VIEW,VISTA,CÂMERA
+spin_title,Cue-ball contact,Contacto en la blanca,Contato na bola branca
+spin_horizontal,Left / right spin,Efecto izquierdo / derecho,Efeito esquerdo / direito
+spin_vertical,Backspin / topspin,Retroceso / avance,Backspin / topspin
+center,Center,Centrar,Centralizar
+confirm,Confirm,Confirmar,Confirmar
+paused,PAUSED,PAUSA,PAUSADO
+resume,Resume,Continuar,Continuar
+restart,Restart,Reiniciar,Reiniciar
+main_menu,Main menu,Menú principal,Menu principal
+victory,VICTORY,VICTORIA,VITÓRIA
+defeat,DEFEAT,DERROTA,DERROTA
+result_stats,"Pocketed: %d   •   Reward: %d","Embolsadas: %d   •   Recompensa: %d","Encaçapadas: %d   •   Recompensa: %d"
+play_again,Play again,Jugar de nuevo,Jogar novamente
+language,Language,Idioma,Idioma
+control_scheme,Control scheme,Esquema de control,Esquema de controle
+simplified,Simplified,Simplificado,Simplificado
+advanced,Advanced,Avanzado,Avançado
+vibration,Vibration,Vibración,Vibração
+reduced,Reduced,Reducida,Reduzida
+enabled,Enabled,Activada,Ativada
+disabled,Disabled,Desactivada,Desativada
+aim_assist,Aim assistance,Ayuda de puntería,Assistência de mira
+save_close,Save and close,Guardar y cerrar,Salvar e fechar
+mode_career,Story Mode,Modo Historia,Modo História
+mode_tournament,Tournament,Torneo,Torneio
+mode_challenge,Challenge,Desafío,Desafio
+close,Close,Cerrar,Fechar
+credits_body,"An original game built with Godot Engine. Visual identity generated specifically for Midnight Runout. No third-party game content is used.","Un juego original creado con Godot Engine. Identidad visual generada especialmente para Midnight Runout. No se usa contenido de otros juegos.","Um jogo original criado com Godot Engine. Identidade visual gerada especialmente para Midnight Runout. Nenhum conteúdo de outros jogos foi utilizado."
+quit_confirm,Quit Midnight Runout?,¿Salir de Midnight Runout?,Sair do Midnight Runout?
+cancel,Cancel,Cancelar,Cancelar

@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="AIPersonalityProfile" load_steps=2 format=3]
+[ext_resource path="res://ai/personality/ai_personality_profile.gd" type="Script" id="1"]
+[resource]
+script = ExtResource("1")
+id = &"spin_specialist"
+display_name = "Especialista em efeito"
+position_multiplier = 1.22
+spin_preference = 1.65
+risk_tolerance = 0.92
+choice_variance = 0.05
+thinking_multiplier = 1.08
