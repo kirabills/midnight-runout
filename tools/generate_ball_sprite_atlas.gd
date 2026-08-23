@@ -175,8 +175,6 @@ func _surface_color(number: int, surface: Vector3) -> Color:
 	var latitude := asin(clampf(surface.y, -1.0, 1.0))
 	var patch_longitude := 0.0 if absf(_wrapped_angle(longitude)) <= absf(_wrapped_angle(longitude - PI)) else PI
 	var patch_x := _wrapped_angle(longitude - patch_longitude) / 0.56
-	if patch_longitude != 0.0:
-		patch_x = -patch_x
 	var patch_y := latitude / 0.56
 	var patch_distance := Vector2(patch_x, patch_y).length()
 	if patch_distance > 1.0:
