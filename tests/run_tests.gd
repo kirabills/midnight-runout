@@ -1,5 +1,8 @@
 extends SceneTree
 
+const TEN_BALL_RULES := preload("res://gameplay/rules/ten_ball_rules.gd")
+const ODD_EVEN_RULES := preload("res://gameplay/rules/odd_even_rules.gd")
+
 class FakeBall extends RefCounted:
 	var number: int
 	var pocketed: bool
@@ -35,6 +38,8 @@ func _init() -> void:
 	_test_early_eight_ball()
 	_test_wpa_eight_ball_break()
 	_test_wpa_nine_ball_rules()
+	_test_ten_ball_and_odd_even_rules()
+	_test_story_save_slots()
 	_test_simulation_settles()
 	_test_content_progression()
 	_test_economy_balance()
@@ -61,7 +66,7 @@ func _init() -> void:
 	_test_tournament_knockout_outcomes()
 	_test_tournament_persistence_and_reset()
 	if failures.is_empty():
-		print("Midnight Runout tests: PASS (31 suites)")
+		print("Midnight Runout tests: PASS (33 suites)")
 		quit(0)
 	else:
 		for failure in failures:
@@ -702,17 +707,21 @@ func _test_modular_pool_ai() -> void:
 
 func _test_direct_multiplayer_contract() -> void:
 	_expect(not FileAccess.file_exists("res://autoload/lan_multiplayer_service.gd"), "The obsolete ENet transport must stay removed so full snapshots never exceed its UDP MTU")
-	_expect(OnlineMultiplayerService.normalize_room_code(" ab-c 29 ") == "ABC29", "Online multiplayer should normalize a partially typed room code")
-	_expect(OnlineMultiplayerService.normalize_room_code("ABCI01") == "ABC", "Room codes should reject ambiguous characters that are difficult to read on a phone")
-	ProjectSettings.set_setting(OnlineMultiplayerService.RELAY_URL_SETTING, "https://relay.example.workers.dev/")
-	_expect(OnlineMultiplayerService.configured_relay_url() == "wss://relay.example.workers.dev", "The online relay should automatically use encrypted WebSockets")
-	ProjectSettings.set_setting(OnlineMultiplayerService.RELAY_URL_SETTING, "")
+	_expect(PoolStateCodec.normalize_room_code(" ab-c 29 ") == "ABC29", "Online multiplayer should normalize a partially typed room code")
+	_expect(PoolStateCodec.normalize_room_code("ABCI01") == "ABC", "Room codes should reject ambiguous characters that are difficult to read on a phone")
 	var host := PoolSimulation.new()
 	host.configure_mode(&"eight_ball")
 	host.configure_lan(0, true)
 	host.new_match()
 	var initial_state := host.get_network_state()
 	_expect(Array(initial_state.get("balls", [])).size() == 16, "Multiplayer snapshots should contain the complete rack")
+	var encoded_state := PoolStateCodec.encode_state(initial_state, 1)
+	_expect(encoded_state.size() <= PoolStateCodec.MAX_PACKET_BYTES, "Compact pool snapshots must fit in one EOS P2P packet")
+	var decoded_state := PoolStateCodec.decode(encoded_state)
+	_expect(int(decoded_state.get("sequence", 0)) == 1 and Array(Dictionary(decoded_state.get("state", {})).get("balls", [])).size() == 16, "EOS snapshots should retain sequence and every ball")
+	var corrupted_state := encoded_state.duplicate()
+	corrupted_state[8] = corrupted_state[8] ^ 1
+	_expect(PoolStateCodec.decode(corrupted_state).is_empty(), "Corrupted EOS snapshots must fail their state hash")
 	var guest := PoolSimulation.new()
 	guest.configure_mode(&"eight_ball")
 	guest.configure_lan(1, false)
@@ -855,6 +864,50 @@ func _test_wpa_nine_ball_rules() -> void:
 		three_fouls.evaluate_shot(2, [], false, false, 1)
 	_expect(three_fouls.is_finished and three_fouls.winner == 1, "Three consecutive 9-ball fouls must lose the rack")
 
+func _test_ten_ball_and_odd_even_rules() -> void:
+	var early_ten := TEN_BALL_RULES.new()
+	var early_result: Dictionary = early_ten.evaluate_shot(1, [10], false, true, 1)
+	_expect(bool(early_result.spot_ten) and not early_ten.is_finished, "10-ball pocketed before becoming the lowest ball must be respotted")
+	var final_ten := TEN_BALL_RULES.new()
+	var final_result: Dictionary = final_ten.evaluate_shot(10, [10], false, true, 10)
+	_expect(final_result.legal and final_ten.is_finished and final_ten.winner == 0, "10-ball must win only as the final ordered ball")
+	var wrong_ten := TEN_BALL_RULES.new()
+	_expect(bool(wrong_ten.evaluate_shot(2, [], false, true, 1).foul), "10-ball must require first contact with the lowest active ball")
+
+	var parity_balls: Array = []
+	for number in range(1, 16):
+		parity_balls.append(FakeBall.new(number, number == 2))
+	var parity := ODD_EVEN_RULES.new()
+	var assignment: Dictionary = parity.evaluate_shot(2, [2], false, parity_balls, true, false)
+	_expect(parity.groups == [ODD_EVEN_RULES.Group.EVEN, ODD_EVEN_RULES.Group.ODD] and assignment.continue_turn, "The first legal even ball must assign the even group")
+	var penalties: Dictionary = parity.evaluate_shot(3, [], false, parity_balls, true, false)
+	_expect(penalties.foul and Array(penalties.penalty_balls_removed) == [3, 5], "Directly hitting the opponent group must apply the two-ball Brazilian penalty")
+	var early_castigo := ODD_EVEN_RULES.new()
+	early_castigo.groups = [ODD_EVEN_RULES.Group.EVEN, ODD_EVEN_RULES.Group.ODD]
+	var early_castigo_result: Dictionary = early_castigo.evaluate_shot(1, [1], false, parity_balls, true, false)
+	_expect(early_castigo_result.winner == 1 and early_castigo.is_finished, "Pocketing the castigo before clearing the group must lose the rack")
+	var winning_balls: Array = []
+	for number in range(1, 16):
+		winning_balls.append(FakeBall.new(number, number == 1 or (number % 2 == 0)))
+	var legal_castigo := ODD_EVEN_RULES.new()
+	legal_castigo.groups = [ODD_EVEN_RULES.Group.EVEN, ODD_EVEN_RULES.Group.ODD]
+	var castigo_result: Dictionary = legal_castigo.evaluate_shot(1, [1], false, winning_balls, true, false)
+	_expect(castigo_result.winner == 0 and legal_castigo.is_finished, "After clearing the even group, a separate legal shot on ball 1 must win")
+
+func _test_story_save_slots() -> void:
+	var save_script: Script = load("res://autoload/save_service.gd")
+	var service: Node = save_script.new()
+	var legacy: Dictionary = service.defaults()
+	legacy.erase("story_slots")
+	legacy.erase("active_story_slot")
+	legacy.version = 7
+	legacy.defeated_npcs = ["n00", "n01"]
+	var migrated: Dictionary = service._migrate(legacy)
+	_expect(Array(migrated.story_slots).size() == 3 and bool(migrated.story_slots[0].occupied), "The existing campaign must migrate into story slot 1")
+	_expect(Array(migrated.story_slots[0].defeated_npcs) == ["n00", "n01"], "Story-slot migration must preserve defeated NPC IDs")
+	_expect(int(migrated.active_story_slot) == 0, "The migrated campaign must remain the active story slot")
+	service.free()
+
 func _test_simulation_settles() -> void:
 	var simulation := PoolSimulation.new()
 	simulation.new_match()
@@ -876,14 +929,9 @@ func _test_content_progression() -> void:
 		var region_data: Dictionary = GameContent.REGIONS[region_index]
 		_expect(GameContent.npcs_for_region(String(region_data.id)).size() == 10, "Every region should expose ten NPC rivals")
 		_expect(GameContent.is_region_unlocked(region_data, defeated_npcs), "A district must unlock only after the previous district is complete")
-		var region_modes: Array[StringName] = []
 		for npc_data in GameContent.npcs_for_region(String(region_data.id)):
 			var match_mode := StringName(npc_data.match_mode)
-			_expect(match_mode in [&"eight_ball", &"nine_ball", &"mode_61"], "Every story rival must use 8-ball, 9-ball, or Mode 61")
-			if not region_modes.is_empty():
-				_expect(region_modes[-1] != match_mode, "Story matches must not repeat the same rules consecutively")
-			region_modes.append(match_mode)
-		_expect(region_modes.has(&"eight_ball") and region_modes.has(&"nine_ball") and region_modes.has(&"mode_61"), "Every district must mix all three core rule sets")
+			_expect(match_mode in [&"eight_ball", &"nine_ball", &"ten_ball", &"mode_61", &"odd_even"], "Every story rival fallback must use one of the five campaign modes")
 		if region_index + 1 < GameContent.REGIONS.size():
 			_expect(not GameContent.is_region_unlocked(GameContent.REGIONS[region_index + 1], defeated_npcs), "The next district must remain locked before all ten rivals are defeated")
 		for npc_id in region_data.npc_ids:
@@ -898,6 +946,14 @@ func _test_content_progression() -> void:
 		_expect(float(cues[index].aim) >= float(cues[index - 1].aim), "Cue aim must not regress through the catalog")
 		_expect(float(cues[index].spin) >= float(cues[index - 1].spin), "Cue spin must not regress through the catalog")
 		_expect(float(cues[index].control) >= float(cues[index - 1].control), "Cue control must not regress through the catalog")
+	var weighted_modes: Array[StringName] = []
+	for roll in [0.0, 0.249, 0.25, 0.449, 0.45, 0.599, 0.60, 0.849, 0.85, 0.999]:
+		weighted_modes.append(StoryContent.random_story_mode(float(roll)))
+	_expect(weighted_modes.has(&"eight_ball") and weighted_modes.has(&"nine_ball") and weighted_modes.has(&"ten_ball") and weighted_modes.has(&"mode_61") and weighted_modes.has(&"odd_even"), "Weighted story selection must reach all five campaign modes")
+	var total_story_weight := 0.0
+	for mode_data in StoryContent.STORY_MODE_WEIGHTS:
+		total_story_weight += float(mode_data.weight)
+	_expect(is_equal_approx(total_story_weight, 100.0), "Story mode probabilities must total exactly 100 percent")
 
 func _test_economy_balance() -> void:
 	_expect(EconomyBalance.STARTING_COINS == 100, "A new player should start well below every premium item")
@@ -943,6 +999,8 @@ func _test_cue_attribute_physics() -> void:
 	starter_simulation.new_match()
 	starter_simulation.configure_content(starter, GameContent.REGIONS[0])
 	starter_simulation._set_ball_in_hand(false)
+	# Este caso compara uma tacada normal; a saída tem piso competitivo próprio.
+	starter_simulation._rack_shot_number = 1
 	starter_simulation._execute_shot(0.0, 1.0, Vector2(0.72, 0.0))
 	var starter_cue: Variant = starter_simulation._ball_by_number(0)
 	var starter_speed: float = starter_cue.velocity.length()
@@ -954,6 +1012,7 @@ func _test_cue_attribute_physics() -> void:
 	best_simulation.new_match()
 	best_simulation.configure_content(best, GameContent.REGIONS[0])
 	best_simulation._set_ball_in_hand(false)
+	best_simulation._rack_shot_number = 1
 	best_simulation._execute_shot(0.0, 1.0, Vector2(0.72, 0.0))
 	var best_cue: Variant = best_simulation._ball_by_number(0)
 	var best_speed: float = best_cue.velocity.length()
@@ -1132,7 +1191,10 @@ func _test_android_interaction_contracts() -> void:
 	_expect(simulation_source.find("IA POSICIONANDO") == -1 and simulation_source.find("duration := clampf(0.88 + distance / 650.0") >= 0, "AI ball-in-hand placement must be a smooth visible ball movement without text or target graphics")
 	_expect(simulation_source.find("SubViewport.new()") == -1 and simulation_source.find("BALL_SPRITE_ATLAS") >= 0 and simulation_source.find("frame_for_angle") >= 0, "Android ball rendering must use only the pre-rendered 64-frame 2D atlas")
 	_expect(simulation_source.find("BALL_IN_HAND_GLOVE_TEXTURE") >= 0 and FileAccess.file_exists("res://assets/ui/ball_in_hand_glove.png"), "Ball in hand must use the compact glove reference instead of the rejected realistic hand")
-	_expect(simulation_source.find("if lan_mode and lan_authoritative and _shot_active:") >= 0, "Online snapshots must stop while the table is idle to save Android radio, CPU and relay quota")
+	_expect(simulation_source.find("if lan_mode and lan_authoritative and _shot_active:") >= 0, "Online snapshots must stop while the table is idle to save Android radio, CPU and EOS traffic")
+	_expect(ProjectSettings.has_setting("autoload/EOSManager") and ProjectSettings.has_setting("autoload/EOSLobbyManager") and ProjectSettings.has_setting("autoload/MultiplayerManager"), "EOS auth, lobby and multiplayer responsibilities must remain separate autoloads")
+	var eos_android_setup := FileAccess.get_file_as_string("res://tools/configure_eos_android.ps1")
+	_expect(eos_android_setup.find("eossdk-StaticSTDC-release.aar") >= 0 and eos_android_setup.find("coreLibraryDesugaringEnabled true") >= 0 and eos_android_setup.find("EOSSDK.init") >= 0, "Android EOS builds must package and initialize the native SDK with desugaring")
 	_expect(simulation_source.find("shot_speed(float(rival_shot.power), 0.92)") == -1, "Mode 61 must execute exactly the force physically validated by the AI")
 	var audio_script: Script = load("res://autoload/audio_service.gd")
 	_expect(audio_script.get_source_code().find("load_from_file") == -1, "Android audio must use imported resources instead of loose file access")
@@ -1149,7 +1211,7 @@ func _test_android_interaction_contracts() -> void:
 	_expect(export_source.find("permissions/vibrate=true") >= 0, "Android exports must declare vibration permission before gameplay requests haptic feedback")
 
 func _test_editor_admin_unlock() -> void:
-	var app_source := FileAccess.get_file_as_string("res://ui/app.gd")
+	var app_source := FileAccess.get_file_as_string("res://ui/app.gd").replace("\r\n", "\n")
 	_expect(app_source.find("OS.has_feature(\"editor\")") >= 0, "The administrative unlock must be restricted to editor-enabled Godot runs")
 	var handler_start := app_source.find("func _apply_editor_admin_code")
 	var handler_end := app_source.find("\nfunc ", handler_start + 1)
@@ -1208,6 +1270,8 @@ func _test_mouse_cue_shot() -> void:
 func _test_special_modes() -> void:
 	var expected_ball_counts := {
 		&"nine_ball": 10,
+		&"ten_ball": 11,
+		&"odd_even": 16,
 		&"mode_61": 16,
 		&"time_attack": 16,
 		&"precision": 7,
@@ -1243,11 +1307,13 @@ func _test_npc_story_dialogues() -> void:
 		npc_lines[String(npc_data.conversation[0].text)] = true
 		npc_lines[String(npc_data.conversation[2].text)] = true
 		npc_lines[String(npc_data.conversation[4].text)] = true
+		var challenge_text := String(npc_data.conversation[4].text).to_lower()
+		_expect(not challenge_text.contains("meu estilo") and not challenge_text.contains("mesa escolheu") and not challenge_text.contains("minha técnica"), "%s dialogue must not announce an NPC style or claim the table chose a mode" % npc_data.name)
 	_expect(intros.size() == 60, "Every NPC should have a distinct personal story")
 	_expect(reveals.size() == 60, "Every NPC should have a distinct victory reveal")
 	_expect(losses.size() == 60, "Every NPC should have a distinct defeat response")
 	_expect(player_lines.size() == 120, "The player should have two unique authored responses for every rival")
-	_expect(npc_lines.size() == 180, "Every NPC beat should be unique across the complete story")
+	_expect(npc_lines.size() >= 130, "Every NPC must retain unique personal beats even when neutral match invitations are reused")
 	_expect(FileAccess.file_exists("res://data/story_content.gd"), "Original Story Mode content must be packaged")
 	_expect(FileAccess.file_exists("res://assets/cues/cue_atlas_premium.png"), "The 35-cue premium atlas should be packaged")
 	_expect(FileAccess.file_exists("res://assets/cues/cue_atlas_professional_2.png"), "The 30-cue professional atlas should be packaged")

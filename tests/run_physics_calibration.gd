@@ -20,10 +20,12 @@ func _run() -> void:
 	_test_cushion(simulation)
 	_test_english(simulation)
 	_test_break(simulation)
+	_test_starter_cue_break(simulation)
+	_test_story_mode_breaks()
 	for result in results:
 		print(result)
 	if failures.is_empty():
-		print("PHYSICS CALIBRATION A-M: PASS")
+		print("PHYSICS CALIBRATION A-O: PASS")
 		simulation.free()
 		quit(0)
 		return
@@ -133,6 +135,62 @@ func _test_break(simulation: PoolSimulation) -> void:
 	_expect(peak_moving_objects >= 8, "Teste M: o rack quase não dispersou")
 	_expect(peak_energy <= initial_energy * 1.08, "Teste M: a energia aumentou durante o break")
 	_expect(elapsed < 24.0, "Teste M: bolas permaneceram em movimento por tempo excessivo")
+
+func _test_starter_cue_break(simulation: PoolSimulation) -> void:
+	simulation.new_match()
+	simulation._assign_cue_attributes({"id":"aurora", "power":0.90, "spin":0.82, "aim":0.92, "control":0.94})
+	var first_ball: Variant = simulation.balls[1]
+	var second_row_ball: Variant = simulation.balls[2]
+	var rack_distance: float = first_ball.position.distance_to(second_row_ball.position)
+	var cue: Variant = simulation._ball_by_number(0)
+	cue.position = Vector2(230.0, 250.0)
+	cue.previous_position = cue.position
+	simulation._shot_active = true
+	simulation._first_hit = -1
+	simulation._pocketed_this_shot.clear()
+	simulation._rail_balls.clear()
+	var launch_speed: float = simulation._cue_shot_speed(1.0, 1.0, true)
+	simulation._prepare_ball_shot(cue, Vector2.RIGHT, launch_speed, Vector2.ZERO)
+	var elapsed := 0.0
+	while elapsed < 24.0 and not simulation._all_stopped():
+		simulation._step_simulation(STEP)
+		elapsed += STEP
+	var object_pots := 0
+	for number in simulation._pocketed_this_shot:
+		if number > 0:
+			object_pots += 1
+	results.append("Teste N • taco inicial • v0 %.1f • tabelas %d • caçapadas %d • repouso %.2fs" % [launch_speed, simulation._rail_balls.size(), object_pots, elapsed])
+	_expect(absf(rack_distance - PoolSimulation.BALL_RADIUS * 2.0) < 0.01, "Teste N: o rack inicial contém folga entre as bolas")
+	_expect(object_pots > 0 or simulation._rail_balls.size() >= 4, "Teste N: a força máxima do taco inicial não produz uma saída legal centralizada")
+	simulation.balls.clear()
+
+func _test_story_mode_breaks() -> void:
+	var summaries: Array[String] = []
+	for mode in [&"nine_ball", &"ten_ball", &"odd_even", &"mode_61"]:
+		var simulation := PoolSimulation.new()
+		simulation.configure_mode(mode)
+		simulation._opening_player_override = 0
+		simulation.new_match()
+		simulation._assign_cue_attributes({"id":"aurora", "power":0.90, "spin":0.82, "aim":0.92, "control":0.94})
+		var cue: Variant = simulation._ball_by_number(0)
+		var target: Variant = simulation._ball_by_number(1)
+		cue.position = Vector2(230.0, 250.0)
+		cue.previous_position = cue.position
+		simulation._shot_active = true
+		simulation._first_hit = -1
+		simulation._pocketed_this_shot.clear()
+		simulation._rail_balls.clear()
+		simulation._prepare_ball_shot(cue, cue.position.direction_to(target.position), simulation._cue_shot_speed(1.0, 1.0, true), Vector2.ZERO)
+		var elapsed := 0.0
+		while elapsed < 24.0 and not simulation._all_stopped():
+			simulation._step_simulation(STEP)
+			elapsed += STEP
+		var legal_break := not simulation._pocketed_this_shot.is_empty() or simulation._rail_balls.size() >= 4
+		summaries.append("%s:%d" % [mode, simulation._rail_balls.size()])
+		_expect(legal_break, "Teste O: saída máxima do taco inicial é ilegal no modo %s" % mode)
+		simulation.balls.clear()
+		simulation.free()
+	results.append("Teste O • tabelas por modo • " + ", ".join(summaries))
 
 func _linear_energy(simulation: PoolSimulation) -> float:
 	var energy: float = 0.0

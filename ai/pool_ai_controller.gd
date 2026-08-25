@@ -112,7 +112,12 @@ func choose_ball_in_hand_position(balls: Array, legal_numbers: Array[int], radiu
 			best_score = score
 			best = position
 	if opening:
-		best.y = clampf(best.y + rng.randf_range(-8.0, 8.0), bounds.position.y, bounds.end.y)
+		# A posição horizontal ainda vem da busca segura, mas a saída precisa ficar
+		# alinhada ao ápice do rack. Favorecer distância das caçapas deslocava a
+		# branca até 38 unidades do centro e transformava uma pancada cheia em uma
+		# saída que levava somente uma bola à tabela.
+		var target_y := Vector2(target.position).y if not target.is_empty() else table_size.y * 0.5
+		best.y = clampf(target_y + rng.randf_range(-5.0, 5.0), bounds.position.y, bounds.end.y)
 	return best
 
 func choose_ball_in_hand_position_incremental(balls: Array, legal_numbers: Array[int], radius: float, context: Dictionary, tree: SceneTree) -> Vector2:
@@ -267,7 +272,8 @@ func _apply_human_error(candidate: AIShotCandidate) -> void:
 	# A direção e o efeito lateral já foram validados juntos pela física. Alterar
 	# qualquer um deles aqui recriaria uma trajetória diferente da aprovada.
 	var vertical_spin_error := clampf(_gaussian(), -2.35, 2.35) * profile.spin_sigma * complexity
-	candidate.power = clampf(candidate.power * (1.0 + power_error), candidate.validated_power_floor, 0.96)
+	var maximum_power := 1.0 if candidate.shot_type == &"break" else 0.96
+	candidate.power = clampf(candidate.power * (1.0 + power_error), candidate.validated_power_floor, maximum_power)
 	candidate.spin = Vector2(candidate.spin.x, candidate.spin.y + vertical_spin_error).limit_length(0.42)
 
 func _gaussian() -> float:

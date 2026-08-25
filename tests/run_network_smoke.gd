@@ -1,60 +1,65 @@
 extends SceneTree
 
-const TEST_PORT := 17358
-
-var _service: Node
-var _finished: bool = false
-
 func _init() -> void:
-	call_deferred("_start")
+	call_deferred("_run")
 
-func _start() -> void:
-	_service = root.get_node_or_null("LanMultiplayer")
-	if _service == null:
-		_fail("LAN autoload was not created")
+func _run() -> void:
+	var service := root.get_node_or_null("MultiplayerManager")
+	if service == null:
+		_fail("MultiplayerManager autoload was not created")
 		return
-	var args := OS.get_cmdline_args() + OS.get_cmdline_user_args()
-	if args.has("network-smoke-host") or args.has("--network-smoke-host"):
-		_service.remote_shot_received.connect(_on_host_received_shot)
-		if _service.host_game(TEST_PORT) != OK:
-			_fail("host could not bind the smoke-test port")
-			return
-	else:
-		_service.match_started.connect(_on_client_match_started)
-		if _service.join_game("127.0.0.1:%d" % TEST_PORT) != OK:
-			_fail("client could not start")
-			return
-	await create_timer(8.0).timeout
-	if not _finished:
-		_fail("network smoke test timed out")
-
-func _on_client_match_started(player: int) -> void:
-	if player != 1:
-		_fail("client received the wrong player index")
+	var host := PoolSimulation.new()
+	host.configure_mode(&"eight_ball")
+	host.configure_lan(0, true)
+	host.new_match()
+	var packet := PoolStateCodec.encode_state(host.get_network_state(), 42)
+	var decoded := PoolStateCodec.decode(packet)
+	host.free()
+	if packet.size() > PoolStateCodec.MAX_PACKET_BYTES:
+		_fail("compact snapshot exceeded EOS RTC packet limit")
 		return
-	_service.send_shot(0.25, 0.5, Vector2(0.1, -0.2), "cue_64")
-	await create_timer(0.3).timeout
-	_pass("client connected and sent a reliable shot RPC")
-
-func _on_host_received_shot(angle: float, power: float, spin: Vector2, cue_id: String) -> void:
-	if not is_equal_approx(angle, 0.25) or not is_equal_approx(power, 0.5) or not spin.is_equal_approx(Vector2(0.1, -0.2)) or cue_id != "cue_64":
-		_fail("host received altered shot data")
+	if int(decoded.get("sequence", 0)) != 42:
+		_fail("snapshot sequence changed during codec round-trip")
 		return
-	_pass("host accepted the connected client's shot RPC")
-
-func _pass(message: String) -> void:
-	if _finished:
+	var state: Dictionary = decoded.get("state", {})
+	if Array(state.get("balls", [])).size() != 16:
+		_fail("snapshot lost balls during codec round-trip")
 		return
-	_finished = true
-	print("NETWORK SMOKE PASS: %s" % message)
-	_service.disconnect_session()
+	var shot_packet := PoolStateCodec.encode_shot(7, 0.42, 0.63, Vector2(-0.2, 0.35), "aurora", false)
+	var shot := PoolStateCodec.decode(shot_packet)
+	if int(shot.get("shot_id", 0)) != 7 or not is_equal_approx(float(shot.get("power", 0.0)), 0.63):
+		_fail("shot event changed during codec round-trip")
+		return
+	var cue_packet := PoolStateCodec.encode_cue_pose(9, -0.25, 0.7, Vector2(0.1, -0.2), PoolStateCodec.CuePhase.POWER)
+	if int(PoolStateCodec.decode(cue_packet).get("sequence", 0)) != 9:
+		_fail("cue preparation event lost its sequence")
+		return
+	service.active = true
+	service.is_host = false
+	service._awaiting_initial_state = true
+	service._initial_sync_accumulator = 0.0
+	service._process(service.INITIAL_SYNC_RETRY_SECONDS)
+	if not is_zero_approx(service._initial_sync_accumulator):
+		_fail("initial state request did not retry on schedule")
+		return
+	service._handle_state_packet(decoded)
+	if service._awaiting_initial_state:
+		_fail("initial state retry remained active after snapshot confirmation")
+		return
+	service.is_host = true
+	service.send_state(state)
+	if not service._awaiting_state_ack:
+		_fail("authoritative snapshot was not retained until acknowledgment")
+		return
+	service._handle_state_ack({"sequence": service._state_sequence, "state_hash": service._last_state_hash})
+	if service._awaiting_state_ack:
+		_fail("snapshot retry remained active after a matching acknowledgment")
+		return
+	service.active = false
+	service._reset_protocol_state()
+	print("NETWORK SMOKE PASS: EOS protocol • snapshot=%d bytes, shot=%d bytes, cue=%d bytes" % [packet.size(), shot_packet.size(), cue_packet.size()])
 	quit(0)
 
 func _fail(message: String) -> void:
-	if _finished:
-		return
-	_finished = true
 	push_error("NETWORK SMOKE FAIL: %s" % message)
-	if _service != null:
-		_service.disconnect_session()
 	quit(1)

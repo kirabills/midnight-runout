@@ -2,37 +2,37 @@ class_name GameContent
 extends RefCounted
 
 const REGIONS: Array[Dictionary] = [
-	{"id":"velvet","name":"Bairro Veludo","room":"Bar da Esquina","difficulty":&"beginner","difficulty_label":"ATO I • INICIANTE","unlock_wins":0,"entry":0,"reward":100,"completion_bonus":300,"felt":"#1689ae","rail":"#731d22","accent":"#75d7ed","portrait":0,"npc_name":"Dante Rocha","story_title":"O TACO SEM DONO","story":"Sete anos após o apagão que destruiu a Liga Midnight, o taco de Noa Valente — mentor desaparecido e acusado pela fraude — chega às suas mãos com uma frase gravada: NÃO CONFIE NO PLACAR. Dez vozes do Veludo guardam a primeira noite.","npc_ids":["n00","n01","n02","n03","n04","n30","n31","n32","n33","n34"]},
-	{"id":"cobalt","name":"Distrito Cobalto","room":"Clube Subsolo","difficulty":&"normal","difficulty_label":"ATO II • NORMAL","unlock_wins":10,"entry":0,"reward":130,"completion_bonus":450,"felt":"#14578a","rail":"#202b48","accent":"#39d5f2","portrait":5,"npc_name":"Maya Kwon","story_title":"TREZE SEGUNDOS","story":"O bairro nunca perdeu energia. No subsolo, registros provam que o placar foi alterado treze segundos depois da final e que uma credencial clonada abriu o camarote. Para limpar o nome de Noa, você precisa vencer cada guardião dos dados.","npc_ids":["n05","n06","n07","n08","n09","n35","n36","n37","n38","n39"]},
-	{"id":"retro","name":"Galeria Retrô","room":"Salão Fita Dourada","difficulty":&"normal","difficulty_label":"ATO III • INTERMEDIÁRIO","unlock_wins":20,"entry":0,"reward":170,"completion_bonus":650,"felt":"#8a365e","rail":"#563621","accent":"#ffbd58","portrait":10,"npc_name":"Otávio Reis","story_title":"A FINAL QUE NÃO EXISTIU","story":"A transmissão oficial foi montada com uma segunda tacada, gravada no salão vazio. Fitas, fotografias e música revelam que Noa retirou uma testemunha do perigo — e que Viktor aceitou esconder algo para impedir a demolição da arena.","npc_ids":["n10","n11","n12","n13","n14","n40","n41","n42","n43","n44"]},
-	{"id":"aurora","name":"Terraço Aurora","room":"Sky Lounge","difficulty":&"hard","difficulty_label":"ATO IV • DIFÍCIL","unlock_wins":30,"entry":0,"reward":220,"completion_bonus":900,"felt":"#59358c","rail":"#37204d","accent":"#f0bc4f","portrait":15,"npc_name":"Imani Vale","story_title":"OS NOMES NAS NUVENS","story":"No alto da cidade, cinco testemunhas vivem sob o peso de ameaças e contratos rompidos. As pistas transformam o caso: o apagão não queria apenas comprar uma final, mas quebrar clubes inteiros para vender seus bairros.","npc_ids":["n15","n16","n17","n18","n19","n45","n46","n47","n48","n49"]},
-	{"id":"casino","name":"Cassino Meridian","room":"Sala Ouro Negro","difficulty":&"hard","difficulty_label":"ATO V • MESTRE","unlock_wins":40,"entry":0,"reward":280,"completion_bonus":1250,"felt":"#176044","rail":"#241b18","accent":"#e9c252","portrait":20,"npc_name":"Elena Dourado","story_title":"O PREÇO DAS RUAS","story":"O livro-caixa mostra dívidas usadas como armas, testemunhas afastadas e uma empresa sem funcionários comprando propriedades depois do escândalo. Viktor cedeu para salvar paredes; Magnus Crown usou o medo para tomar tudo ao redor delas.","npc_ids":["n20","n21","n22","n23","n24","n50","n51","n52","n53","n54"]},
-	{"id":"eclipse","name":"Circuito Eclipse","room":"Arena dos Mestres","difficulty":&"professional","difficulty_label":"ATO VI • PROFISSIONAL","unlock_wins":50,"entry":0,"reward":360,"completion_bonus":1800,"felt":"#185b54","rail":"#121725","accent":"#42e6e2","portrait":25,"npc_name":"Viktor Soren","story_title":"QUANDO AS LUZES VOLTAM","story":"A arena reabre sob transmissão pública. Cúmplices, arrependidos e testemunhas ocupam as dez últimas mesas. Noa está vivo, mas só deixará o esconderijo quando a prova e a confissão de Magnus vencerem a mesma noite.","npc_ids":["n25","n26","n27","n28","n29","n55","n56","n57","n58","n59"]}
+	{"id":"velvet","name":"Bairro Veludo","room":"Bar da Esquina","difficulty":&"beginner","difficulty_label":"ATO I • MISTÉRIO","unlock_wins":0,"entry":0,"reward":100,"completion_bonus":300,"felt":"#1689ae","rail":"#731d22","accent":"#75d7ed","portrait":0,"npc_name":"Dante Rocha","story_title":"RUMORES SOB O FELTRO","story":"Você cresceu ouvindo que Miguel Valença, seu pai, manipulou a última grande final e abandonou a família. No Veludo, dez pessoas repetem essa história com pequenas diferenças — até uma carta e apostas anormais tornarem a versão oficial impossível de ignorar.","npc_ids":["n00","n01","n02","n03","n04","n30","n31","n32","n33","n34"]},
+	{"id":"cobalt","name":"Distrito Cobalto","room":"Clube Subsolo","difficulty":&"normal","difficulty_label":"ATO II • SUBMUNDO","unlock_wins":10,"entry":0,"reward":130,"completion_bonus":450,"felt":"#14578a","rail":"#202b48","accent":"#39d5f2","portrait":5,"npc_name":"Maya Kwon","story_title":"AS APOSTAS","story":"As cifras contra Miguel levam ao circuito clandestino. Dívidas, convites e partidas combinadas ligam jogadores pressionados a pessoas que tratam clubes e carreiras como garantias. Entrar, recusar, infiltrar ou denunciar terá consequências tardias.","npc_ids":["n05","n06","n07","n08","n09","n35","n36","n37","n38","n39"]},
+	{"id":"retro","name":"Galeria Retrô","room":"Salão Fita Dourada","difficulty":&"normal","difficulty_label":"ATO III • PODER","unlock_wins":20,"entry":0,"reward":170,"completion_bonus":650,"felt":"#8a365e","rail":"#563621","accent":"#ffbd58","portrait":10,"npc_name":"Otávio Reis","story_title":"JOGADORES À VENDA","story":"No circuito profissional, a queda de Miguel deixa de parecer um caso isolado. Resultados suspeitos, patrocínios retirados e carreiras fabricadas apontam para uma coordenação maior — mas vítimas e cúmplices ainda ocupam as mesmas mesas.","npc_ids":["n10","n11","n12","n13","n14","n40","n41","n42","n43","n44"]},
+	{"id":"aurora","name":"Terraço Aurora","room":"Sky Lounge","difficulty":&"hard","difficulty_label":"ATO IV • MEMÓRIA","unlock_wins":30,"entry":0,"reward":220,"completion_bonus":900,"felt":"#59358c","rail":"#37204d","accent":"#f0bc4f","portrait":15,"npc_name":"Ícaro Vale","story_title":"MEMÓRIAS EM CONFLITO","story":"Testemunhas da noite decisiva oferecem versões incompatíveis. Fotografias, objetos, áudios e reconstruções de mesa revelam que lembrar também é escolher — e que Miguel protegeu pessoas enquanto escondia a verdade da própria família.","npc_ids":["n15","n16","n17","n18","n19","n45","n46","n47","n48","n49"]},
+	{"id":"casino","name":"Cassino Meridian","room":"Sala Ouro Negro","difficulty":&"hard","difficulty_label":"ATO V • CONSPIRAÇÃO","unlock_wins":40,"entry":0,"reward":280,"completion_bonus":1250,"felt":"#176044","rail":"#241b18","accent":"#e9c252","portrait":20,"npc_name":"Elena Dourado","story_title":"O PREÇO DA VERDADE","story":"O livro-caixa conecta apostas, patrocinadores, empresários e clubes tomados depois do escândalo. Miguel sabia demais, mas também mentiu, reteve provas e aceitou dinheiro sujo para retirar testemunhas. Inocência já não é uma resposta suficiente.","npc_ids":["n20","n21","n22","n23","n24","n50","n51","n52","n53","n54"]},
+	{"id":"eclipse","name":"Circuito Eclipse","room":"Arena dos Mestres","difficulty":&"professional","difficulty_label":"ATO VI • CONFRONTO","unlock_wins":50,"entry":0,"reward":360,"completion_bonus":1800,"felt":"#185b54","rail":"#121725","accent":"#42e6e2","portrait":25,"npc_name":"Viktor Soren","story_title":"A ÚLTIMA TACADA","story":"Com as provas reunidas, você retorna à arena onde Miguel foi destruído. Cada vitória desmonta uma proteção da conspiração. No fim, seu pai está vivo — e descobrir o que aconteceu importa menos do que decidir o que fazer com a verdade.","npc_ids":["n25","n26","n27","n28","n29","n55","n56","n57","n58","n59"]}
 ]
 
 const NPC_NAMES: Array[String] = [
 	"Dante Rocha","Lia Moreno","Caio Venturi","Nina Luz","Beto Cruz",
 	"Maya Kwon","Ravi Santos","Zoe Calder","Malik Stone","Vera Byte",
 	"Otávio Reis","Celeste Prado","Hugo Flash","Lola Vinyl","Nico Bronze",
-	"Imani Vale","Theo Sky","Ayla Moon","Kenji Sol","Sara Vega",
+	"Ícaro Vale","Thea Sky","Kenji Sol","Ayla Moon","Sandro Vega",
 	"Elena Dourado","Bruno Royale","Jade Fortune","Marco Silver","Selene Lux",
-	"Viktor Soren","Hana Frost","Darius Black","Iris Nova","Cassian Wolf"
+	"Viktor Soren","Hana Frost","Darius Black","Ítalo Nova","Cássia Wolf"
 ]
 
 const NPC_PERSONALITIES: Array[String] = [
 	"mentor paciente","competidora direta","inventor de tabelas","artista intuitiva","veterano brincalhão",
 	"estrategista precisa","atacante veloz","analista silenciosa","defensor calculista","especialista em efeito",
 	"guardião da tradição","colecionadora elegante","showman imprevisível","caçadora de combos","técnico metódico",
-	"campeã de posição","especialista aéreo","leitora de ângulos","minimalista disciplinado","jogadora de risco",
+	"campeão de posição","especialista aérea","leitor de ângulos","minimalista disciplinada","jogador de risco",
 	"anfitriã imperturbável","apostador cerebral","oportunista audaciosa","banqueiro defensivo","mestra psicológica",
-	"lenda rigorosa","precisão glacial","potência controlada","criativa impossível","campeão completo"
+	"lenda rigorosa","precisão glacial","potência controlada","criativo impossível","campeã completa"
 ]
 
 const NPC_INTROS: Array[String] = [
 	"O circuito começa nesta mesa. Mostre que sabe ouvir o tecido.","Dante falou de você. Eu prefiro ver a acreditar.","Uma tabela bem usada vale mais que força.","Cada bola deixa um rastro de luz. Siga o seu.","Última parada do bairro. Depois daqui, a cidade fica séria.",
 	"Seu histórico chegou antes de você. Vamos conferir os dados.","Pense rápido; eu não deixo a mesa esfriar.","Encontrei um padrão nas partidas do apagão.","Nem toda vitória exige encaçapar. Aprenda a esconder.","A sequência aponta para a Galeria Retrô. Vença e eu libero o arquivo.",
 	"Esta mesa viu a última final honesta.","A fita foi dividida por segurança. Minha parte tem um preço: habilidade.","Faça uma tacada que mereça replay.","Três bolas seguidas e talvez eu conte o que ouvi naquela noite.","Junte os trechos. O nome está quase aparecendo.",
-	"Controle a branca e eu abro as portas do terraço.","Aqui o vento muda a coragem, não a física.","O sabotador não jogava; ele comprava jogadores.","Sem excesso. A tacada perfeita desperdiça nada.","Imani guarda o último nome. Primeiro sobreviva ao meu risco.",
+	"Controle a branca e eu abro as portas do terraço.","Aqui o vento muda a coragem, não a física.","O sabotador não jogava; ele comprava jogadores.","Sem excesso. A tacada perfeita desperdiça nada.","Ícaro guarda o último nome. Primeiro sobreviva ao meu risco.",
 	"Bem-vindo ao lugar onde moedas escondem segredos.","Eu vi a aposta que encerrou a liga.","O livro-caixa está no cofre, mas a combinação são vitórias.","Protejo posições como protejo contas.","Viktor recebeu o pagamento. Descubra por quê.",
 	"Chegou até mim. Agora jogue sem a ajuda da fama.","Precisão não é frieza; é respeito pela mesa.","Vou testar se seu taco aguenta pressão.","O circuito precisa de imaginação, não de outro imitador.","Meu nome ficou no troféu de uma final que nunca venci. Enfrente-me antes de procurar quem escreveu aquela mentira."
 ]
@@ -57,7 +57,7 @@ const NPC_STORY_BEATS: Array[String] = [
 	"Do alto vi o gerador secundário funcionando durante todo o apagão. Apenas a arena principal foi desligada.",
 	"Meu mapa de ângulos esconde nomes nas linhas. O primeiro é de um diretor do Cassino Meridian.",
 	"O sabotador errou ao alinhar a branca. Pela posição, sei que ele era canhoto e treinava neste terraço.",
-	"Arrisquei tudo para recuperar o último bilhete. Nele, Imani marcou uma reunião secreta no salão Ouro Negro.",
+	"Arrisquei tudo para recuperar o último bilhete. Nele, Ícaro marcou uma reunião secreta no salão Ouro Negro.",
 	"Minha família fundou o Meridian para financiar jogadores, não para comprar finais. Quero limpar esse nome.",
 	"Aceitei a aposta que financiou o apagão sem conhecer o plano completo. Esta partida é a minha chance de reparar isso.",
 	"Roubei uma página do livro-caixa antes que fosse queimado. Ela aponta pagamentos para a Arena Eclipse.",
@@ -67,7 +67,7 @@ const NPC_STORY_BEATS: Array[String] = [
 	"Mantive congelada a conta que recebeu o dinheiro. O verdadeiro comprador ainda acredita que venceu.",
 	"Fui segurança da final e deixei o responsável entrar. Carrego essa falha em cada tacada desde então.",
 	"Reuni jogadores de todas as regiões para reabrir o circuito sem patrocinador. Falta alguém capaz de liderá-los.",
-	"Fui anunciado campeão numa final que não terminou. Noa me tirou da arena e permaneceu escondido para proteger as testemunhas; carrego o troféu falso como prova do que aceitamos."
+	"Fui anunciado campeão numa final que não terminou. Miguel me tirou da arena e permaneceu escondido para proteger as testemunhas; carrego o troféu falso como prova do que aceitamos."
 ]
 
 const NPC_REVEALS: Array[String] = [
@@ -78,14 +78,14 @@ const NPC_REVEALS: Array[String] = [
 	"A voz dizia 'protejam a arena'. Vera recuperou o arquivo que completa a frase.", "A senha abre a Fita Dourada. Otávio espera você na Galeria Retrô.",
 	"O placar foi alterado às 02:17. Celeste possui o enquadramento que faltava.", "O anel traz o selo Meridian. Hugo consegue ampliar o reflexo no vídeo.",
 	"A bola foi recolocada por alguém fora de quadro. Lola gravou os passos dessa pessoa.", "A voz pertence ao organizador, mas ele recebia ordens. Nico localizou as coordenadas.",
-	"As coordenadas levam ao Terraço Aurora. Imani conhece o campeão desaparecido.", "O campeão deixou um mapa com Theo antes de sumir.",
-	"O gerador nunca falhou. Ayla descobriu quem tinha a única chave do painel.", "O nome codificado é Meridian. Kenji consegue identificar o jogador canhoto.",
-	"A postura pertence a um funcionário da arena, não a um competidor. Sara recuperou seu bilhete.", "O encontro foi marcado por Elena Dourado. Ela quer contar a versão do cassino.",
+	"As coordenadas levam ao Terraço Aurora. Ícaro conhece o campeão desaparecido.", "O campeão deixou um mapa com Thea antes de sumir.",
+	"O gerador nunca falhou. Kenji descobriu quem tinha a única chave do painel.", "O nome codificado é Meridian. Ayla consegue identificar o jogador canhoto.",
+	"A postura pertence a um funcionário da arena, não a um competidor. Sandro recuperou seu bilhete.", "O encontro foi marcado por Elena Dourado. Ela quer contar a versão do cassino.",
 	"O Meridian tentou salvar a arena, mas Bruno aceitou a aposta que tornou tudo possível.", "Eu errei. Jade impediu que destruíssem a única prova restante.",
 	"A página cita Viktor Soren. Marco pode explicar por que os pagamentos eram tão altos.", "O dinheiro quitou a demolição. Selene viu quem transformou o resgate em sabotagem.",
-	"A mão era de Magnus Crown. Antes dele, Viktor precisa admitir sua participação.", "Eu salvei paredes e perdi pessoas. Hana preservou a conta que revela o comprador.",
-	"A conta pertence a uma empresa de fachada. Darius reconhece quem a escoltava.", "Eu deixei Magnus entrar. Iris reuniu todos que querem reconstruir o circuito.",
-	"As seis regiões escolheram você. Só Magnus pode encerrar a história na mesa.", "Noa está vivo e deixou a cópia da final no ponto cego da arena. Nia Vector sabe reconstruir o caminho das câmeras."
+	"A mão era de Mara Crown. Antes dela, Viktor precisa admitir sua participação.", "Eu salvei paredes e perdi pessoas. Hana preservou a conta que revela o comprador.",
+	"A conta pertence a uma empresa de fachada. Darius reconhece quem a escoltava.", "Eu deixei Mara entrar. Ítalo reuniu todos que querem reconstruir o circuito.",
+	"As seis regiões escolheram você. Só Mara pode encerrar a história na mesa.", "Miguel está vivo e deixou a cópia da final no ponto cego da arena. Nia Vector sabe reconstruir o caminho das câmeras."
 ]
 
 const PLAYER_REPLIES: Array[Array] = [
@@ -136,21 +136,21 @@ const CUE_MOTIFS_EXTRA: Array[String] = [
 ]
 
 const NPC_NAMES_EXTRA: Array[String] = [
-	"Amara Quinn", "João Brasa", "Kiara Wells", "Tomás Ramires", "Mei Navarro",
-	"Idris Volt", "Yuna Park", "Leandro Flux", "Nadia Cole", "Ezra Lin",
-	"Alba Méndez", "Felix Groove", "Simone Rossi", "Jamal Reed", "Petra Voss",
-	"Noor Aster", "Lucas Zenith", "Akiko Dawn", "Samir Cloud", "Freya North",
-	"Valentina Ace", "André Onyx", "Carmen Bell", "Diego Crown", "Sora Gold",
-	"Nia Vector", "Pavel Storm", "Amina Shade", "Ren Ito", "Magnus Crown"
+	"Amaro Quinn", "Joana Brasa", "Kai Wells", "Tânia Ramires", "Mateo Navarro",
+	"Íris Volt", "Yuri Park", "Leandra Flux", "Nadir Cole", "Eva Lin",
+	"Álvaro Méndez", "Felícia Groove", "Simão Rossi", "Jamila Reed", "Pietro Voss",
+	"Nuno Aster", "Luísa Zenith", "Kenzo Dawn", "Samir Cloud", "Freya North",
+	"Valentim Ace", "Andreia Onyx", "Carlos Bell", "Diana Crown", "Soren Gold",
+	"Nia Vector", "Pavel Storm", "Amina Shade", "Ren Ito", "Mara Crown"
 ]
 
 const NPC_PERSONALITIES_EXTRA: Array[String] = [
-	"arqueóloga de jogadas", "especialista em quebras", "defensora de precisão", "mestre das três tabelas", "leitora de ritmo",
-	"engenheiro de efeitos", "campeã de controle", "atacante de transição", "estatística implacável", "minimalista digital",
-	"restauradora de clássicos", "virtuose de combinações", "estrategista italiana", "jogador de cadência", "colecionadora de aberturas",
-	"cartógrafa celeste", "especialista em distância", "mestra da bola branca", "calculista sereno", "defensora nórdica",
-	"apostadora disciplinada", "especialista em pressão", "leitora de adversários", "arquiteto de defesas", "campeã de sequências",
-	"analista vetorial", "atacante de tempestade", "mestra das sombras", "técnico de contato", "campeão mundialista"
+	"arqueólogo de jogadas", "especialista em quebras", "defensor de precisão", "mestra das três tabelas", "leitor de ritmo",
+	"engenheira de efeitos", "campeão de controle", "atacante de transição", "estatístico implacável", "minimalista digital",
+	"restaurador de clássicos", "virtuose de combinações", "estrategista italiano", "jogadora de cadência", "colecionador de aberturas",
+	"cartógrafo celeste", "especialista em distância", "mestre da bola branca", "calculista sereno", "defensora nórdica",
+	"apostador disciplinado", "especialista em pressão", "leitor de adversários", "arquiteta de defesas", "campeão de sequências",
+	"analista vetorial", "atacante de tempestade", "mestra das sombras", "técnico de contato", "campeã mundialista"
 ]
 
 const NPC_CLUES_EXTRA: Array[String] = [
@@ -209,14 +209,21 @@ static func npcs() -> Array[Dictionary]:
 		var player_replies: Array = StoryContent.player_responses(index)
 		var npc_name: String = NPC_NAMES_EXTRA[content_index] if is_extra else NPC_NAMES[index]
 		var personality: String = NPC_PERSONALITIES_EXTRA[content_index] if is_extra else NPC_PERSONALITIES[index]
-		var intro: String = StoryContent.EXTRA_INTROS[content_index] if is_extra else NPC_INTROS[index]
-		var story: String = StoryContent.EXTRA_STORY_BEATS[content_index] if is_extra else NPC_STORY_BEATS[index]
-		var reveal: String = StoryContent.EXTRA_REVEALS[content_index] if is_extra else NPC_REVEALS[index]
+		var intro_source: String = StoryContent.EXTRA_INTROS[content_index] if is_extra else NPC_INTROS[index]
+		var story_source: String = StoryContent.EXTRA_STORY_BEATS[content_index] if is_extra else NPC_STORY_BEATS[index]
+		var reveal_source: String = StoryContent.EXTRA_REVEALS[content_index] if is_extra else NPC_REVEALS[index]
+		var intro := StoryContent.narrative_text(index, "intro", intro_source)
+		var story := StoryContent.narrative_text(index, "story", story_source)
+		var reveal := StoryContent.narrative_text(index, "reveal", reveal_source)
+		var profile := StoryContent.profile(index)
 		var match_mode: StringName = StoryContent.mode_for(district_index, slot)
-		var challenge: String = StoryContent.challenge(index, personality, match_mode)
+		var challenge: String = StoryContent.challenge(index)
 		_npc_cache.append({
 			"id":"n%02d" % index, "name":npc_name, "portrait":index,
 			"region_id":region_data.id, "personality":personality,
+			"role":profile.role, "presentation":profile.presentation, "relations":profile.relations,
+			"clue_id":profile.clue_id, "secret_level":profile.secret_level,
+			"match_context":profile.match_context, "match_objective":profile.match_objective,
 			"difficulty":region_data.difficulty, "rank":slot + 1,
 			"match_mode":match_mode, "mode_label":StoryContent.mode_label(match_mode),
 			"intro":intro,
@@ -230,6 +237,7 @@ static func npcs() -> Array[Dictionary]:
 			],
 			"win":reveal,
 			"loss":StoryContent.loss(index, npc_name, String(region_data.name)),
+			"choice":StoryContent.choice_for_npc("n%02d" % index),
 			"reward":int(region_data.reward) + slot * EconomyBalance.STORY_RANK_STEP
 		})
 	return _npc_cache
@@ -280,6 +288,16 @@ static func region_index(item: Dictionary) -> int:
 static func is_region_unlocked(item: Dictionary, defeated_npcs: Array) -> bool:
 	var index := region_index(item)
 	return index == 0 or is_region_completed(REGIONS[index - 1], defeated_npcs)
+
+static func is_npc_unlocked(item: Dictionary, defeated_npcs: Array) -> bool:
+	var region_data := region(String(item.get("region_id", "")))
+	if not is_region_unlocked(region_data, defeated_npcs):
+		return false
+	var roster := npcs_for_region(String(region_data.id))
+	if roster.is_empty():
+		return false
+	var roster_index := clampi(int(item.get("rank", 1)) - 1, 0, roster.size() - 1)
+	return roster_index == 0 or defeated_npcs.has(String(roster[roster_index - 1].id))
 
 static func next_region(item: Dictionary) -> Dictionary:
 	var index := region_index(item) + 1

@@ -1,81 +1,37 @@
 extends SceneTree
 
-var _host_started := false
-var _guest_started := false
-var _guest_state: Dictionary = {}
-var _host_shot: Dictionary = {}
-var _failed := false
-
 func _init() -> void:
-	_run.call_deferred()
+	call_deferred("_run")
 
 func _run() -> void:
-	var host := OnlineMultiplayerService.new()
-	var guest := OnlineMultiplayerService.new()
-	root.add_child(host)
-	root.add_child(guest)
-	host.match_started.connect(func(_player: int) -> void: _host_started = true)
-	guest.match_started.connect(func(_player: int) -> void: _guest_started = true)
-	guest.state_received.connect(func(state: Dictionary) -> void: _guest_state = state)
-	host.remote_shot_received.connect(func(angle: float, power: float, spin: Vector2, cue_id: String) -> void:
-		_host_shot = {"angle": angle, "power": power, "spin": spin, "cue_id": cue_id}
-	)
-	host.status_changed.connect(_on_status.bind("host"))
-	guest.status_changed.connect(_on_status.bind("guest"))
-
-	if host.create_room() != OK:
-		_fail("Host could not start")
+	var eos_manager := root.get_node_or_null("EOSManager")
+	var lobby_manager := root.get_node_or_null("EOSLobbyManager")
+	if eos_manager == null or lobby_manager == null:
+		_fail("EOS autoloads were not created")
 		return
-	if not await _wait_for(func() -> bool: return host._was_open, 10.0):
-		_fail("Host WebSocket did not open")
+	if not bool(eos_manager.call("is_configured")):
+		print("EOS LOBBY SMOKE: SKIP • configure eos/* credentials or EOS_* environment variables")
+		quit(0)
 		return
-	if guest.join_room(host.room_code) != OK:
-		_fail("Guest could not join")
+	if not bool(await eos_manager.call("ensure_ready")):
+		_fail("EOS initialization/authentication failed")
 		return
-	if not await _wait_for(func() -> bool: return _host_started and _guest_started, 10.0):
-		_fail("Players were not paired")
+	var code := "TST%03d" % (Time.get_ticks_msec() % 1000)
+	if not bool(await lobby_manager.call("create_lobby", code, true)):
+		_fail("public EOS lobby creation failed")
 		return
-
-	var simulation := PoolSimulation.new()
-	simulation.configure_mode(&"eight_ball")
-	simulation.new_match()
-	var full_match_state := simulation.get_network_state()
-	host.send_state(full_match_state)
-	if not await _wait_for(func() -> bool: return not _guest_state.is_empty(), 10.0):
-		_fail("Godot snapshot did not reach the guest")
+	var lobby = lobby_manager.get("active_lobby")
+	if lobby == null or not bool(lobby.call("is_valid")):
+		_fail("EOS returned an invalid lobby")
 		return
-	var balls: Array = _guest_state.get("balls", [])
-	if balls.size() != 16 or Vector2(balls[0].get("position", Vector2.ZERO)).distance_to(Vector2(230.0, 250.0)) > 0.01:
-		_fail("Godot Variant snapshot changed in transit")
-		return
-	simulation.free()
-
-	guest.send_shot(0.42, 0.63, Vector2(-0.2, 0.35), "aurora")
-	if not await _wait_for(func() -> bool: return not _host_shot.is_empty(), 10.0):
-		_fail("Guest shot did not reach the host")
-		return
-	if not is_equal_approx(float(_host_shot.power), 0.63) or Vector2(_host_shot.spin).distance_to(Vector2(-0.2, 0.35)) > 0.001:
-		_fail("Shot values changed in transit")
-		return
-
-	host.disconnect_session()
-	guest.disconnect_session()
-	print("GODOT ONLINE RELAY SMOKE: PASS • room code, snapshot and shot")
+	lobby_manager.call("disconnect_session")
+	await process_frame
+	print("EOS LOBBY SMOKE: PASS • device auth, public lobby create and cleanup")
 	quit(0)
 
-func _wait_for(predicate: Callable, timeout_seconds: float) -> bool:
-	var deadline := Time.get_ticks_msec() + int(timeout_seconds * 1000.0)
-	while Time.get_ticks_msec() < deadline:
-		if predicate.call():
-			return true
-		await process_frame
-	return false
-
-func _on_status(message: String, is_error: bool, side: String) -> void:
-	if is_error:
-		push_warning("%s relay status: %s" % [side, message])
-
 func _fail(message: String) -> void:
-	_failed = true
-	push_error("GODOT ONLINE RELAY SMOKE: FAIL • %s" % message)
+	push_error("EOS LOBBY SMOKE: FAIL • %s" % message)
+	var lobby_manager := root.get_node_or_null("EOSLobbyManager")
+	if lobby_manager != null:
+		lobby_manager.call("disconnect_session")
 	quit(1)

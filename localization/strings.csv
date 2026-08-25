@@ -14,6 +14,8 @@ player_rival,RIVAL,RIVAL,RIVAL
 group_open,Open table,Mesa abierta,Mesa aberta
 group_solids,Solids,Lisas,Lisas
 group_stripes,Stripes,Rayadas,Listradas
+group_even,Evens,Pares,Pares
+group_odd,Odds,Impares,Ímpares
 status_your_turn,Your turn,Tu turno,Sua vez
 status_ai_thinking,Rival is lining up…,El rival está apuntando…,Rival preparando a tacada…
 status_balls_moving,Balls in motion…,Bolas en movimiento…,Bolas em movimento…

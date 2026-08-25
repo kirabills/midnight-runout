@@ -1,11 +1,14 @@
 extends Node
 
+const STORY_STATE := preload("res://data/story_state.gd")
+
 const SAVE_PATH := "user://midnight_runout_save.json"
 const TEMP_PATH := "user://midnight_runout_save.tmp"
 const BACKUP_PATH := "user://midnight_runout_save.backup.json"
 const LEGACY_SAVE_PATH := "user://neon_break_save.json"
 const LEGACY_BACKUP_PATH := "user://neon_break_save.backup.json"
-const CURRENT_VERSION := 6
+const CURRENT_VERSION := 8
+const STORY_SLOT_COUNT := 3
 
 var data: Dictionary = {}
 
@@ -36,6 +39,9 @@ func defaults() -> Dictionary:
 			"control_boost": 0
 		},
 		"defeated_npcs": [],
+		"story": STORY_STATE.defaults(),
+		"active_story_slot": 0,
+		"story_slots": _default_story_slots(),
 		"processed_transactions": [],
 		"processed_purchase_tokens": [],
 		"billing_profile_id": "",
@@ -98,9 +104,32 @@ func _migrate(candidate: Dictionary) -> Dictionary:
 			var legacy_token := transaction_id.trim_prefix("play:")
 			if not merged.processed_purchase_tokens.has(legacy_token):
 				merged.processed_purchase_tokens.append(legacy_token)
+	merged.story = STORY_STATE.normalize(merged.get("story", {}))
+	# Saves anteriores preservam as vitórias e recebem as pistas equivalentes.
+	# A migração é aditiva: nenhum ID de NPC, moeda ou progresso é removido.
+	for defeated_id_value in merged.defeated_npcs:
+		var defeated_id := String(defeated_id_value)
+		var defeated_index := int(defeated_id.trim_prefix("n"))
+		if defeated_index >= 0 and defeated_index < 60:
+			var clue_id := "miguel_clue_%02d" % defeated_index
+			if not merged.story.clues_found.has(clue_id):
+				merged.story.clues_found.append(clue_id)
+			merged.story.flags["met_%s" % defeated_id] = true
+	merged.story.chapter = maxi(int(merged.story.chapter), _chapter_for_defeated(merged.defeated_npcs))
+	if candidate.get("story_slots", null) is Array:
+		merged.story_slots = _normalize_story_slots(candidate.story_slots)
+		merged.active_story_slot = clampi(int(candidate.get("active_story_slot", 0)), 0, STORY_SLOT_COUNT - 1)
+		var loaded_slot: Dictionary = merged.story_slots[merged.active_story_slot]
+		if bool(loaded_slot.occupied):
+			_apply_story_slot_to_data(merged, loaded_slot)
+	else:
+		merged.active_story_slot = 0
+		merged.story_slots = _default_story_slots()
+		merged.story_slots[0] = _story_slot_from_data(merged, true)
 	return merged
 
 func save_now() -> bool:
+	_store_active_story_slot()
 	data.version = CURRENT_VERSION
 	var file := FileAccess.open(TEMP_PATH, FileAccess.WRITE)
 	if file == null:
@@ -212,6 +241,162 @@ func consume_powerup(powerup_id: String) -> bool:
 func update_setting(key: String, value: Variant) -> void:
 	data.settings[key] = value
 	save_now()
+
+func story_state() -> Dictionary:
+	data.story = STORY_STATE.normalize(data.get("story", {}))
+	return data.story
+
+func active_story_slot_index() -> int:
+	return clampi(int(data.get("active_story_slot", 0)), 0, STORY_SLOT_COUNT - 1)
+
+func story_slot_summaries() -> Array[Dictionary]:
+	var summaries: Array[Dictionary] = []
+	var slots := _normalize_story_slots(data.get("story_slots", []))
+	for index in range(STORY_SLOT_COUNT):
+		var slot: Dictionary = slots[index]
+		var slot_story: Dictionary = STORY_STATE.normalize(slot.get("story", {}))
+		summaries.append({
+			"index": index,
+			"occupied": bool(slot.occupied),
+			"active": index == active_story_slot_index(),
+			"defeated": Array(slot.defeated_npcs).size(),
+			"chapter": int(slot_story.chapter),
+			"ending": String(slot_story.ending),
+			"region_id": String(slot.selected_region),
+			"updated_at": int(slot.updated_at),
+		})
+	return summaries
+
+func load_story_slot(index: int) -> bool:
+	if index < 0 or index >= STORY_SLOT_COUNT:
+		return false
+	_store_active_story_slot()
+	var slots := _normalize_story_slots(data.get("story_slots", []))
+	var slot: Dictionary = slots[index]
+	if not bool(slot.occupied):
+		return false
+	data.story_slots = slots
+	data.active_story_slot = index
+	_apply_story_slot_to_data(data, slot)
+	return save_now()
+
+func create_story_slot(index: int) -> bool:
+	if index < 0 or index >= STORY_SLOT_COUNT:
+		return false
+	_store_active_story_slot()
+	var slots := _normalize_story_slots(data.get("story_slots", []))
+	if bool(slots[index].occupied):
+		return false
+	data.story_slots = slots
+	data.active_story_slot = index
+	data.defeated_npcs = []
+	data.selected_region = "velvet"
+	data.story = STORY_STATE.defaults()
+	return save_now()
+
+func apply_story_choice(npc_id: String, option: Dictionary) -> bool:
+	if npc_id.is_empty() or option.is_empty():
+		return false
+	var state := story_state()
+	if not STORY_STATE.choice_for(state, npc_id).is_empty():
+		return false
+	STORY_STATE.apply_choice(state, npc_id, option)
+	return save_now()
+
+func record_story_victory(npc_data: Dictionary, region_index: int) -> bool:
+	var npc_id := String(npc_data.get("id", ""))
+	if npc_id.is_empty():
+		return false
+	if not data.defeated_npcs.has(npc_id):
+		data.defeated_npcs.append(npc_id)
+	STORY_STATE.record_victory(story_state(), npc_data, region_index)
+	return save_now()
+
+func resolve_story_ending() -> Dictionary:
+	var state := story_state()
+	var ending_id: String = STORY_STATE.resolve_ending(state)
+	save_now()
+	var definition: Dictionary = STORY_STATE.ending_definition(ending_id).duplicate(true)
+	definition["id"] = ending_id
+	return definition
+
+func reset_story_campaign() -> bool:
+	data.defeated_npcs = []
+	data.selected_region = "velvet"
+	data.story = STORY_STATE.reset_campaign(story_state())
+	return save_now()
+
+func _default_story_slots() -> Array[Dictionary]:
+	var slots: Array[Dictionary] = []
+	for _index in range(STORY_SLOT_COUNT):
+		slots.append(_empty_story_slot())
+	return slots
+
+func _empty_story_slot() -> Dictionary:
+	return {
+		"occupied": false,
+		"selected_region": "velvet",
+		"defeated_npcs": [],
+		"story": STORY_STATE.defaults(),
+		"updated_at": 0,
+	}
+
+func _normalize_story_slots(value: Variant) -> Array[Dictionary]:
+	var result := _default_story_slots()
+	if not value is Array:
+		return result
+	var source: Array = value
+	for index in range(mini(source.size(), STORY_SLOT_COUNT)):
+		if not source[index] is Dictionary:
+			continue
+		var candidate: Dictionary = source[index]
+		var defeated: Array = Array(candidate.get("defeated_npcs", [])).duplicate()
+		var normalized_story := STORY_STATE.normalize(candidate.get("story", {}))
+		normalized_story.chapter = maxi(int(normalized_story.chapter), _chapter_for_defeated(defeated))
+		result[index] = {
+			"occupied": bool(candidate.get("occupied", false)),
+			"selected_region": String(candidate.get("selected_region", "velvet")),
+			"defeated_npcs": defeated,
+			"story": normalized_story,
+			"updated_at": maxi(0, int(candidate.get("updated_at", 0))),
+		}
+	return result
+
+func _story_slot_from_data(source: Dictionary, occupied: bool = true) -> Dictionary:
+	var defeated: Array = Array(source.get("defeated_npcs", [])).duplicate()
+	var slot_story := STORY_STATE.normalize(source.get("story", {})).duplicate(true)
+	slot_story.chapter = maxi(int(slot_story.chapter), _chapter_for_defeated(defeated))
+	return {
+		"occupied": occupied,
+		"selected_region": String(source.get("selected_region", "velvet")),
+		"defeated_npcs": defeated,
+		"story": slot_story,
+		"updated_at": int(Time.get_unix_time_from_system()),
+	}
+
+func _store_active_story_slot() -> void:
+	if data.is_empty():
+		return
+	var slots := _normalize_story_slots(data.get("story_slots", []))
+	var index := clampi(int(data.get("active_story_slot", 0)), 0, STORY_SLOT_COUNT - 1)
+	slots[index] = _story_slot_from_data(data, true)
+	data.active_story_slot = index
+	data.story_slots = slots
+
+func _apply_story_slot_to_data(target: Dictionary, slot: Dictionary) -> void:
+	target.selected_region = String(slot.get("selected_region", "velvet"))
+	target.defeated_npcs = Array(slot.get("defeated_npcs", [])).duplicate()
+	target.story = STORY_STATE.normalize(slot.get("story", {})).duplicate(true)
+
+func _chapter_for_defeated(defeated_npcs: Array) -> int:
+	var chapter := 0
+	for npc_id_value in defeated_npcs:
+		var index := int(String(npc_id_value).trim_prefix("n"))
+		if index < 0 or index >= 60:
+			continue
+		var content_index := index - 30 if index >= 30 else index
+		chapter = maxi(chapter, clampi(floori(float(content_index) / 5.0) + 1, 1, 6))
+	return chapter
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:

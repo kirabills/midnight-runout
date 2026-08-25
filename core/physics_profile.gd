@@ -5,7 +5,7 @@ extends Resource
 @export_range(0.1, 2.0) var ball_mass: float = 1.0
 @export_range(0.7, 1.0) var ball_restitution: float = 0.925
 @export_range(0.5, 1.0) var cushion_restitution: float = 0.79
-@export_range(20.0, 200.0) var cloth_deceleration: float = 66.0
+@export_range(20.0, 200.0) var cloth_deceleration: float = 72.0
 @export_range(20.0, 300.0) var sliding_deceleration: float = 128.0
 @export_range(0.1, 30.0) var rolling_transition_rate: float = 9.0
 @export_range(0.0, 5.0) var spin_decay: float = 0.72

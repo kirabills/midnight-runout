@@ -1,58 +1,89 @@
-# Auditoria narrativa — Modo História
+# Auditoria narrativa — A Última Tacada
 
-Data: 9 de agosto de 2026
+Data da reformulação: 23 de agosto de 2026
 
-## Escopo da pesquisa
+## Premissa final
 
-Foram triadas 173 páginas e resultados públicos em quatro lotes, ultrapassando a meta de 100 referências. A pesquisa cobriu narrativa interativa, diálogo de NPCs, ritmo episódico, mistério, histórias esportivas, progressão por oponentes e classificação indicativa. A contagem representa páginas/resultados analisados, não 173 domínios distintos.
+O Modo História acompanha a busca do protagonista por Miguel Valença, seu pai, desaparecido depois de ser responsabilizado pela fraude que destruiu a Liga Midnight. A investigação atravessa 60 adversários em seis distritos. Cada vitória conquista acesso a um novo depoimento, pista ou contradição; nenhuma missão paralela substitui a sinuca como ação dramática central.
 
-O material serviu apenas para extrair princípios abstratos de estrutura. Midnight Runout não copia personagens, nomes, cenas, falas, locais, sequências dramáticas ou mundos dessas obras.
+Miguel não é tratado como herói perfeito nem como vilão simples. As provas revelam decisões discutíveis, tentativas de proteger pessoas e participação parcial em acordos do circuito. O reencontro final permite que o jogador julgue essa ambiguidade a partir das próprias escolhas.
 
-## Referências representativas
+## Estrutura dos seis atos
 
-- GDC Vault — [Do (Say) The Right Thing: Choice Architecture, Player Expression, and Engagement in Dialogue Systems](https://www.gdcvault.com/play/1015758/Do-%28Say%29-The-Right-Thing)
-- GDC — [A Narrative Approach to Level Design](https://media.gdcvault.com/gdc2017/Presentations/Menzel_Narrative%20Approach%20Level%20Design.pdf)
-- Game Developer — [Worldbuilding with NPC dialogue: a beginner's guide](https://www.gamedeveloper.com/design/worldbuilding-with-npc-dialogue-a-beginner-s-guide)
-- Game Developer — [A narrative designer's approach to NPCs](https://www.gamedeveloper.com/design/a-narrative-designer-s-approach-to-npcs)
-- Game Developer — [Creating a mystery within a mystery in seven steps](https://www.gamedeveloper.com/design/storytelling-tips-creating-a-mystery-within-a-mystery-in-7-steps)
-- GameSpot — [Golf Story Review](https://www.gamespot.com/reviews/golf-story-review/1900-6416792/)
-- Game Informer — [Fight Night Champion: A Dramatic Finish In A Fight To The Top](https://www.gameinformer.com/games/fight_night_champion/b/xbox360/archive/2011/02/23/a-dramatic-finish-in-a-fight-to-the-top.aspx)
-- ESRB — [Ratings Guide](https://www.esrb.org/ratings-guide/)
-- Ministério da Justiça e Segurança Pública — [Classificação de jogos e aplicativos](https://www.gov.br/mj/pt-br/assuntos/seus-direitos/classificacao-1/paginas-classificacao-indicativa/jogos-e-apps)
-- Ministério da Justiça e Segurança Pública — [Guia Prático de Classificação Indicativa](https://www.gov.br/mj/pt-br/assuntos/seus-direitos/classificacao-1/guia-pratico/classind-guia-pratico-de-audiovisual-3o-ed.pdf)
-- Google Play — [Classificações de conteúdo de apps e jogos](https://support.google.com/googleplay/answer/6209544?hl=pt)
+| Ato | Distrito | Tema | Função narrativa |
+|---|---|---|---|
+| I | Bairro Veludo | Mistério | Estabelece o abandono, as apostas altas e as primeiras versões incompatíveis sobre Miguel. |
+| II | Distrito Cobalto | Submundo | Expõe partidas clandestinas, dívidas, intermediários e o custo de conseguir informação. |
+| III | Galeria Retrô | Poder | Mostra a manipulação do circuito profissional, da transmissão e das carreiras dos jogadores. |
+| IV | Terraço Aurora | Memória | Reconstrói a noite decisiva por depoimentos falhos e lembranças contraditórias. |
+| V | Cassino Meridian | Conspiração | Liga clubes, apostas, imóveis e testemunhas ameaçadas, revelando a participação ambígua de Miguel. |
+| VI | Circuito Eclipse | Confronto | Reúne provas e pessoas, traz Miguel de volta e transforma a última partida em decisão moral. |
 
-## Princípios adotados
+## Progressão obrigatória
 
-1. Cada partida precisa revelar informação nova ou mudar a interpretação de uma pista anterior.
-2. Cada NPC possui voz, interesse e relação próprios com o evento central; ele não existe apenas como marcador de dificuldade.
-3. O jogador responde de forma progressivamente mais segura ao longo dos atos, sem repetir as mesmas frases.
-4. Cada distrito resolve uma pergunta local e abre uma pergunta maior, mantendo impulso entre capítulos.
-5. A investigação é conduzida pela própria sinuca: modos, posições, horários, efeitos e trajetórias também funcionam como linguagem narrativa.
-6. Não há tarefas artificiais fora da mesa. A vitória é a ação dramática que conquista confiança e acesso à prova.
-7. As pistas principais aparecem antes das conclusões para que o mistério seja justo, evitando uma revelação final sem preparação.
+- Cada distrito contém exatamente dez NPCs.
+- O jogador precisa vencer o NPC atual para liberar o próximo; conversar ou perder não avança a campanha.
+- O próximo distrito só abre após as dez vitórias do distrito anterior.
+- A validação existe tanto na apresentação dos cards quanto no início da partida, impedindo atalhos por chamadas diretas da interface.
+- Os 60 IDs persistentes (`n00` a `n59`) foram preservados para manter saves existentes compatíveis.
+- Partida rápida, modos especiais e testes do editor não registram vitória na campanha.
 
-## História original
+## Modalidades sorteadas
 
-Sete anos depois do apagão que destruiu a Liga Midnight, o jogador recebe o taco de Noa Valente, mentor desaparecido e responsabilizado pela fraude, com a inscrição “NÃO CONFIE NO PLACAR”. Sessenta rivais guardam lembranças e provas da noite em que a transmissão foi forjada.
+Cada confronto sorteia sua modalidade somente quando a partida começa. O diálogo não anuncia estilo de jogo do NPC e não afirma que a mesa escolheu uma regra. A distribuição ponderada é:
 
-| Ato | Distrito | Transformação narrativa |
-|---|---|---|
-| I | Bairro Veludo | A memória coletiva prova que Noa deixou um pedido de ajuda. |
-| II | Distrito Cobalto | A energia não falhou; o placar foi alterado treze segundos depois. |
-| III | Galeria Retrô | A final exibida foi reencenada e Noa retirou uma testemunha da arena. |
-| IV | Terraço Aurora | A fraude fazia parte de uma campanha de ameaças contra clubes endividados. |
-| V | Cassino Meridian | Uma empresa de fachada usou o escândalo para tomar imóveis e controlar o circuito. |
-| VI | Circuito Eclipse | Testemunhas voltam à arena, Noa reaparece e Magnus precisa enfrentar publicamente as provas e o jogador. |
+| Modalidade | Chance |
+|---|---:|
+| Bola 8 | 25% |
+| Bola 9 | 20% |
+| Bola 10 | 15% |
+| Modo 61 | 25% |
+| Par ou Ímpar brasileiro | 15% |
 
-## Classificação indicativa
+A Bola 10 adapta aos controles atuais a ordem crescente da WPA e só permite vitória quando a 10 é a última bola. No Par ou Ímpar, as bolas 2–14 formam o grupo par, 3–15 o grupo ímpar e a bola 1 é o castigo final.
 
-A trama pode lidar com corrupção, coerção, perda de emprego, dívidas, desaparecimento, culpa e traição. Para manter a apresentação compatível com público adolescente, foram excluídos violência gráfica, tortura, drogas, conteúdo sexual, linguagem pesada e descrição de assassinato. A classificação final não é presumida: deve ser obtida pelo questionário IARC e pelas autoridades de cada território quando a versão comercial estiver fechada.
+## Escolhas e consequências
 
-## Controles implementados
+As decisões aparecem em pontos de virada e não exibem rótulos de “certo” ou “errado”. O estado persistente registra escolhas por NPC, relações de confiança, respeito, medo e hostilidade, pistas, itens, flags narrativas e finais já vistos. Consequências tardias alteram falas e a resolução, sem substituir a exigência de vencer na mesa.
 
-- O distrito seguinte só é desbloqueado quando os dez IDs de NPC do distrito anterior constam como derrotados no save.
-- Rivais dentro do distrito permanecem sequenciais, impedindo saltos na ordem das revelações.
-- Os três modos principais aparecem em todos os distritos e nunca se repetem consecutivamente.
-- Partida rápida e modos especiais não registram rival derrotado no Modo História.
-- A base contém 120 respostas autorais do jogador, duas para cada rival, além de introduções, histórias, desafios, vitórias e derrotas individuais.
+Pontos principais de escolha: entrada no circuito clandestino, destino de testemunhos e documentos, proteção de informantes, negociação com a conspiração, postura diante das provas contra Miguel e decisão final depois do reencontro.
+
+## Finais auditados
+
+| ID persistente | Resultado |
+|---|---|
+| `champion` | O Campeão — vence o circuito e assume publicamente o resultado. |
+| `truth` | A Verdade — prioriza a exposição completa do caso. |
+| `silence` | O Silêncio — protege pessoas, mesmo deixando parte da história oculta. |
+| `new_owner` | O Novo Dono — toma o controle do circuito sem aderir ao acordo da conspiração. |
+| `traitor` | O Traidor — aceita o acordo e usa a vitória para consolidá-lo. |
+| `sacrifice` | O Sacrifício — abre mão da própria reputação para preservar provas ou testemunhas. |
+| `last_shot` | A Última Tacada — final secreto obtido ao reunir todas as pistas e sustentar uma rota específica de proteção, infiltração e confronto honesto. |
+
+Todos os sete finais possuem condições determinísticas e foram cobertos por teste automatizado.
+
+## Auditoria dos 60 NPCs
+
+Cada registro possui nome único, apresentação visual compatível com seu retrato, papel narrativo, relação com outros personagens, pista individual, nível de segredo, contexto e objetivo da partida. Os 60 nomes e IDs são únicos. A revisão dos quatro atlas de retratos corrigiu nomes e flexões que não combinavam com a apresentação visual, sem trocar nenhum ID e sem invalidar progresso salvo.
+
+As falas antigas que tratavam Miguel como mentor foram reescritas para a relação pai–filho. Também foram removidas referências residuais ao enredo anterior, e os pronomes dos personagens revisados foram conferidos nas falas centrais.
+
+## Persistência e compatibilidade
+
+O save foi migrado para a versão 8. Existem três slots independentes para o Modo História. A campanha existente é migrada automaticamente para o slot 1, sem perder NPCs derrotados, escolhas ou pistas. Moedas, tacos, estatísticas e configurações continuam compartilhados. Cada slot guarda região, vitórias, escolhas, relações e final próprios. “Nova campanha” afeta somente o slot ativo.
+
+## Interface e Android
+
+O botão principal agora se chama “Modo História” e abre a tela de saves, oferecendo continuar a campanha ativa, carregar outro slot ou começar em um espaço vazio. As opções usam botões com altura mínima de 58 px e rolagem por toque. O sistema é orientado a eventos: não acrescenta buscas recorrentes na árvore nem processamento narrativo por frame. As verificações de desbloqueio percorrem apenas os dez NPCs do distrito exibido.
+
+## Validação
+
+O teste dedicado verifica 60 NPCs, seis distritos, dez adversários por distrito, IDs e nomes únicos, relações válidas, bloqueio sequencial obrigatório, rota completa sem softlock, serialização das escolhas e acesso aos sete finais. A interface de escolhas também foi capturada e inspecionada em execução real do projeto.
+
+Comando de teste dedicado:
+
+```powershell
+& 'C:\Users\Alexandre-PC\Desktop\Godot_v4.7.1-stable_win64.exe' --headless --path . --script res://tests/run_story_campaign_tests.gd
+```
+
+Não é necessário exportar o projeto para executar esta validação.

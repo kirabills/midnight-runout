@@ -279,11 +279,11 @@ func _break_candidate(cue: Dictionary, table: Dictionary) -> AIShotCandidate:
 			candidate.target_number = number
 			candidate.object_number = number
 			candidate.direction = Vector2(cue.position).direction_to(Vector2(target.position))
-	# A força anterior (0,84) deixava de levar quatro bolas às tabelas na maior
-	# parte dos racks. A calibração com a física autoritativa mostrou 100% de
-	# saídas legais em todos os seis níveis a partir de 0,90. A pequena margem
-	# preserva a legalidade mesmo depois do erro de execução de cada dificuldade.
-	candidate.power = 0.92
+	# Com as bolas tangentes no rack, força máxima preserva a regra das quatro
+	# tabelas nos seis níveis sem criar um impulso especial que
+	# se comportaria diferente da tacada do jogador.
+	candidate.power = 1.0
+	candidate.validated_power_floor = 1.0
 	candidate.success_probability = 0.9
 	candidate.offensive_score = 720.0
 	candidate.total_score = 950.0

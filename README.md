@@ -12,7 +12,7 @@ Midnight Runout é um jogo original de sinuca para Android e PC, feito em Godot 
 - Áudio com gravações reais licenciadas: tacada captada em Zoom H5, sem camada de rolagem sintetizada ou alteração de pitch; colisões/borracha e caçapa mantêm amostras próprias.
 - Regras modulares de Bola 8: lisas/listradas, aviso animado e grupo persistente após a primeira bola válida, faltas, bola 8 e troca de turno.
 - Cada nova partida sorteia quem abre; o vencedor posiciona livremente a branca antes da primeira tacada.
-- Versus online em Bola 8 por código de sala: relay WebSocket gratuito, host autoritativo, snapshots da mesa, bola na mão e desconexão sincronizadas, sem IP ou abertura de porta no roteador.
+- Versus online em Bola 8 com EOS: matchmaking público, sala por código, host autoritativo, snapshots compactos, reconexão e transporte P2P nativo, sem IP ou abertura de porta no roteador.
 - IA offline modular com ghost ball, simulação física leve, posição da branca, tabelas, combinações, saídas, defesas, seis dificuldades e sete personalidades.
 - Modo História em seis distritos, 60 NPCs, três regras de sinuca alternadas, conversas autorais e desbloqueio somente após vencer todos os rivais do distrito.
 - Loja com 65 tacos equipáveis; o mesmo recorte dos atlas aparece na oficina e sobre a mesa.
@@ -41,6 +41,6 @@ godot --headless --path . --script res://tests/run_tests.gd
 godot --headless --path . --editor --quit
 ```
 
-O smoke test de rede real em [`tests/run_online_relay_smoke.gd`](tests/run_online_relay_smoke.gd) cria anfitrião e convidado, conecta ambos ao relay publicado e valida snapshot e tacada.
+O smoke local em [`tests/run_network_smoke.gd`](tests/run_network_smoke.gd) valida o protocolo compacto. O teste em [`tests/run_online_relay_smoke.gd`](tests/run_online_relay_smoke.gd) cria e remove um lobby EOS real quando as credenciais estão configuradas.
 
-Veja [docs/ANDROID_BUILD.md](docs/ANDROID_BUILD.md) para APK/AAB e assinatura, [docs/MULTIPLAYER_DIRETO.md](docs/MULTIPLAYER_DIRETO.md) para conexão entre aparelhos, [docs/AI.md](docs/AI.md) para a nova IA e [docs/MONETIZACAO_ANDROID.md](docs/MONETIZACAO_ANDROID.md) para ativar compras e anúncios reais.
+Veja [docs/ANDROID_BUILD.md](docs/ANDROID_BUILD.md) para AAB e assinatura, [docs/MULTIPLAYER_ONLINE.md](docs/MULTIPLAYER_ONLINE.md) para EOS e conexão entre aparelhos, [docs/AI.md](docs/AI.md) para a IA e [docs/MONETIZACAO_ANDROID.md](docs/MONETIZACAO_ANDROID.md) para compras e anúncios reais.

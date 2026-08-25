@@ -1,32 +1,104 @@
-# Versus online
+# Multiplayer online com Epic Online Services
 
-O Versus Online usa salas de seis caracteres sobre WebSocket seguro. O primeiro
-jogador cria a sala e envia somente o código ao convidado. Ambos os aparelhos
-abrem uma conexão de saída para o relay; não há IP para digitar, UPnP, CGNAT ou
-porta UDP no roteador.
+O Versus Online usa Epic Online Services (EOS) para autenticação por aparelho,
+descoberta, lobbies públicos e transporte P2P nativo. O modo local,
+campanha e menus continuam funcionando sem internet ou credenciais EOS.
 
-## Fluxo
+## Arquitetura
 
-1. No primeiro aparelho, abra `VERSUS ONLINE` e toque em `CRIAR SALA`.
-2. Envie o código exibido ao segundo jogador.
-3. No segundo aparelho, informe o código e toque em `CONECTAR`.
-4. A partida começa quando o servidor confirma os dois jogadores.
+```text
+EOSManager (inicialização + Connect Device ID)
+    ↓
+EOSLobbyManager (busca, lobby, P2P e reconexão)
+    ↓
+MultiplayerManager (protocolo, sequência, validação e estado da partida)
+    ↓
+PoolSimulation (física e regras autoritativas já existentes)
+```
 
-## Autoridade e desempenho
+`PoolStateCodec` transforma o estado visual da mesa em um pacote binário
+compacto. O limite rígido do pacote EOS P2P é 1.170 bytes; um rack completo permanece
+abaixo dele sem fragmentação, Base64 ou criação de objetos por frame.
 
-O aparelho anfitrião executa física e regras. O convidado envia apenas tacadas e
-posições confirmadas da bola branca. Snapshots autoritativos são enviados a 20 Hz
-somente enquanto as bolas se movem; estados parados são sincronizados por evento.
-Isso elimina tráfego e atualizações contínuas enquanto alguém está mirando.
+## Configuração do Developer Portal
 
-O relay em `server/cloudflare-relay` é um Cloudflare Worker com Durable Object por
-código de sala. Ele não executa física, não persiste partidas e aceita no máximo
-um anfitrião e um convidado.
+Crie Product, Sandbox e Deployment no Epic Games Developer Portal. O client
+policy usado pelo jogo deve ser do tipo `Peer2Peer` e permitir `Connect` e
+`Lobbies`. Para o
+login móvel sem tela externa, habilite Device ID no produto/deployment.
 
-## Segurança e limites
+Preencha no `project.godot`:
 
-- O relay só permite `state` do anfitrião e `shot`/`placement` do convidado.
-- A simulação autoritativa valida força, efeito, turno e posição da branca.
-- Objetos GDScript não são desserializados da rede.
-- Pacotes acima de 256 KiB são rejeitados.
-- Power-ups e recompensas de moedas permanecem desativados no versus.
+```ini
+[eos]
+product_name="Midnight Runout"
+product_version="1.0.0"
+product_id="..."
+sandbox_id="..."
+deployment_id="..."
+client_id="..."
+client_secret="..."
+```
+
+Em desenvolvimento, os valores vazios também podem vir das variáveis
+`EOS_PRODUCT_ID`, `EOS_SANDBOX_ID`, `EOS_DEPLOYMENT_ID`, `EOS_CLIENT_ID`,
+`EOS_CLIENT_SECRET` e, opcionalmente, `EOS_ENCRYPTION_KEY`. Nunca registre esses
+valores em logs.
+
+## Fluxos disponíveis
+
+- `PROCURAR PARTIDA PÚBLICA`: busca lobby `waiting`, com protocolo compatível e
+  vaga. Se nenhum existir, cria uma sala pública.
+- `CRIAR SALA`: cria lobby público e mostra código de seis caracteres.
+- `CONECTAR`: busca uma sala ainda não iniciada pelo código.
+- A estrutura do `EOSLobbyManager.create_lobby(..., public_lobby)` já separa
+  permissão pública e privada para convites/códigos futuros.
+
+Ao entrar o segundo membro, o lobby muda de `waiting` para `playing`; assim uma
+partida iniciada não aparece no matchmaking.
+
+## Autoridade, sincronização e segurança
+
+O anfitrião continua sendo a única autoridade sobre física, regras, turnos e
+resultado. O convidado envia somente pedidos de tacada e posição confirmada da
+bola branca. Força, efeito, turno, estado da partida e posição são validados
+novamente pela simulação autoritativa.
+
+- tacadas e movimento visual do taco são eventos com ID/ordem;
+- snapshots compactos são enviados a 10 Hz somente com bolas em movimento;
+- estados parados, início/fim de tacada e mudanças de turno são enviados por
+  evento;
+- snapshots atrasados são descartados por sequência;
+- hash e ACK detectam corrupção/divergência e provocam reenvio autoritativo;
+- ping é medido a cada três segundos, sem polling agressivo;
+- o cliente remoto interpola correções visuais e não executa uma segunda física
+  potencialmente diferente entre Android e desktop.
+
+O resultado nunca é aceito como uma mensagem `eu ganhei`: ele existe apenas no
+snapshot produzido depois de a simulação do anfitrião avaliar a tacada.
+
+## Reconexão e saída
+
+Uma ausência temporária abre uma janela de 20 segundos. Durante esse período a
+UI informa `RECONECTANDO`, o lobby permanece reservado e, ao retorno, o último
+snapshot autoritativo é solicitado/reenviado. Após o prazo a partida é encerrada
+e o lobby é liberado. A autoridade física não migra: se o anfitrião sair de vez,
+a partida termina em vez de produzir dois resultados divergentes.
+
+## Android
+
+O export usa somente `arm64-v8a`, internet, estado da rede e Wi-Fi. O template
+Gradle precisa incluir o AAR do EOS e inicializar `EOSSDK` na Activity; o script
+`tools/configure_eos_android.ps1` reaplica essa configuração após a reinstalação
+do template Android.
+
+## Testes
+
+```powershell
+godot --headless --path . --script tests/run_network_smoke.gd
+godot --headless --path . --script tests/run_online_relay_smoke.gd
+```
+
+O primeiro teste é totalmente local e verifica codec, hash, sequência, 16 bolas
+e limite P2P. O segundo cria e remove um lobby real; sem credenciais configuradas
+ele informa `SKIP` sem impedir os testes offline.

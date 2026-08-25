@@ -1,5 +1,7 @@
 extends Control
 
+const STORY_STATE := preload("res://data/story_state.gd")
+
 var PoolSimulationScene: Script:
 	get:
 		if not _resources_cache.has("pool"):
@@ -72,6 +74,8 @@ const MATCH_DIFFICULTIES := [
 ]
 const SPECIAL_MODES := [
 	{"id": &"nine_ball", "name": "BOLA 9 WPA", "subtitle": "Ordem e estratégia", "description": "Acerte primeiro a menor bola ativa. Uma combinação legal que encaçape a 9 vence; três faltas consecutivas perdem a partida.", "reward": 110},
+	{"id": &"ten_ball", "name": "BOLA 10", "subtitle": "Ordem até a última", "description": "Acerte primeiro a menor bola ativa. A bola 10 volta se cair antes da hora e só vence quando for a última da mesa.", "reward": 125},
+	{"id": &"odd_even", "name": "PAR OU ÍMPAR", "subtitle": "Regra brasileira • bola 1 castigo", "description": "A primeira bola define pares ou ímpares. Limpe seu grupo e, em uma tacada separada, encaçape a bola 1 para vencer.", "reward": 120},
 	{"id": &"mode_61", "name": "MODO 61", "subtitle": "Some o valor das bolas", "description": "Cada bola vale seu número. Branca transfere pontos ao rival; sem bola numérica, sai a maior da mesa.", "reward": 140},
 	{"id": &"time_attack", "name": "TIME ATTACK", "subtitle": "75 segundos", "description": "Duelo por pontos com 75 segundos no seu relógio. Cada bola legal vale 100; vence a maior pontuação.", "reward": 130},
 	{"id": &"precision", "name": "DESAFIO DE PRECISÃO", "subtitle": "4 alvos • 6 tacadas", "description": "Corrida contra o rival: seja o primeiro a encaçapar quatro alvos, com no máximo seis tacadas.", "reward": 100},
@@ -152,14 +156,18 @@ func _ready() -> void:
 		MonetizationService.purchase_pending.connect(_on_monetization_message)
 		MonetizationService.reward_completed.connect(_on_reward_completed)
 		MonetizationService.store_updated.connect(_on_store_updated)
-	if not LanMultiplayer.status_changed.is_connected(_on_lan_status_changed):
-		LanMultiplayer.status_changed.connect(_on_lan_status_changed)
-		LanMultiplayer.room_created.connect(_on_online_room_created)
-		LanMultiplayer.match_started.connect(_on_lan_match_started)
-		LanMultiplayer.opponent_disconnected.connect(_on_lan_opponent_disconnected)
-		LanMultiplayer.state_received.connect(_on_lan_state_received)
-		LanMultiplayer.remote_shot_received.connect(_on_lan_remote_shot)
-		LanMultiplayer.remote_cue_placement_received.connect(_on_lan_remote_cue_placement)
+	if not MultiplayerManager.status_changed.is_connected(_on_lan_status_changed):
+		MultiplayerManager.status_changed.connect(_on_lan_status_changed)
+		MultiplayerManager.room_created.connect(_on_online_room_created)
+		MultiplayerManager.match_started.connect(_on_lan_match_started)
+		MultiplayerManager.opponent_disconnected.connect(_on_lan_opponent_disconnected)
+		MultiplayerManager.connection_recovering.connect(_on_online_connection_recovering)
+		MultiplayerManager.connection_recovered.connect(_on_online_connection_recovered)
+		MultiplayerManager.state_received.connect(_on_lan_state_received)
+		MultiplayerManager.remote_shot_received.connect(_on_lan_remote_shot)
+		MultiplayerManager.authoritative_shot_received.connect(_on_authoritative_shot_received)
+		MultiplayerManager.remote_cue_placement_received.connect(_on_lan_remote_cue_placement)
+		MultiplayerManager.remote_cue_pose_received.connect(_on_remote_cue_pose_received)
 	TranslationServer.set_locale(String(SaveService.data.settings.language))
 	var launch_args := OS.get_cmdline_args() + OS.get_cmdline_user_args()
 	if launch_args.has("visual-test-menu") or launch_args.has("--visual-test-menu"):
@@ -292,6 +300,10 @@ func _ready() -> void:
 		show_regions()
 		await _capture_visual_if_requested(launch_args)
 		return
+	if launch_args.has("visual-test-story-slots") or launch_args.has("--visual-test-story-slots"):
+		show_story_entry()
+		await _capture_visual_if_requested(launch_args)
+		return
 	if launch_args.has("visual-test-shop") or launch_args.has("--visual-test-shop"):
 		show_shop()
 		await _capture_visual_if_requested(launch_args)
@@ -308,6 +320,12 @@ func _ready() -> void:
 		show_region_story(GameContent.REGIONS[0])
 		_show_npc_dialogue(GameContent.REGIONS[0], GameContent.npc("n00"))
 		await get_tree().create_timer(1.6).timeout
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-story-choice") or launch_args.has("--visual-test-story-choice"):
+		show_regions()
+		var choice_npc := GameContent.npc("n09")
+		_show_story_choice(GameContent.REGIONS[1], choice_npc, choice_npc.choice)
 		await _capture_visual_if_requested(launch_args)
 		return
 	if launch_args.has("pc-input-smoke") or launch_args.has("--pc-input-smoke"):
@@ -1105,7 +1123,7 @@ func show_main_menu() -> void:
 	var hero_title := _label("CONQUISTE A CIDADE,\nUMA MESA POR VEZ.", 38, COLOR_TEXT)
 	hero_title.add_theme_constant_override("line_spacing", 2)
 	hero_box.add_child(hero_title)
-	var hero_copy := _label("Seis distritos. Sessenta rivais. Uma final apagada — e cada vitória devolve uma parte da verdade.", 15, COLOR_MUTED)
+	var hero_copy := _label("A ÚLTIMA TACADA • Seis distritos, sessenta rivais e a verdade sobre Miguel Valença — construída pelas suas escolhas.", 15, COLOR_MUTED)
 	hero_copy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hero_box.add_child(hero_copy)
 	var cue_stage := _panel()
@@ -1128,7 +1146,7 @@ func show_main_menu() -> void:
 	var district_progress := GameContent.region_progress(current_region, SaveService.data.defeated_npcs)
 	progress_header.add_child(_label("%d / 10 RIVAIS" % district_progress, 13, COLOR_GOLD))
 	hero_box.add_child(_stat_bar("", float(district_progress) / 10.0))
-	var continue_button := _button("CONTINUAR HISTÓRIA  →", show_regions, true)
+	var continue_button := _button("MODO HISTÓRIA  →", show_story_entry, true)
 	continue_button.custom_minimum_size.y = 60
 	hero_box.add_child(continue_button)
 	var content := VBoxContainer.new()
@@ -1144,13 +1162,13 @@ func show_main_menu() -> void:
 	var practice := _button("PRÁTICA LIVRE  ›\nMira, força, efeito e controle", func() -> void: _start_region_match(current_region, true), false)
 	practice.custom_minimum_size.y = 98
 	content.add_child(practice)
-	var modes := _button("MODOS ESPECIAIS  ›\nModo 61, Bola 9, Time Attack e mais", show_modes, false)
+	var modes := _button("MODOS ESPECIAIS  ›\nBola 9, Bola 10, Par ou Ímpar, 61 e mais", show_modes, false)
 	modes.custom_minimum_size.y = 98
 	content.add_child(modes)
 	var tournament := _button("TORNEIO  ›\nGrupos, mata-mata e final", show_tournament, true)
 	tournament.custom_minimum_size.y = 98
 	content.add_child(tournament)
-	var lan_versus := _button("VERSUS ONLINE  ›\nCrie uma sala e convide por código", show_lan_lobby, true)
+	var lan_versus := _button("VERSUS ONLINE  ›\nMatchmaking público e salas EOS", show_lan_lobby, true)
 	lan_versus.custom_minimum_size.y = 98
 	content.add_child(lan_versus)
 	var bottom := HBoxContainer.new()
@@ -1166,7 +1184,7 @@ func show_main_menu() -> void:
 func _start_mode(mode: StringName) -> void:
 	story_match_active = false
 	current_mode = mode
-	_selected_difficulty_active = mode in [&"nine_ball", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade"]
+	_selected_difficulty_active = mode in [&"nine_ball", &"ten_ball", &"odd_even", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade"]
 	show_match()
 
 func _start_special_mode(mode: StringName) -> void:
@@ -1180,8 +1198,8 @@ func _start_special_mode(mode: StringName) -> void:
 func show_lan_lobby() -> void:
 	screen = &"lan_lobby"
 	_clear_screen()
-	if LanMultiplayer.active:
-		LanMultiplayer.disconnect_session()
+	if MultiplayerManager.active:
+		MultiplayerManager.disconnect_session()
 	var root_box := VBoxContainer.new()
 	root_box.add_theme_constant_override("separation", 16)
 	safe_root.add_child(root_box)
@@ -1196,7 +1214,10 @@ func show_lan_lobby() -> void:
 	var top_spacer := Control.new()
 	top_spacer.custom_minimum_size.x = 130
 	top.add_child(top_spacer)
-	root_box.add_child(_label("Crie uma sala gratuita e envie o código ao outro jogador. Sem IP e sem abrir portas no roteador.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	root_box.add_child(_label("Encontre um jogador automaticamente ou use uma sala por código no Epic Online Services.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	var matchmaking_button := _button("PROCURAR PARTIDA PÚBLICA", _matchmake_online_game, true)
+	matchmaking_button.custom_minimum_size.y = 68
+	root_box.add_child(matchmaking_button)
 	var columns: BoxContainer
 	if _is_compact_layout():
 		columns = VBoxContainer.new()
@@ -1212,7 +1233,7 @@ func show_lan_lobby() -> void:
 	host_box.add_theme_constant_override("separation", 14)
 	host_panel.add_child(host_box)
 	host_box.add_child(_label("CRIAR PARTIDA", 26, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
-	host_box.add_child(_label("Você joga como Jogador 1. A sala funciona também em redes móveis e CGNAT.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	host_box.add_child(_label("Você joga como anfitrião autoritativo. A sala fica pública até outro jogador entrar.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 	host_box.add_child(_label("CÓDIGO DA SALA", 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	_lan_room_code_label = _label("— — — — — —", 29, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	host_box.add_child(_lan_room_code_label)
@@ -1265,25 +1286,28 @@ func show_lan_lobby() -> void:
 	join_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	join_box.add_child(join_spacer)
 	join_box.add_child(_button("CONECTAR", _join_lan_game, true))
-	_lan_status_label = _label("Pronto para criar ou entrar em uma sala.", 16, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	_lan_status_label = _label("Pronto para autenticar e procurar jogadores no EOS.", 16, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 	root_box.add_child(_lan_status_label)
-	root_box.add_child(_label("Os celulares fazem somente conexão de saída com o servidor; nenhuma porta do roteador precisa ser aberta.", 12, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	root_box.add_child(_label("Lobby e transporte usam EOS; nenhuma porta do roteador precisa ser aberta.", 12, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 
 func _leave_lan_lobby() -> void:
-	LanMultiplayer.disconnect_session()
+	MultiplayerManager.disconnect_session()
 	show_main_menu()
 
 func _host_online_game() -> void:
-	LanMultiplayer.create_room()
+	MultiplayerManager.create_room()
+
+func _matchmake_online_game() -> void:
+	MultiplayerManager.find_match()
 
 func _join_lan_game() -> void:
 	if _lan_address_input != null:
-		_lan_address_text = OnlineMultiplayerService.normalize_room_code(_lan_address_input.text)
+		_lan_address_text = MultiplayerManager.normalize_room_code(_lan_address_input.text)
 		_lan_address_input.text = _lan_address_text
-		LanMultiplayer.join_room(_lan_address_text)
+		MultiplayerManager.join_room(_lan_address_text)
 
 func _on_lan_address_text_changed(value: String) -> void:
-	_lan_address_text = OnlineMultiplayerService.normalize_room_code(value)
+	_lan_address_text = MultiplayerManager.normalize_room_code(value)
 	if _lan_address_input != null and is_instance_valid(_lan_address_input):
 		if _lan_address_input.text != _lan_address_text:
 			_lan_address_input.text = _lan_address_text
@@ -1330,7 +1354,7 @@ func _on_lan_match_started(player: int) -> void:
 	_selected_difficulty_active = false
 	current_region = GameContent.region(String(SaveService.data.selected_region))
 	current_npc = GameContent.npcs_for_region(String(current_region.id))[0]
-	LanMultiplayer.local_player = player
+	MultiplayerManager.local_player = player
 	show_match()
 
 func _on_lan_state_received(state: Dictionary) -> void:
@@ -1339,11 +1363,31 @@ func _on_lan_state_received(state: Dictionary) -> void:
 
 func _on_lan_remote_shot(angle: float, power: float, spin: Vector2, cue_id: String) -> void:
 	if current_mode == &"lan_versus" and game != null:
-		game.perform_remote_shot(angle, power, spin, GameContent.cue(cue_id))
+		if not game.perform_remote_shot(angle, power, spin, GameContent.cue(cue_id)):
+			MultiplayerManager.reject_remote_action()
 
 func _on_lan_remote_cue_placement(requested_position: Vector2) -> void:
 	if current_mode == &"lan_versus" and game != null:
-		game.perform_remote_cue_placement(requested_position)
+		if not game.perform_remote_cue_placement(requested_position):
+			MultiplayerManager.reject_remote_action()
+
+func _on_remote_cue_pose_received(angle: float, power: float, spin: Vector2, phase: int) -> void:
+	if current_mode == &"lan_versus" and game != null:
+		game.perform_remote_cue_pose(angle, power, spin, phase)
+
+func _on_authoritative_shot_received(angle: float, power: float, spin: Vector2, cue_id: String) -> void:
+	if current_mode == &"lan_versus" and game != null:
+		game.perform_authoritative_shot_event(angle, power, spin, cue_id)
+
+func _on_online_connection_recovering(seconds_remaining: int) -> void:
+	if current_mode == &"lan_versus" and status_label != null and is_instance_valid(status_label):
+		status_label.text = "RECONECTANDO • %ds" % seconds_remaining
+		status_label.modulate = COLOR_GOLD
+
+func _on_online_connection_recovered() -> void:
+	if current_mode == &"lan_versus" and status_label != null and is_instance_valid(status_label):
+		status_label.text = "CONEXÃO RESTAURADA • estado sincronizado"
+		status_label.modulate = COLOR_CYAN
 
 func _on_lan_opponent_disconnected() -> void:
 	if screen != &"match" or current_mode != &"lan_versus" or modal != null:
@@ -1371,8 +1415,8 @@ func show_modes() -> void:
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
 	top.add_child(_currency_chip())
-	root_box.add_child(_label("Seis desafios jogáveis, cada um com mesa, objetivo e condição de vitória próprios.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-	root_box.add_child(_difficulty_selector_panel("DIFICULDADE DO RIVAL", "Vale para os seis modos abaixo, todos disputados contra a IA."))
+	root_box.add_child(_label("Oito desafios jogáveis, cada um com mesa, objetivo e condição de vitória próprios.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	root_box.add_child(_difficulty_selector_panel("DIFICULDADE DO RIVAL", "Vale para os oito modos abaixo, todos disputados contra a IA."))
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_child(scroll)
@@ -1892,18 +1936,100 @@ func _start_region_match(region_data: Dictionary, practice: bool) -> void:
 func _start_npc_match(region_data: Dictionary, npc_data: Dictionary) -> void:
 	if not _is_story_region_unlocked(region_data):
 		return
+	if not _editor_story_unlock_all and not GameContent.is_npc_unlocked(npc_data, SaveService.data.defeated_npcs):
+		return
 	if not _editor_story_unlock_all and int(region_data.entry) > 0 and not SaveService.spend_coins(int(region_data.entry)):
 		show_not_enough_coins()
 		return
 	current_region = region_data
-	current_npc = npc_data
+	current_npc = npc_data.duplicate(true)
 	story_match_active = true
-	current_mode = StringName(npc_data.get("match_mode", &"eight_ball"))
+	current_mode = StoryContent.random_story_mode()
+	current_npc.match_mode = current_mode
+	current_npc.mode_label = StoryContent.mode_label(current_mode)
 	_selected_difficulty_active = false
 	if not _editor_story_unlock_all:
 		SaveService.data.selected_region = String(region_data.id)
 		SaveService.save_now()
 	show_match()
+
+func show_story_entry() -> void:
+	screen = &"story_entry"
+	_clear_screen()
+	var root_box := VBoxContainer.new()
+	root_box.add_theme_constant_override("separation", 14)
+	safe_root.add_child(root_box)
+	var top := HBoxContainer.new()
+	root_box.add_child(top)
+	var back := _button("‹  MENU", show_main_menu, false, 130)
+	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	top.add_child(back)
+	var heading := _label("MODO HISTÓRIA • A ÚLTIMA TACADA", 28, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(heading)
+	top.add_child(_currency_chip())
+	var introduction := _label("Continue a investigação atual ou carregue outro save. Moedas, tacos e ajustes continuam compartilhados; cada slot guarda sua própria história.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	introduction.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root_box.add_child(introduction)
+
+	var summaries := SaveService.story_slot_summaries()
+	var active_index := SaveService.active_story_slot_index()
+	var active_summary: Dictionary = summaries[active_index]
+	var active_region := GameContent.region(String(active_summary.region_id))
+	var continue_text := "CONTINUAR HISTÓRIA  →\nSLOT %d • %s • %d/60 VITÓRIAS" % [active_index + 1, String(active_region.name).to_upper(), int(active_summary.defeated)]
+	if not String(active_summary.ending).is_empty():
+		continue_text = "REVER A ÚLTIMA TACADA  →\nSLOT %d • CAMPANHA CONCLUÍDA" % (active_index + 1)
+	var continue_button := _button(continue_text, _continue_active_story_slot, true)
+	continue_button.custom_minimum_size.y = 86
+	root_box.add_child(continue_button)
+	root_box.add_child(_label("CARREGAR SAVE", 22, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var scroll: ScrollContainer = TouchScrollContainerScene.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_box.add_child(scroll)
+	var slots_grid := GridContainer.new()
+	slots_grid.columns = 1 if _is_compact_layout() else 3
+	slots_grid.add_theme_constant_override("h_separation", 14)
+	slots_grid.add_theme_constant_override("v_separation", 14)
+	scroll.add_child(slots_grid)
+	for summary_value in summaries:
+		var summary: Dictionary = summary_value
+		var card := _panel()
+		card.custom_minimum_size = Vector2(0 if _is_compact_layout() else 345, 250)
+		slots_grid.add_child(card)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 10)
+		card.add_child(box)
+		box.add_child(_label("SLOT %d%s" % [int(summary.index) + 1, " • ATIVO" if bool(summary.active) else ""], 22, COLOR_CYAN if bool(summary.active) else COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+		if bool(summary.occupied):
+			var region_data := GameContent.region(String(summary.region_id))
+			box.add_child(_label(String(region_data.name).to_upper(), 16, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+			box.add_child(_label("%d/60 VITÓRIAS • CAPÍTULO %d/6" % [int(summary.defeated), maxi(1, int(summary.chapter))], 15, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+			var ending_id := String(summary.ending)
+			var state_text := "INVESTIGAÇÃO EM ANDAMENTO" if ending_id.is_empty() else "FINAL • %s" % String(STORY_STATE.ending_definition(ending_id).get("title", ending_id)).to_upper()
+			box.add_child(_label(state_text, 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+			box.add_child(_button("CONTINUAR ESTE SAVE" if bool(summary.active) else "CARREGAR SAVE", Callable(self, "_load_story_slot").bind(int(summary.index)), bool(summary.active)))
+		else:
+			box.add_child(_label("ESPAÇO VAZIO", 17, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+			box.add_child(_label("Comece uma nova investigação sem apagar os outros slots.", 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+			box.add_child(_button("INICIAR NOVO SAVE", Callable(self, "_create_story_slot").bind(int(summary.index)), true))
+
+func _continue_active_story_slot() -> void:
+	if not String(SaveService.story_state().get("ending", "")).is_empty():
+		show_story_ending()
+		return
+	show_regions()
+
+func _load_story_slot(index: int) -> void:
+	if SaveService.load_story_slot(index):
+		current_region = GameContent.region(String(SaveService.data.selected_region))
+		current_npc = GameContent.npcs_for_region(String(current_region.id))[0]
+		_continue_active_story_slot()
+
+func _create_story_slot(index: int) -> void:
+	if SaveService.create_story_slot(index):
+		current_region = GameContent.REGIONS[0]
+		current_npc = GameContent.npcs_for_region(String(current_region.id))[0]
+		show_regions()
 
 func show_regions() -> void:
 	screen = &"regions"
@@ -1913,13 +2039,15 @@ func show_regions() -> void:
 	safe_root.add_child(root_box)
 	var top := HBoxContainer.new()
 	root_box.add_child(top)
-	var story_back := _button("‹  MENU", show_main_menu, false, 130)
+	var story_back := _button("‹  SAVES", show_story_entry, false, 130)
 	story_back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	top.add_child(story_back)
-	var heading := _label("MODO HISTÓRIA • LIGA MIDNIGHT", 28, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	var heading := _label("MODO HISTÓRIA • A ÚLTIMA TACADA", 28, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
 	top.add_child(_currency_chip())
+	var story_state := SaveService.story_state()
+	root_box.add_child(_label("INVESTIGAÇÃO  •  %d/60 PISTAS  •  CAPÍTULO %d/6" % [story_state.clues_found.size(), maxi(1, int(story_state.chapter))], 13, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_child(scroll)
@@ -1990,8 +2118,7 @@ func show_region_story(region_data: Dictionary) -> void:
 	scroll.add_child(roster)
 	var region_npcs := GameContent.npcs_for_region(String(region_data.id))
 	for npc_data in region_npcs:
-		var npc_index: int = int(npc_data.rank) - 1
-		var previous_defeated: bool = _editor_story_unlock_all or npc_index == 0 or bool(SaveService.data.defeated_npcs.has(String(region_npcs[npc_index - 1].id)))
+		var previous_defeated: bool = _editor_story_unlock_all or GameContent.is_npc_unlocked(npc_data, SaveService.data.defeated_npcs)
 		var defeated: bool = SaveService.data.defeated_npcs.has(String(npc_data.id))
 		var card := _panel()
 		card.custom_minimum_size = Vector2(240, 500)
@@ -2000,9 +2127,10 @@ func show_region_story(region_data: Dictionary) -> void:
 		box.add_theme_constant_override("separation", 7)
 		card.add_child(box)
 		box.add_child(_portrait(int(npc_data.portrait), Vector2(190, 165)))
-		box.add_child(_label("RIVAL %d • %s" % [int(npc_data.rank), String(npc_data.mode_label)], 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_label("RIVAL %d • MODALIDADE SORTEADA AO JOGAR" % int(npc_data.rank), 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_label(String(npc_data.match_context), 10, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 		box.add_child(_label(String(npc_data.name), 20, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
-		box.add_child(_label(String(npc_data.personality).to_upper(), 11, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_label(String(npc_data.role).to_upper(), 11, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
 		var dialogue := _label("“%s”" % String(npc_data.intro), 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 		dialogue.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		dialogue.custom_minimum_size.y = 95
@@ -2023,7 +2151,7 @@ func _show_npc_dialogue(region_data: Dictionary, npc_data: Dictionary) -> void:
 		return
 	_dialogue_region = region_data
 	_dialogue_npc = npc_data
-	_dialogue_lines = npc_data.conversation
+	_dialogue_lines = StoryContent.conversation_for(npc_data, SaveService.story_state())
 	_dialogue_index = 0
 	var dialog_panel := _modal_panel(Vector2(920, 500))
 	var layout := HBoxContainer.new()
@@ -2036,9 +2164,9 @@ func _show_npc_dialogue(region_data: Dictionary, npc_data: Dictionary) -> void:
 	_dialogue_portrait = _portrait(int(npc_data.portrait), Vector2(265, 315))
 	identity.add_child(_dialogue_portrait)
 	identity.add_child(_label(String(npc_data.name), 26, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
-	identity.add_child(_label(String(npc_data.personality).to_upper(), 12, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	identity.add_child(_label(String(npc_data.role).to_upper(), 12, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
 	var dialogue_reward := EconomyBalance.rematch_reward(int(npc_data.reward)) if SaveService.data.defeated_npcs.has(String(npc_data.id)) else int(npc_data.reward)
-	identity.add_child(_label("RIVAL %d • %s • PRÊMIO %d" % [int(npc_data.rank), String(npc_data.mode_label), dialogue_reward], 13, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	identity.add_child(_label("RIVAL %d • PRÊMIO %d" % [int(npc_data.rank), dialogue_reward], 13, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	var conversation := VBoxContainer.new()
 	conversation.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	conversation.add_theme_constant_override("separation", 14)
@@ -2106,14 +2234,56 @@ func _advance_npc_dialogue() -> void:
 	if _dialogue_index >= _dialogue_lines.size():
 		var region_data := _dialogue_region
 		var npc_data := _dialogue_npc
-		_close_modal()
-		_start_npc_match(region_data, npc_data)
+		_finish_npc_dialogue(region_data, npc_data)
 		return
 	_render_npc_dialogue_page()
 
 func _skip_npc_dialogue() -> void:
 	var region_data := _dialogue_region
 	var npc_data := _dialogue_npc
+	_finish_npc_dialogue(region_data, npc_data)
+
+func _finish_npc_dialogue(region_data: Dictionary, npc_data: Dictionary) -> void:
+	_close_modal()
+	var choice: Dictionary = npc_data.get("choice", {})
+	var choice_already_made: bool = not STORY_STATE.choice_for(SaveService.story_state(), String(npc_data.id)).is_empty()
+	if not _editor_story_unlock_all and not choice.is_empty() and not choice_already_made:
+		_show_story_choice(region_data, npc_data, choice)
+		return
+	_start_npc_match(region_data, npc_data)
+
+func _show_story_choice(region_data: Dictionary, npc_data: Dictionary, choice: Dictionary) -> void:
+	var viewport_size := get_viewport_rect().size
+	var choice_size := Vector2(
+		minf(760.0, maxf(320.0, viewport_size.x - 40.0)),
+		minf(540.0, maxf(300.0, viewport_size.y - 32.0))
+	)
+	var choice_panel := _modal_panel(choice_size)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	choice_panel.add_child(box)
+	box.add_child(_label("ESCOLHA", 14, Color(String(region_data.accent)), HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label(String(choice.get("prompt", "O que você decide?")), 25, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	var warning := _label("A consequência pode aparecer muito depois. Nenhuma opção é marcada como certa ou errada.", 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(warning)
+	var options_scroll: ScrollContainer = TouchScrollContainerScene.new()
+	options_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_child(options_scroll)
+	var options_box := VBoxContainer.new()
+	options_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	options_box.add_theme_constant_override("separation", 9)
+	options_scroll.add_child(options_box)
+	for option_value in choice.get("options", []):
+		var option: Dictionary = option_value
+		var option_button := _button(String(option.get("text", "Decidir")), Callable(self, "_select_story_choice").bind(region_data, npc_data, option), false)
+		option_button.custom_minimum_size.y = 58
+		options_box.add_child(option_button)
+	box.add_child(_button("VOLTAR À CONVERSA", func() -> void: _close_modal(); _show_npc_dialogue(region_data, npc_data), false))
+
+func _select_story_choice(region_data: Dictionary, npc_data: Dictionary, option: Dictionary) -> void:
+	if not SaveService.apply_story_choice(String(npc_data.id), option):
+		return
 	_close_modal()
 	_start_npc_match(region_data, npc_data)
 
@@ -2293,17 +2463,15 @@ func show_match() -> void:
 	_clear_screen()
 	game = PoolSimulationScene.new()
 	game.name = "PoolSimulation"
-	var simulation_mode: StringName = current_mode if current_mode in [&"practice", &"eight_ball", &"nine_ball", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade"] else &"eight_ball"
+	var simulation_mode: StringName = current_mode if current_mode in [&"practice", &"eight_ball", &"nine_ball", &"ten_ball", &"odd_even", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade"] else &"eight_ball"
 	game.configure_mode(simulation_mode)
 	if current_mode == &"lan_versus":
-		game.configure_lan(LanMultiplayer.local_player, LanMultiplayer.is_host)
+		game.configure_lan(MultiplayerManager.local_player, MultiplayerManager.is_host)
 	current_cue = GameContent.cue(String(SaveService.data.selected_cue))
 	game.configure_content(current_cue, current_region)
 	game.configure_graphics_quality(StringName(SaveService.data.settings.get("graphics", "auto")))
 	game.configure_ai_quality(&"high")
 	game.configure_rival(String(current_npc.name), _rival_difficulty_for_match(), current_npc.get("personality", &"strategic"))
-	add_child(game)
-	move_child(game, 4)
 	game.status_changed.connect(_on_status_changed)
 	game.turn_changed.connect(_on_turn_changed)
 	game.match_finished.connect(_on_match_finished)
@@ -2314,9 +2482,13 @@ func show_match() -> void:
 	game.group_assigned.connect(_on_group_assigned)
 	game.ball_in_hand_changed.connect(_on_ball_in_hand_changed)
 	if current_mode == &"lan_versus":
-		game.lan_shot_requested.connect(LanMultiplayer.send_shot)
-		game.lan_cue_placement_requested.connect(LanMultiplayer.send_cue_placement)
-		game.network_state_ready.connect(LanMultiplayer.send_state)
+		game.lan_shot_requested.connect(MultiplayerManager.send_shot)
+		game.lan_cue_placement_requested.connect(MultiplayerManager.send_cue_placement)
+		game.network_cue_pose_requested.connect(MultiplayerManager.send_cue_pose)
+		game.network_authoritative_shot_started.connect(MultiplayerManager.send_authoritative_shot_started)
+		game.network_state_ready.connect(MultiplayerManager.send_state)
+	add_child(game)
+	move_child(game, 4)
 
 	var overlay := VBoxContainer.new()
 	overlay.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2353,10 +2525,10 @@ func show_match() -> void:
 	var rival_info := VBoxContainer.new()
 	rival_info.custom_minimum_size.x = 118 if compact else 170
 	top.add_child(rival_info)
-	var opponent_name := ("CONVIDADO" if LanMultiplayer.is_host else "ANFITRIÃO") if current_mode == &"lan_versus" else String(current_npc.name)
+	var opponent_name := ("CONVIDADO" if MultiplayerManager.is_host else "ANFITRIÃO") if current_mode == &"lan_versus" else String(current_npc.name)
 	rival_info.add_child(_label(opponent_name, 17, COLOR_GOLD))
 	var active_difficulty_label := _match_difficulty_label(game.ai_difficulty).to_upper()
-	var opponent_subtitle := "TORNEIO • %s • IA %s" % [TournamentManager.stage_label(String(TournamentManager.state.get("current_stage", "groups"))), active_difficulty_label] if tournament_match_active else ("VERSUS • SALA ONLINE" if current_mode == &"lan_versus" else (("MODO HISTÓRIA • %s • IA %s" % [String(current_npc.mode_label).to_upper(), active_difficulty_label]) if story_match_active else (("%s • IA %s" % [_current_mode_name(), active_difficulty_label]) if _is_special_mode() else (("PARTIDA RÁPIDA • IA %s" % active_difficulty_label) if _selected_difficulty_active else String(current_region.difficulty_label)))))
+	var opponent_subtitle := "TORNEIO • %s • IA %s" % [TournamentManager.stage_label(String(TournamentManager.state.get("current_stage", "groups"))), active_difficulty_label] if tournament_match_active else ("VERSUS • SALA ONLINE" if current_mode == &"lan_versus" else (("%s • %s • IA %s" % [String(current_npc.match_context), String(current_npc.mode_label).to_upper(), active_difficulty_label]) if story_match_active else (("%s • IA %s" % [_current_mode_name(), active_difficulty_label]) if _is_special_mode() else (("PARTIDA RÁPIDA • IA %s" % active_difficulty_label) if _selected_difficulty_active else String(current_region.difficulty_label)))))
 	var opponent_subtitle_label := _label(opponent_subtitle, 12, COLOR_MUTED)
 	opponent_subtitle_label.visible = not compact
 	rival_info.add_child(opponent_subtitle_label)
@@ -2607,7 +2779,7 @@ func _on_group_assigned(player: int, group_key: StringName) -> void:
 	var local_index := game.local_player if current_mode == &"lan_versus" and game != null else 0
 	if player != local_index:
 		return
-	var group_name := "LISAS" if group_key == &"group_solids" else "LISTRADAS"
+	var group_name: String = {&"group_solids":"LISAS", &"group_stripes":"LISTRADAS", &"group_even":"PARES", &"group_odd":"ÍMPARES"}.get(group_key, "ABERTO")
 	if status_label != null:
 		status_label.text = "SEU GRUPO: %s • ATÉ O FIM DA PARTIDA" % group_name
 	_show_group_notice(group_name)
@@ -2775,8 +2947,8 @@ func _restart_match() -> void:
 			ball_drawer.clear_balls()
 
 func _return_to_menu() -> void:
-	if current_mode == &"lan_versus" or LanMultiplayer.active:
-		LanMultiplayer.disconnect_session()
+	if current_mode == &"lan_versus" or MultiplayerManager.active:
+		MultiplayerManager.disconnect_session()
 	SaveService.save_now()
 	story_match_active = false
 	tournament_match_active = false
@@ -2790,6 +2962,7 @@ func _on_match_finished(player_won: bool, pocketed_count: int) -> void:
 	var already_defeated: bool = bool(SaveService.data.defeated_npcs.has(String(current_npc.id)))
 	var first_story_victory: bool = story_match_active and player_won and not already_defeated and not editor_story_test
 	var district_completed_now: bool = first_story_victory and int(current_npc.rank) == 10
+	var ending_definition: Dictionary = {}
 	var reward := 0
 	if current_mode not in [&"practice", &"lan_versus"] and not editor_story_test and player_won:
 		if story_match_active:
@@ -2805,8 +2978,9 @@ func _on_match_finished(player_won: bool, pocketed_count: int) -> void:
 	elif story_match_active:
 		SaveService.record_match(player_won, pocketed_count, reward)
 		if first_story_victory:
-			SaveService.data.defeated_npcs.append(String(current_npc.id))
-			SaveService.save_now()
+			SaveService.record_story_victory(current_npc, GameContent.region_index(current_region))
+			if String(current_npc.id) == "n59":
+				ending_definition = SaveService.resolve_story_ending()
 	elif _is_special_mode():
 		SaveService.record_challenge(player_won, pocketed_count, reward)
 	elif current_mode not in [&"practice", &"lan_versus"]:
@@ -2815,9 +2989,9 @@ func _on_match_finished(player_won: bool, pocketed_count: int) -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 14)
 	dialog.add_child(box)
-	var result_title := "VITÓRIA DE TESTE" if player_won and editor_story_test else ("DERROTA DE TESTE" if editor_story_test else ("DISTRITO CONCLUÍDO" if district_completed_now else (tr(&"victory") if player_won else tr(&"defeat"))))
+	var result_title := String(ending_definition.get("title", "")) if not ending_definition.is_empty() else ("VITÓRIA DE TESTE" if player_won and editor_story_test else ("DERROTA DE TESTE" if editor_story_test else ("DISTRITO CONCLUÍDO" if district_completed_now else (tr(&"victory") if player_won else tr(&"defeat")))))
 	box.add_child(_label(result_title, 38, COLOR_GOLD if player_won else COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-	var result_text := String(current_npc.win if player_won else current_npc.loss) if story_match_active else (("Você venceu o duelo na rede local!" if player_won else "O outro jogador venceu o duelo.") if current_mode == &"lan_versus" else (("Você venceu o Modo 61!" if player_won else "%s venceu o Modo 61." % String(current_npc.name)) if current_mode == &"mode_61" else (("Objetivo cumprido. Recompensa do desafio recebida!" if player_won else "Objetivo não concluído. Ajuste a estratégia e tente novamente.") if _is_special_mode() else String(current_npc.win if player_won else current_npc.loss))))
+	var result_text := String(ending_definition.get("body", "")) if not ending_definition.is_empty() else (String(current_npc.win if player_won else current_npc.loss) if story_match_active else (("Você venceu o duelo na rede local!" if player_won else "O outro jogador venceu o duelo.") if current_mode == &"lan_versus" else (("Você venceu o Modo 61!" if player_won else "%s venceu o Modo 61." % String(current_npc.name)) if current_mode == &"mode_61" else (("Objetivo cumprido. Recompensa do desafio recebida!" if player_won else "Objetivo não concluído. Ajuste a estratégia e tente novamente.") if _is_special_mode() else String(current_npc.win if player_won else current_npc.loss)))))
 	var story_line := _label(result_text, 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 	story_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(story_line)
@@ -2837,13 +3011,17 @@ func _on_match_finished(player_won: bool, pocketed_count: int) -> void:
 	if not point_detail_text.is_empty():
 		box.add_child(_label(point_detail_text, 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 	if story_match_active:
-		box.add_child(_button("CONTINUAR HISTÓRIA" if player_won else "TENTAR NOVAMENTE", _continue_story_after_match if player_won else _restart_match, true))
+		var continue_label := "VER EPÍLOGO" if not ending_definition.is_empty() else ("CONTINUAR HISTÓRIA" if player_won else "TENTAR NOVAMENTE")
+		box.add_child(_button(continue_label, _continue_story_after_match if player_won else _restart_match, true))
 	elif current_mode != &"lan_versus":
 		box.add_child(_button(tr(&"play_again"), _restart_match, true))
 	box.add_child(_button(tr(&"main_menu"), _return_to_menu))
 
 func _continue_story_after_match() -> void:
 	_close_modal()
+	if not String(SaveService.story_state().get("ending", "")).is_empty():
+		show_story_ending()
+		return
 	if GameContent.is_region_completed(current_region, SaveService.data.defeated_npcs):
 		var following_region := GameContent.next_region(current_region)
 		if not following_region.is_empty():
@@ -2854,8 +3032,74 @@ func _continue_story_after_match() -> void:
 			return
 	show_region_story(current_region)
 
+func show_story_ending() -> void:
+	screen = &"story_ending"
+	story_match_active = false
+	_clear_screen()
+	var story_state := SaveService.story_state()
+	var ending_id := String(story_state.get("ending", "champion"))
+	if ending_id.is_empty():
+		show_regions()
+		return
+	var ending: Dictionary = STORY_STATE.ending_definition(ending_id)
+	var scroll: ScrollContainer = TouchScrollContainerScene.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	safe_root.add_child(scroll)
+	var outer := VBoxContainer.new()
+	outer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	outer.add_theme_constant_override("separation", 16)
+	scroll.add_child(outer)
+	outer.add_child(_label("A ÚLTIMA TACADA", 16, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	outer.add_child(_label(String(ending.title), 40, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var reunion := _panel()
+	reunion.custom_minimum_size.y = 245
+	outer.add_child(reunion)
+	var reunion_box := VBoxContainer.new()
+	reunion_box.add_theme_constant_override("separation", 12)
+	reunion.add_child(reunion_box)
+	reunion_box.add_child(_label("REENCONTRO", 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	reunion_box.add_child(_label("MIGUEL:  “Você cresceu.”", 20, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	reunion_box.add_child(_label("VOCÊ:  “Você sabia que eu estava procurando?”", 18, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	reunion_box.add_child(_label("MIGUEL:  “Sabia que um dia você viria. Não sabia o que faria quando me encontrasse.”", 18, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	var ending_body := _label(String(ending.body), 18, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	ending_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ending_body.custom_minimum_size.y = 105
+	outer.add_child(ending_body)
+	outer.add_child(_label("PISTAS %d/60  •  FINAIS DESCOBERTOS %d" % [story_state.clues_found.size(), story_state.endings_seen.size()], 14, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var actions := HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_CENTER
+	actions.add_theme_constant_override("separation", 12)
+	outer.add_child(actions)
+	actions.add_child(_button("REVER DISTRITOS", show_regions, false, 190))
+	actions.add_child(_button("NOVA INVESTIGAÇÃO", _confirm_new_story_campaign, true, 220))
+	actions.add_child(_button("MENU PRINCIPAL", show_main_menu, false, 190))
+
+func _confirm_new_story_campaign() -> void:
+	var dialog := _modal_panel(Vector2(600, 300))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 16)
+	dialog.add_child(box)
+	box.add_child(_label("NOVA INVESTIGAÇÃO", 28, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var explanation := _label("Reinicia apenas a campanha e as escolhas. Tacos, moedas, estatísticas e finais já descobertos serão preservados.", 16, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(explanation)
+	var actions := HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(actions)
+	actions.add_child(_button("CANCELAR", _close_modal, false))
+	actions.add_child(_button("RECOMEÇAR", _start_new_story_campaign, true))
+
+func _start_new_story_campaign() -> void:
+	if not SaveService.reset_story_campaign():
+		return
+	_close_modal()
+	current_region = GameContent.REGIONS[0]
+	current_npc = GameContent.npcs_for_region(String(current_region.id))[0]
+	show_regions()
+
 func _is_special_mode() -> bool:
-	return current_mode in [&"nine_ball", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade"]
+	return current_mode in [&"nine_ball", &"ten_ball", &"odd_even", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade"]
 
 func _current_mode_name() -> String:
 	for mode_data in SPECIAL_MODES:
@@ -3405,7 +3649,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		show_pause()
 	elif screen == &"regions" or screen == &"shop" or screen == &"modes" or screen == &"lan_lobby":
 		if screen == &"lan_lobby":
-			LanMultiplayer.disconnect_session()
+			MultiplayerManager.disconnect_session()
 		show_main_menu()
 	elif screen == &"story":
 		show_regions()

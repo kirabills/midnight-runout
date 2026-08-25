@@ -23,7 +23,6 @@ SaveService="*res://autoload/save_service.gd"
 TournamentManager="*res://autoload/tournament_manager.gd"
 AudioService="*res://autoload/audio_service.gd"
 MonetizationService="*res://autoload/monetization_service.gd"
-LanMultiplayer="*res://autoload/online_multiplayer_service.gd"
 HSessions="*uid://bieh2rxxahuu2"
 EOSGRuntime="*uid://7saywdx0ipep"
 HPlatform="*uid://yl2muvqrdiud"
@@ -34,6 +33,9 @@ HStats="*uid://dbckdip83oone"
 HLeaderboards="*uid://b06khhf20mplm"
 HLobbies="*uid://6iqvm33q0tb1"
 HP2P="*uid://u6ae5fpm6l8q"
+EOSManager="*res://autoload/eos_manager.gd"
+EOSLobbyManager="*res://autoload/eos_lobby_manager.gd"
+MultiplayerManager="*res://autoload/online_multiplayer_service.gd"
 
 [debug]
 
@@ -52,6 +54,18 @@ window/stretch/aspect="expand"
 [editor_plugins]
 
 enabled=PackedStringArray("res://addons/GodotGooglePlayBilling/plugin.cfg", "res://addons/epic-online-services-godot/plugin.cfg")
+
+[eos]
+
+product_name="Midnight Runout"
+product_version="1.0.0"
+product_id="9dec1da4ce8e49b0b2821bfffd559905"
+sandbox_id="bd71341eeaee44d480edde751023ff48"
+deployment_id="e6a42aafc9034f6b856cd8f0617c0de5"
+client_id="xyza7891nq2Z3U6Qh9KNQN5Lxw9kf7dO"
+client_secret="Mr7qHtzPuOWTYMorF8YDrN0y+B/hNS09KDOxH4vqcXw"
+encryption_key=""
+network_timeout_seconds=12.0
 
 [gui]
 
@@ -74,10 +88,6 @@ pointing/emulate_mouse_from_touch=false
 [internationalization]
 
 locale/translations=PackedStringArray("res://localization/strings.pt_BR.translation", "res://localization/strings.en.translation", "res://localization/strings.es.translation")
-
-[network]
-
-versus_relay_url="https://midnight-runout-relay.midnight-relay.workers.dev"
 
 [rendering]
 
