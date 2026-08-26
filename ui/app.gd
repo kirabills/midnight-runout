@@ -1,6 +1,7 @@
 extends Control
 
 const STORY_STATE := preload("res://data/story_state.gd")
+const COSMETIC_PREVIEW := preload("res://ui/cosmetic_preview.gd")
 
 var PoolSimulationScene: Script:
 	get:
@@ -46,12 +47,12 @@ var NPC_ATLAS_D: Texture2D:
 var CUE_ATLAS: Texture2D:
 	get:
 		if not _resources_cache.has("cue"):
-			_resources_cache["cue"] = load("res://assets/cues/cue_atlas_premium.png")
+			_resources_cache["cue"] = load("res://assets/cues/cue_atlas_premium_redesign.png")
 		return _resources_cache["cue"]
 var CUE_ATLAS_PRO_2: Texture2D:
 	get:
 		if not _resources_cache.has("cue2"):
-			_resources_cache["cue2"] = load("res://assets/cues/cue_atlas_professional_2.png")
+			_resources_cache["cue2"] = load("res://assets/cues/cue_atlas_professional_2_redesign.png")
 		return _resources_cache["cue2"]
 
 var _resources_cache := {}
@@ -131,8 +132,13 @@ var selected_match_difficulty: StringName = &"normal"
 var _selected_difficulty_active := false
 var story_match_active := false
 var tournament_match_active := false
+var career_match_active := false
+var career_watch_active := false
+var career_match_assumed := false
+var career_training_active := false
 var _tournament_automated_test := false
 var _editor_story_unlock_all := false
+var _customization_back_to_career := false
 
 func _ready() -> void:
 	ResourceLoader.load_threaded_request("res://gameplay/physics/pool_simulation.gd")
@@ -143,8 +149,8 @@ func _ready() -> void:
 	ResourceLoader.load_threaded_request("res://assets/characters/npc_atlas_b.png")
 	ResourceLoader.load_threaded_request("res://assets/characters/npc_atlas_c.png")
 	ResourceLoader.load_threaded_request("res://assets/characters/npc_atlas_d.png")
-	ResourceLoader.load_threaded_request("res://assets/cues/cue_atlas_premium.png")
-	ResourceLoader.load_threaded_request("res://assets/cues/cue_atlas_professional_2.png")
+	ResourceLoader.load_threaded_request("res://assets/cues/cue_atlas_premium_redesign.png")
+	ResourceLoader.load_threaded_request("res://assets/cues/cue_atlas_professional_2_redesign.png")
 	
 	set_process_unhandled_key_input(true)
 	selected_match_difficulty = _normalize_match_difficulty(StringName(SaveService.data.settings.get("match_difficulty", "normal")))
@@ -172,6 +178,51 @@ func _ready() -> void:
 	var launch_args := OS.get_cmdline_args() + OS.get_cmdline_user_args()
 	if launch_args.has("visual-test-menu") or launch_args.has("--visual-test-menu"):
 		show_main_menu()
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-career") or launch_args.has("--visual-test-career"):
+		CareerManager.persistence_enabled = false
+		CareerManager.state = CareerManager._default_state()
+		CareerManager.create_career("Clube Aurora")
+		show_career_hub()
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-career-pre-match") or launch_args.has("--visual-test-career-pre-match"):
+		CareerManager.persistence_enabled = false
+		CareerManager.state = CareerManager._default_state()
+		CareerManager.create_career("Clube Aurora")
+		show_career_pre_match()
+		await _capture_visual_if_requested(launch_args)
+		return
+	for career_visual in ["market", "competitions", "calendar", "news"]:
+		if launch_args.has("visual-test-career-%s" % career_visual) or launch_args.has("--visual-test-career-%s" % career_visual):
+			CareerManager.persistence_enabled = false
+			CareerManager.state = CareerManager._default_state()
+			CareerManager.create_career("Clube Aurora")
+			show_career_section(career_visual)
+			await _capture_visual_if_requested(launch_args)
+			return
+	if launch_args.has("career-integration-smoke") or launch_args.has("--career-integration-smoke"):
+		await _run_career_integration_smoke()
+		return
+	if launch_args.has("visual-test-customization") or launch_args.has("--visual-test-customization"):
+		show_customization("table")
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-cosmetic-match") or launch_args.has("--visual-test-cosmetic-match"):
+		CosmeticManager.persistence_enabled = false
+		CosmeticManager.state = CosmeticManager.normalize(CosmeticData.defaults())
+		for cosmetic_id in ["table_neon", "cloth_neon", "balls_neon", "shot_neon", "ball_fx_energy", "pocket_neon", "trajectory_neon"]:
+			if not CosmeticManager.state.owned.has(cosmetic_id):
+				CosmeticManager.state.owned.append(cosmetic_id)
+			CosmeticManager.equip(cosmetic_id)
+		SaveService.data.selected_cue = "cue_09"
+		show_match()
+		_prepare_static_visual_match_turn()
+		game.aim_angle = -0.08
+		game._spawn_cosmetic_effect(game.shot_cosmetic_visual, Vector2(250, 250), Vector2.RIGHT, 0.65, 6.0)
+		game.queue_redraw()
+		await get_tree().create_timer(0.08).timeout
 		await _capture_visual_if_requested(launch_args)
 		return
 	if launch_args.has("visual-test-editor-admin") or launch_args.has("--visual-test-editor-admin"):
@@ -1047,6 +1098,10 @@ func _is_compact_layout() -> bool:
 	var viewport_size := get_viewport_rect().size
 	return viewport_size.x < 1100.0 or viewport_size.y < 680.0
 
+func _responsive_menu_columns() -> int:
+	var physical_window_size := DisplayServer.window_get_size()
+	return 2 if physical_window_size.x < 1000 or physical_window_size.x < physical_window_size.y else 3
+
 func show_splash() -> void:
 	screen = &"splash"
 	_clear_screen()
@@ -1083,7 +1138,7 @@ func show_main_menu() -> void:
 	safe_root.add_child(menu_scroll)
 	var root_box := VBoxContainer.new()
 	root_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	root_box.add_theme_constant_override("separation", 18)
+	root_box.add_theme_constant_override("separation", 8)
 	menu_scroll.add_child(root_box)
 	var top_bar := HBoxContainer.new()
 	top_bar.custom_minimum_size.y = 58
@@ -1104,82 +1159,868 @@ func show_main_menu() -> void:
 	top_bar.add_child(_button("OFICINA", show_shop, false, 132))
 	top_bar.add_child(_button("AJUSTES", show_settings, false, 132))
 
-	var layout: BoxContainer
-	if compact_layout:
-		layout = VBoxContainer.new()
-	else:
-		layout = HBoxContainer.new()
-	layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	layout.add_theme_constant_override("separation", 18)
-	root_box.add_child(layout)
-	var hero := _panel()
-	hero.custom_minimum_size.x = 0 if compact_layout else 660
-	hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	layout.add_child(hero)
-	var hero_box := VBoxContainer.new()
-	hero_box.add_theme_constant_override("separation", 10)
-	hero.add_child(hero_box)
-	hero_box.add_child(_label("●  CIRCUITO NOTURNO", 13, COLOR_GOLD))
-	var hero_title := _label("CONQUISTE A CIDADE,\nUMA MESA POR VEZ.", 38, COLOR_TEXT)
-	hero_title.add_theme_constant_override("line_spacing", 2)
-	hero_box.add_child(hero_title)
-	var hero_copy := _label("A ÚLTIMA TACADA • Seis distritos, sessenta rivais e a verdade sobre Miguel Valença — construída pelas suas escolhas.", 15, COLOR_MUTED)
-	hero_copy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hero_box.add_child(hero_copy)
-	var cue_stage := _panel()
-	cue_stage.custom_minimum_size.y = 128
-	hero_box.add_child(cue_stage)
-	var cue_stage_box := VBoxContainer.new()
-	cue_stage.add_child(cue_stage_box)
-	var cue_header := HBoxContainer.new()
-	cue_stage_box.add_child(cue_header)
-	var equipped_label := _label("TACO EQUIPADO  /  %s" % String(current_cue.rarity), 12, COLOR_CYAN)
-	equipped_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cue_header.add_child(equipped_label)
-	cue_header.add_child(_label(String(current_cue.name).to_upper(), 16, COLOR_GOLD))
-	cue_stage_box.add_child(_cue_preview(current_cue, Vector2(420 if compact_layout else 570, 82)))
-	var progress_header := HBoxContainer.new()
-	hero_box.add_child(progress_header)
-	var region_progress := _label("PROGRESSO  •  %s" % String(current_region.name).to_upper(), 13, COLOR_TEXT)
-	region_progress.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	progress_header.add_child(region_progress)
 	var district_progress := GameContent.region_progress(current_region, SaveService.data.defeated_npcs)
-	progress_header.add_child(_label("%d / 10 RIVAIS" % district_progress, 13, COLOR_GOLD))
-	hero_box.add_child(_stat_bar("", float(district_progress) / 10.0))
-	var continue_button := _button("MODO HISTÓRIA  →", show_story_entry, true)
-	continue_button.custom_minimum_size.y = 60
-	hero_box.add_child(continue_button)
-	var content := VBoxContainer.new()
-	content.custom_minimum_size.x = 0 if compact_layout else 430
-	content.add_theme_constant_override("separation", 11)
-	layout.add_child(content)
-	content.add_child(_label("JOGAR AGORA", 24, COLOR_TEXT))
-	content.add_child(_label("Escolha uma experiência", 13, COLOR_MUTED))
-	content.add_child(_difficulty_selector_panel("DIFICULDADE DA IA", "Somente na Partida Rápida."))
-	var quick := _button("PARTIDA RÁPIDA  ›\n%s  •  %s" % [String(current_region.room), String(current_npc.name)], func() -> void: _start_region_match(current_region, false), false)
-	quick.custom_minimum_size.y = 98
-	content.add_child(quick)
-	var practice := _button("PRÁTICA LIVRE  ›\nMira, força, efeito e controle", func() -> void: _start_region_match(current_region, true), false)
-	practice.custom_minimum_size.y = 98
-	content.add_child(practice)
-	var modes := _button("MODOS ESPECIAIS  ›\nBola 9, Bola 10, Par ou Ímpar, 61 e mais", show_modes, false)
-	modes.custom_minimum_size.y = 98
-	content.add_child(modes)
-	var tournament := _button("TORNEIO  ›\nGrupos, mata-mata e final", show_tournament, true)
-	tournament.custom_minimum_size.y = 98
-	content.add_child(tournament)
-	var lan_versus := _button("VERSUS ONLINE  ›\nMatchmaking público e salas EOS", show_lan_lobby, true)
-	lan_versus.custom_minimum_size.y = 98
-	content.add_child(lan_versus)
+	var menu_heading := HBoxContainer.new()
+	root_box.add_child(menu_heading)
+	var play_title := _label("JOGAR AGORA", 26, COLOR_TEXT)
+	play_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu_heading.add_child(play_title)
+	menu_heading.add_child(_label("Escolha uma experiência", 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_RIGHT))
+	root_box.add_child(_difficulty_selector_panel("DIFICULDADE DA IA", "Somente na Partida Rápida."))
+	var menu_grid := GridContainer.new()
+	menu_grid.name = "MainMenuGrid"
+	menu_grid.columns = _responsive_menu_columns()
+	menu_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	menu_grid.add_theme_constant_override("h_separation", 12)
+	menu_grid.add_theme_constant_override("v_separation", 12)
+	root_box.add_child(menu_grid)
+	var menu_actions: Array = [
+		["MODO HISTÓRIA  ›\n%s  •  %d/10 RIVAIS" % [String(current_region.name).to_upper(), district_progress], show_story_entry, true],
+		["PARTIDA RÁPIDA  ›\n%s  •  %s" % [String(current_region.room), String(current_npc.name)], func() -> void: _start_region_match(current_region, false), false],
+		["PRÁTICA LIVRE  ›\nMira, força, efeito e controle", func() -> void: _start_region_match(current_region, true), false],
+		["MODOS ESPECIAIS  ›\nOito desafios competitivos", show_modes, false],
+		["TORNEIO  ›\nGrupos, mata-mata e final", show_tournament, true],
+		["CARREIRA — TREINADOR  ›\nConstrua seu clube", show_career_hub, true],
+		["VERSUS ONLINE  ›\nMatchmaking e salas EOS", show_lan_lobby, true],
+	]
+	for menu_action in menu_actions:
+		var action: Callable = menu_action[1]
+		var menu_button := _button(String(menu_action[0]), action, bool(menu_action[2]))
+		menu_button.custom_minimum_size.y = 88
+		menu_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		menu_button.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		menu_grid.add_child(menu_button)
 	var bottom := HBoxContainer.new()
 	bottom.add_theme_constant_override("separation", 12)
-	var footer_spacer := Control.new()
-	footer_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content.add_child(footer_spacer)
 	bottom.alignment = BoxContainer.ALIGNMENT_END
-	content.add_child(bottom)
+	root_box.add_child(bottom)
 	bottom.add_child(_button("CRÉDITOS", show_credits, false, 150))
 	bottom.add_child(_button("SAIR", show_quit_confirmation, false, 150))
+
+func show_career_hub() -> void:
+	screen = &"career_hub"
+	career_match_active = false
+	career_watch_active = false
+	career_training_active = false
+	_clear_screen()
+	if not CareerManager.has_career():
+		_show_career_welcome()
+		return
+	if not Dictionary(CareerManager.state.get("pending_match", {})).is_empty():
+		CareerManager.recover_interrupted_match()
+	if not Dictionary(CareerManager.state.get("training_session", {})).is_empty():
+		CareerManager.recover_interrupted_training()
+	var summary := CareerManager.summary()
+	var root := _career_screen_root("CARREIRA — TREINADOR", show_main_menu)
+	var club: Dictionary = summary.club
+	var season: Dictionary = summary.season
+	var athlete: Dictionary = summary.athlete
+	var match_data: Dictionary = summary.match
+	var overview := _panel()
+	root.add_child(overview)
+	var overview_box := VBoxContainer.new()
+	overview_box.add_theme_constant_override("separation", 9)
+	overview.add_child(overview_box)
+	overview_box.add_child(_label("%s  •  NÍVEL %d" % [String(club.name).to_upper(), int(club.level)], 24, COLOR_GOLD))
+	overview_box.add_child(_label("TEMPORADA %d  •  %s  •  SEMANA %d" % [int(season.number), String(season.competition).to_upper(), int(season.week)], 13, COLOR_CYAN))
+	var metrics := HBoxContainer.new()
+	metrics.add_theme_constant_override("separation", 18)
+	overview_box.add_child(metrics)
+	metrics.add_child(_career_metric("CRÉDITOS", "€ %s" % _format_number(int(summary.credits))))
+	metrics.add_child(_career_metric("REPUTAÇÃO", "%d / 100" % int(summary.reputation)))
+	metrics.add_child(_career_metric("RANKING", "#%d" % int(Dictionary(summary.ranking).position)))
+	metrics.add_child(_career_metric("CAMPANHA", "%dV  %dD" % [int(season.wins), int(season.losses)]))
+	if not match_data.is_empty():
+		var next_panel := _panel()
+		root.add_child(next_panel)
+		var next_box := VBoxContainer.new()
+		next_box.add_theme_constant_override("separation", 8)
+		next_panel.add_child(next_box)
+		next_box.add_child(_label("PRÓXIMO JOGO  •  SEMANA %d" % int(match_data.week), 13, COLOR_CYAN))
+		next_box.add_child(_label("%s  ×  %s" % [String(athlete.name), String(Dictionary(match_data.opponent).name)], 25, COLOR_TEXT))
+		next_box.add_child(_label("%s  •  %s" % [String(match_data.opponent_club), String(match_data.competition)], 14, COLOR_MUTED))
+		next_box.add_child(_button("PREPARAR PARTIDA  →", show_career_pre_match, true))
+	else:
+		root.add_child(_label("Calendário concluído. A próxima temporada será criada após o fechamento.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	var nav := GridContainer.new()
+	nav.name = "CareerNavigationGrid"
+	nav.columns = _responsive_menu_columns()
+	nav.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nav.add_theme_constant_override("h_separation", 10)
+	nav.add_theme_constant_override("v_separation", 10)
+	root.add_child(nav)
+	var sections := [
+		["CLUBE", "club"], ["ELENCO", "squad"], ["MERCADO", "market"], ["TREINAMENTO", "training"],
+		["ACADEMIA", "academy"], ["COMPETIÇÕES", "competitions"], ["RANKING", "ranking"], ["PATROCINADORES", "sponsors"],
+		["CALENDÁRIO", "calendar"], ["LOJA OFICIAL", "official_shop"], ["NOTÍCIAS", "news"], ["FINANÇAS", "finances"],
+	]
+	for section_data in sections:
+		var section_button := _button(String(section_data[0]), Callable(self, "show_career_section").bind(String(section_data[1])), false, 190)
+		section_button.custom_minimum_size.y = 68
+		section_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nav.add_child(section_button)
+	_enforce_career_touch_targets(root)
+
+func _show_career_welcome() -> void:
+	var center := VBoxContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	center.position = Vector2(-340, -250)
+	center.size = Vector2(680, 500)
+	center.alignment = BoxContainer.ALIGNMENT_CENTER
+	center.add_theme_constant_override("separation", 18)
+	safe_root.add_child(center)
+	center.add_child(_label("MODO CARREIRA", 16, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	center.add_child(_label("COMECE COM QUASE NADA.\nCONSTRUA UM CAMPEÃO.", 38, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var copy := _label("Administre um clube pequeno, forme atletas, conquiste patrocinadores e alcance o Campeonato Mundial. A carreira usa créditos próprios; moeda premium é apenas cosmética.", 17, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	copy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	center.add_child(copy)
+	center.add_child(_button("CRIAR CLUBE AURORA", _create_default_career, true, 280))
+	center.add_child(_button("‹  MENU PRINCIPAL", show_main_menu, false, 240))
+	_enforce_career_touch_targets(center)
+
+func _create_default_career() -> void:
+	if CareerManager.create_career("Clube Aurora"):
+		show_career_hub.call_deferred()
+
+func _career_screen_root(title_text: String, back_action: Callable) -> VBoxContainer:
+	var scroll: ScrollContainer = TouchScrollContainerScene.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	safe_root.add_child(scroll)
+	var root := VBoxContainer.new()
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.add_theme_constant_override("separation", 14)
+	scroll.add_child(root)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 12)
+	root.add_child(top)
+	var back_button := _button("‹  VOLTAR", back_action, false, 130)
+	back_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	top.add_child(back_button)
+	var title := _label(title_text, 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(title)
+	var state_credits := int(CareerManager.state.get("career_credits", 0)) if CareerManager.has_career() else 0
+	top.add_child(_label("€ %s" % _format_number(state_credits), 19, COLOR_GOLD, HORIZONTAL_ALIGNMENT_RIGHT))
+	return root
+
+func _career_metric(title_text: String, value_text: String) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_child(_label(title_text, 11, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label(value_text, 19, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	return box
+
+func _format_number(value: int) -> String:
+	var text := str(absi(value))
+	var index := text.length() - 3
+	while index > 0:
+		text = text.insert(index, ".")
+		index -= 3
+	return ("-" if value < 0 else "") + text
+
+func show_career_section(section: String) -> void:
+	if not CareerManager.has_career():
+		show_career_hub()
+		return
+	screen = StringName("career_%s" % section)
+	_clear_screen()
+	if section == "official_shop":
+		_customization_back_to_career = true
+		show_shop("", true)
+		return
+	var titles := {"club":"CLUBE", "squad":"ELENCO", "market":"MERCADO", "training":"TREINAMENTO", "academy":"ACADEMIA DE JOVENS", "competitions":"COMPETIÇÕES", "ranking":"RANKING MUNDIAL", "sponsors":"PATROCINADORES", "calendar":"CALENDÁRIO", "news":"NOTÍCIAS", "finances":"FINANÇAS"}
+	var root := _career_screen_root(String(titles.get(section, "CARREIRA")), show_career_hub)
+	match section:
+		"club": _populate_career_club(root)
+		"squad": _populate_career_squad(root)
+		"market": _populate_career_market(root)
+		"training": _populate_career_training(root)
+		"academy": _populate_career_academy(root)
+		"competitions": _populate_career_competitions(root)
+		"calendar": _populate_career_calendar(root)
+		"ranking": _populate_career_ranking(root)
+		"sponsors": _populate_career_sponsors(root)
+		"news": _populate_career_news(root)
+		"finances": _populate_career_finances(root)
+		_: root.add_child(_label("Seção indisponível.", 16, COLOR_MUTED))
+	_enforce_career_touch_targets(root)
+
+func _populate_career_club(root: VBoxContainer) -> void:
+	var club: Dictionary = CareerManager.state.club
+	var venue_names := ["Sala de bairro", "Clube regional", "Centro nacional", "Centro profissional", "Complexo mundial"]
+	root.add_child(_label("NÍVEL %d  •  %s" % [int(club.level), String(venue_names[clampi(int(club.level) - 1, 0, 4)])], 18, COLOR_CYAN))
+	root.add_child(_label("A evolução funcional usa somente créditos da carreira. Decoração e cosméticos nunca alteram a física.", 14, COLOR_MUTED))
+	for facility_id in CareerClubManager.FACILITIES:
+		var definition: Dictionary = CareerClubManager.FACILITIES[facility_id]
+		var level := int(Dictionary(club.facilities).get(facility_id, 0))
+		var cost := int(definition.base_cost) * (level + 1)
+		var text := "%s  •  NÍVEL %d/5  •  € %s" % [String(definition.label), level, _format_number(cost)]
+		root.add_child(_button(text, Callable(self, "_career_upgrade_facility").bind(String(facility_id)), level < 5))
+	if Array(CareerManager.state.get("trophies", [])).is_empty():
+		root.add_child(_label("SALA DE TROFÉUS  •  Ainda vazia", 16, COLOR_MUTED))
+	else:
+		root.add_child(_label("SALA DE TROFÉUS", 18, COLOR_GOLD))
+		for trophy: Dictionary in CareerManager.state.trophies:
+			root.add_child(_label("🏆  %s  •  Temporada %d" % [String(trophy.competition), int(trophy.season)], 15, COLOR_TEXT))
+
+func _career_upgrade_facility(facility_id: String) -> void:
+	var result := CareerManager.upgrade_club(facility_id)
+	_show_career_message("MELHORIA CONCLUÍDA" if bool(result.get("ok", false)) else "NÃO FOI POSSÍVEL", "Novo nível: %d" % int(result.get("level", 0)) if bool(result.get("ok", false)) else String(result.get("reason", "Erro")), Callable(self, "show_career_section").bind("club"))
+
+func _populate_career_squad(root: VBoxContainer) -> void:
+	for athlete: Dictionary in CareerManager.state.roster:
+		var active := String(athlete.id) == String(CareerManager.state.active_athlete_id)
+		var card := _panel()
+		root.add_child(card)
+		var box := VBoxContainer.new()
+		card.add_child(box)
+		box.add_child(_label("%s%s" % [String(athlete.name).to_upper(), "  •  TITULAR" if active else ""], 20, COLOR_GOLD if active else COLOR_TEXT))
+		box.add_child(_label("%d anos  •  %s  •  OVR %d  •  POT %d  •  %s" % [int(athlete.age), String(athlete.nationality), int(athlete.overall), int(athlete.potential), String(athlete.personality).to_upper()], 13, COLOR_MUTED))
+		box.add_child(_label("Precisão %d  •  Força %d  •  Efeito %d  •  Defesa %d  •  Energia %d" % [int(athlete.precision), int(athlete.power_control), int(athlete.spin), int(athlete.defense), int(athlete.energy)], 14, COLOR_CYAN))
+		if not active:
+			box.add_child(_button("DEFINIR COMO TITULAR", Callable(self, "_career_select_athlete").bind(String(athlete.id)), false))
+
+func _career_select_athlete(athlete_id: String) -> void:
+	CareerManager.select_athlete(athlete_id)
+	show_career_section.call_deferred("squad")
+
+func _populate_career_market(root: VBoxContainer) -> void:
+	if Array(CareerManager.state.get("market", [])).is_empty():
+		CareerManager.refresh_market()
+	var market_context: Dictionary = CareerManager.state.get("market_context", {})
+	var overview := _panel()
+	root.add_child(overview)
+	var overview_box := VBoxContainer.new()
+	overview_box.add_theme_constant_override("separation", 9)
+	overview.add_child(overview_box)
+	var overview_title := HBoxContainer.new()
+	overview_box.add_child(overview_title)
+	var title := _label("CENTRAL DE TRANSFERÊNCIAS", 21, COLOR_GOLD)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	overview_title.add_child(title)
+	overview_title.add_child(_label("JANELA %s  •  SEMANA %02d" % [String(market_context.get("window", "ABERTA")), int(Dictionary(CareerManager.state.season).get("week", 1))], 13, COLOR_CYAN, HORIZONTAL_ALIGNMENT_RIGHT))
+	var market_metrics := GridContainer.new()
+	market_metrics.columns = 4
+	market_metrics.add_theme_constant_override("h_separation", 18)
+	overview_box.add_child(market_metrics)
+	market_metrics.add_child(_career_metric("ORÇAMENTO", "€ %s" % _format_number(int(CareerManager.state.career_credits))))
+	market_metrics.add_child(_career_metric("FOLHA ANUAL", "€ %s" % _format_number(CareerTransferManager.squad_payroll(CareerManager.state))))
+	market_metrics.add_child(_career_metric("ELENCO", "%d / 8" % Array(CareerManager.state.roster).size()))
+	market_metrics.add_child(_career_metric("OBSERVADOS", "%d" % Array(CareerManager.state.get("shortlist", [])).size()))
+	root.add_child(_label("Negociações usam apenas créditos da carreira. O custo total inclui taxa, agente e luvas; moeda premium nunca interfere.", 13, COLOR_MUTED))
+	var toolbar := GridContainer.new()
+	toolbar.columns = 2
+	toolbar.add_theme_constant_override("h_separation", 10)
+	root.add_child(toolbar)
+	toolbar.add_child(_button("ATUALIZAR RELATÓRIOS", _career_refresh_market, false))
+	toolbar.add_child(_button("NÍVEL DO OLHEIRO  •  %d" % int(Dictionary(CareerManager.state.staff).get("scout", 1)), func() -> void: show_career_section("academy"), false))
+	var incoming_offers: Array = CareerManager.state.get("transfer_offers", [])
+	if not incoming_offers.is_empty():
+		root.add_child(_label("PROPOSTAS RECEBIDAS", 18, COLOR_GOLD))
+		var offers_grid := GridContainer.new()
+		offers_grid.columns = _responsive_menu_columns()
+		offers_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		offers_grid.add_theme_constant_override("h_separation", 10)
+		offers_grid.add_theme_constant_override("v_separation", 10)
+		root.add_child(offers_grid)
+		for offer: Dictionary in incoming_offers:
+			var offer_card := _panel()
+			offer_card.custom_minimum_size.y = 170
+			offer_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			offers_grid.add_child(offer_card)
+			var offer_box := VBoxContainer.new()
+			offer_box.add_theme_constant_override("separation", 7)
+			offer_card.add_child(offer_box)
+			offer_box.add_child(_label("OFERTA OFICIAL  •  %s" % String(offer.club).to_upper(), 12, COLOR_CYAN))
+			offer_box.add_child(_label(String(offer.athlete_name), 21, COLOR_TEXT))
+			offer_box.add_child(_label("€ %s  •  expira na semana %02d" % [_format_number(int(offer.value)), int(offer.expires_week)], 15, COLOR_GOLD))
+			var offer_actions := HBoxContainer.new()
+			offer_actions.add_theme_constant_override("separation", 8)
+			offer_box.add_child(offer_actions)
+			offer_actions.add_child(_button("RECUSAR", Callable(self, "_career_respond_transfer_offer").bind(String(offer.id), false), false, 110))
+			offer_actions.add_child(_button("ACEITAR", Callable(self, "_career_respond_transfer_offer").bind(String(offer.id), true), true, 110))
+	root.add_child(_label("ATLETAS MONITORADOS  •  %d RELATÓRIOS" % Array(CareerManager.state.market).size(), 18, COLOR_TEXT))
+	var market_grid := GridContainer.new()
+	market_grid.columns = _responsive_menu_columns()
+	market_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	market_grid.add_theme_constant_override("h_separation", 12)
+	market_grid.add_theme_constant_override("v_separation", 12)
+	root.add_child(market_grid)
+	for athlete: Dictionary in CareerManager.state.market:
+		var card := _panel()
+		card.custom_minimum_size.y = 355
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		market_grid.add_child(card)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 6)
+		card.add_child(box)
+		var athlete_header := HBoxContainer.new()
+		box.add_child(athlete_header)
+		var identity := VBoxContainer.new()
+		identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		athlete_header.add_child(identity)
+		identity.add_child(_label(String(athlete.name).to_upper(), 18, COLOR_TEXT))
+		identity.add_child(_label("%d ANOS  •  %s" % [int(athlete.age), String(athlete.nationality).to_upper()], 11, COLOR_MUTED))
+		var overall := _label("%d" % int(athlete.overall), 31, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+		overall.custom_minimum_size.x = 54
+		athlete_header.add_child(overall)
+		box.add_child(_label("%s  •  %s" % [_career_transfer_status(String(athlete.transfer_status)), String(athlete.current_club).to_upper()], 12, COLOR_CYAN))
+		box.add_child(_label("%s  •  %s" % [String(athlete.role).to_upper(), String(athlete.personality).to_upper()], 12, COLOR_MUTED))
+		box.add_child(_label("OVR %d  •  POT %d  •  FORMA %d  •  CONS %d" % [int(athlete.overall), int(athlete.potential), int(athlete.form), int(athlete.consistency)], 12, COLOR_TEXT))
+		box.add_child(_stat_bar("INTERESSE  %d%%" % int(athlete.interest), float(athlete.interest) / 100.0))
+		var quote := CareerManager.transfer_quote(String(athlete.id))
+		box.add_child(_label("TAXA  € %s" % _format_number(int(quote.get("fee", 0))), 14, COLOR_GOLD))
+		box.add_child(_label("SALÁRIO  € %s/ANO  •  AGENTE  € %s" % [_format_number(int(quote.get("salary", 0))), _format_number(int(quote.get("agent_fee", 0)))], 11, COLOR_MUTED))
+		box.add_child(_label("RELATÓRIO %d%% CONFIÁVEL" % int(athlete.scout_confidence), 11, COLOR_CYAN))
+		var actions := HBoxContainer.new()
+		actions.add_theme_constant_override("separation", 7)
+		box.add_child(actions)
+		actions.add_child(_button("★" if bool(athlete.shortlisted) else "☆", Callable(self, "_career_toggle_shortlist").bind(String(athlete.id)), bool(athlete.shortlisted), 62))
+		actions.add_child(_button("NEGOCIAR", Callable(self, "_show_career_transfer_negotiation").bind(String(athlete.id)), bool(quote.get("affordable", false)), 145))
+	root.add_child(_label("GESTÃO DE CONTRATOS", 18, COLOR_TEXT))
+	var contracts := GridContainer.new()
+	contracts.columns = _responsive_menu_columns()
+	contracts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	contracts.add_theme_constant_override("h_separation", 10)
+	contracts.add_theme_constant_override("v_separation", 10)
+	root.add_child(contracts)
+	for roster_athlete: Dictionary in CareerManager.state.roster:
+		var contract_card := _panel()
+		contract_card.custom_minimum_size.y = 145
+		contract_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		contracts.add_child(contract_card)
+		var contract_box := VBoxContainer.new()
+		contract_card.add_child(contract_box)
+		contract_box.add_child(_label(String(roster_athlete.name), 17, COLOR_TEXT))
+		contract_box.add_child(_label("%d TEMPORADAS  •  € %s/ANO" % [int(roster_athlete.contract_seasons), _format_number(int(roster_athlete.salary))], 12, COLOR_CYAN))
+		contract_box.add_child(_button("RENOVAR CONTRATO", Callable(self, "_career_renew_contract").bind(String(roster_athlete.id)), int(roster_athlete.contract_seasons) <= 1, 150))
+
+func _career_transfer_status(status: String) -> String:
+	return {"free_agent":"AGENTE LIVRE", "loan":"EMPRÉSTIMO", "transfer":"TRANSFERÊNCIA"}.get(status, status.to_upper())
+
+func _career_refresh_market() -> void:
+	CareerManager.refresh_market()
+	show_career_section.call_deferred("market")
+
+func _career_toggle_shortlist(athlete_id: String) -> void:
+	CareerManager.toggle_shortlist(athlete_id)
+	show_career_section.call_deferred("market")
+
+func _show_career_transfer_negotiation(athlete_id: String) -> void:
+	var quote := CareerManager.transfer_quote(athlete_id)
+	if not bool(quote.get("ok", false)):
+		return
+	var athlete: Dictionary = quote.athlete
+	var dialog := _modal_panel(Vector2(670, 520))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	dialog.add_child(box)
+	box.add_child(_label("MESA DE NEGOCIAÇÃO", 13, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label(String(athlete.name).to_upper(), 29, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("%s  •  OVR %d  •  POT %d  •  INTERESSE %d%%" % [String(athlete.role), int(athlete.overall), int(athlete.potential), int(quote.interest)], 14, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	var finance_panel := _panel()
+	box.add_child(finance_panel)
+	var finance_grid := GridContainer.new()
+	finance_grid.columns = 2
+	finance_grid.add_theme_constant_override("h_separation", 18)
+	finance_grid.add_theme_constant_override("v_separation", 10)
+	finance_panel.add_child(finance_grid)
+	finance_grid.add_child(_career_metric("TAXA/EMPRÉSTIMO", "€ %s" % _format_number(int(quote.fee))))
+	finance_grid.add_child(_career_metric("SALÁRIO ANUAL", "€ %s" % _format_number(int(quote.salary))))
+	finance_grid.add_child(_career_metric("COMISSÃO DO AGENTE", "€ %s" % _format_number(int(quote.agent_fee))))
+	finance_grid.add_child(_career_metric("LUVAS", "€ %s" % _format_number(int(quote.signing_bonus))))
+	box.add_child(_label("CUSTO IMEDIATO  •  € %s" % _format_number(int(quote.upfront)), 20, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("CONTRATO  •  %d TEMPORADAS  •  sem uso de moeda premium" % int(quote.contract_seasons), 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 10)
+	box.add_child(actions)
+	actions.add_child(_button("CANCELAR", _close_modal, false))
+	var confirm := _button("CONFIRMAR CONTRATAÇÃO", func() -> void: _close_modal(); _career_sign_athlete(athlete_id), true)
+	confirm.disabled = not bool(quote.affordable) or int(quote.interest) < 35
+	actions.add_child(confirm)
+
+func _career_sign_athlete(athlete_id: String) -> void:
+	var result := CareerManager.sign_athlete(athlete_id)
+	var quote: Dictionary = result.get("quote", {})
+	var body := "%s assinou por %d temporadas. Custo imediato: € %s." % [String(Dictionary(result.get("athlete", {})).get("name", "Atleta")), int(quote.get("contract_seasons", 3)), _format_number(int(result.get("cost", 0)))] if bool(result.get("ok", false)) else String(result.get("reason", "Negociação indisponível"))
+	_show_career_message("CONTRATO ASSINADO" if bool(result.get("ok", false)) else "NEGOCIAÇÃO ENCERRADA", body, Callable(self, "show_career_section").bind("market"))
+
+func _career_renew_contract(athlete_id: String) -> void:
+	var result := CareerManager.renew_athlete_contract(athlete_id)
+	_show_career_message("RENOVAÇÃO CONFIRMADA" if bool(result.get("ok", false)) else "RENOVAÇÃO PENDENTE", "Novo vínculo por três temporadas." if bool(result.get("ok", false)) else String(result.get("reason", "Não foi possível renovar.")), Callable(self, "show_career_section").bind("market"))
+
+func _career_respond_transfer_offer(offer_id: String, accept: bool) -> void:
+	var result := CareerManager.respond_transfer_offer(offer_id, accept)
+	_show_career_message("PROPOSTA ACEITA" if accept and bool(result.get("ok", false)) else ("PROPOSTA RECUSADA" if bool(result.get("ok", false)) else "DECISÃO INDISPONÍVEL"), "A diretoria atualizou o elenco e o orçamento." if bool(result.get("ok", false)) else String(result.get("reason", "Oferta expirada.")), Callable(self, "show_career_section").bind("market"))
+
+func _populate_career_training(root: VBoxContainer) -> void:
+	var athlete := CareerManager.active_athlete()
+	root.add_child(_label("TREINO PRÉ-PARTIDA  •  %s  •  FADIGA %d" % [String(athlete.name).to_upper(), int(athlete.fatigue)], 18, COLOR_CYAN))
+	root.add_child(_label("Cada sessão abre a mesa real. Encaçape bolas e finalize o treino; o bônus vale somente para a próxima partida da carreira.", 14, COLOR_MUTED))
+	for attribute in CareerTrainingManager.TRAINING_LABELS:
+		root.add_child(_button(String(CareerTrainingManager.TRAINING_LABELS[attribute]).to_upper(), Callable(self, "_start_career_training").bind(String(attribute)), false))
+	root.add_child(_button("PRESERVAR ENERGIA  •  VOLTAR À PRÉ-PARTIDA", show_career_pre_match, true))
+
+func _populate_career_academy(root: VBoxContainer) -> void:
+	root.add_child(_button("ENVIAR OLHEIRO  •  € 7.000", _career_scout_youth, true))
+	for athlete: Dictionary in CareerManager.state.academy:
+		var estimate: Dictionary = athlete.get("scouting_range", {})
+		root.add_child(_label("%s  •  %d anos  •  OVR %d–%d  •  POT %d–%d" % [String(athlete.name), int(athlete.age), int(estimate.get("overall_min", athlete.overall)), int(estimate.get("overall_max", athlete.overall)), int(estimate.get("potential_min", athlete.potential)), int(estimate.get("potential_max", athlete.potential))], 15, COLOR_TEXT))
+		root.add_child(_button("PROMOVER AO ELENCO", Callable(self, "_career_promote_youth").bind(String(athlete.id)), false))
+
+func _career_scout_youth() -> void:
+	var result := CareerManager.scout_youth()
+	_show_career_message("TALENTO ENCONTRADO" if bool(result.get("ok", false)) else "OLHEIRO NÃO VIAJOU", String(Dictionary(result.get("athlete", {})).get("name", result.get("reason", ""))), Callable(self, "show_career_section").bind("academy"))
+
+func _career_promote_youth(athlete_id: String) -> void:
+	CareerManager.promote_youth(athlete_id)
+	show_career_section.call_deferred("academy")
+
+func _populate_career_competitions(root: VBoxContainer) -> void:
+	var season: Dictionary = CareerManager.state.season
+	var tier: Dictionary = season.get("tier", CareerSeasonManager.competition_for_reputation(int(CareerManager.state.reputation)))
+	var standings := CareerSeasonManager.standings(season, String(CareerManager.state.club.name))
+	var player_position := 8
+	for row: Dictionary in standings:
+		if bool(row.player):
+			player_position = int(row.position)
+			break
+	var hero := _panel()
+	root.add_child(hero)
+	var hero_box := VBoxContainer.new()
+	hero_box.add_theme_constant_override("separation", 9)
+	hero.add_child(hero_box)
+	var league_header := HBoxContainer.new()
+	hero_box.add_child(league_header)
+	var identity := VBoxContainer.new()
+	identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	league_header.add_child(identity)
+	identity.add_child(_label("COMPETIÇÃO PRINCIPAL", 12, Color(String(tier.color))))
+	identity.add_child(_label(String(tier.name).to_upper(), 27, COLOR_TEXT))
+	identity.add_child(_label("%s  •  %s  •  %s" % [String(tier.division), String(tier.region), String(tier.format)], 13, COLOR_MUTED))
+	var position_box := VBoxContainer.new()
+	league_header.add_child(position_box)
+	position_box.add_child(_label("POSIÇÃO", 11, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	position_box.add_child(_label("#%d" % player_position, 34, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var competition_metrics := GridContainer.new()
+	competition_metrics.columns = 4
+	competition_metrics.add_theme_constant_override("h_separation", 16)
+	hero_box.add_child(competition_metrics)
+	competition_metrics.add_child(_career_metric("PONTOS", "%d" % int(season.points)))
+	competition_metrics.add_child(_career_metric("CAMPANHA", "%dV  %dD" % [int(season.league_wins), int(season.league_losses)]))
+	competition_metrics.add_child(_career_metric("PREMIAÇÃO", "€ %s" % _format_number(int(tier.prize))))
+	competition_metrics.add_child(_career_metric("CORTE DE ACESSO", "%d PTS" % int(tier.promotion_points)))
+	var next_tier := CareerSeasonManager.next_competition(String(tier.id))
+	var objective_text := "DEFENDER O TÍTULO MUNDIAL" if String(next_tier.id) == String(tier.id) else "ACESSO À %s" % String(next_tier.name).to_upper()
+	hero_box.add_child(_label("OBJETIVO DA DIRETORIA  •  %s  •  TOP 2 SOBE  •  7º–8º REBAIXAM" % objective_text, 12, COLOR_CYAN))
+
+	root.add_child(_label("CLASSIFICAÇÃO AO VIVO", 19, COLOR_GOLD))
+	var table_panel := _panel()
+	root.add_child(table_panel)
+	var table := GridContainer.new()
+	table.columns = 6
+	table.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	table.add_theme_constant_override("h_separation", 12)
+	table.add_theme_constant_override("v_separation", 7)
+	table_panel.add_child(table)
+	for header in ["POS", "CLUBE", "J", "V", "D", "PTS"]:
+		var header_cell := _label(header, 11, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER if header != "CLUBE" else HORIZONTAL_ALIGNMENT_LEFT)
+		if header == "CLUBE":
+			header_cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		table.add_child(header_cell)
+	for row: Dictionary in standings:
+		var row_color := COLOR_CYAN if bool(row.player) else (COLOR_GOLD if int(row.position) <= 2 else COLOR_TEXT)
+		table.add_child(_label("%d" % int(row.position), 13, row_color, HORIZONTAL_ALIGNMENT_CENTER))
+		var club_cell := _label(("◆  " if bool(row.player) else "") + String(row.club), 13, row_color)
+		club_cell.custom_minimum_size.x = 420
+		club_cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		table.add_child(club_cell)
+		table.add_child(_label("%d" % int(row.played), 13, row_color, HORIZONTAL_ALIGNMENT_CENTER))
+		table.add_child(_label("%d" % int(row.wins), 13, row_color, HORIZONTAL_ALIGNMENT_CENTER))
+		table.add_child(_label("%d" % int(row.losses), 13, row_color, HORIZONTAL_ALIGNMENT_CENTER))
+		table.add_child(_label("%d" % int(row.points), 14, row_color, HORIZONTAL_ALIGNMENT_CENTER))
+
+	root.add_child(_label("TORNEIOS DA TEMPORADA", 19, COLOR_GOLD))
+	var tournament_grid := GridContainer.new()
+	tournament_grid.columns = _responsive_menu_columns()
+	tournament_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tournament_grid.add_theme_constant_override("h_separation", 12)
+	tournament_grid.add_theme_constant_override("v_separation", 12)
+	root.add_child(tournament_grid)
+	for tournament: Dictionary in season.get("tournaments", []):
+		var cup_card := _panel()
+		cup_card.custom_minimum_size.y = 205
+		cup_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tournament_grid.add_child(cup_card)
+		var cup_box := VBoxContainer.new()
+		cup_box.add_theme_constant_override("separation", 7)
+		cup_card.add_child(cup_box)
+		cup_box.add_child(_label("🏆  %s" % String(tournament.name).to_upper(), 18, Color(String(tournament.color))))
+		cup_box.add_child(_label("%s  •  SEMANA %02d" % [String(tournament.stage), int(tournament.week)], 12, COLOR_CYAN))
+		cup_box.add_child(_label(String(tournament.format), 13, COLOR_MUTED))
+		cup_box.add_child(_label("PRÊMIO  € %s  •  PRESTÍGIO %d" % [_format_number(int(tournament.prize)), int(tournament.prestige)], 13, COLOR_GOLD))
+		cup_box.add_child(_label(_career_competition_status(String(tournament.status)), 14, COLOR_TEXT))
+
+	root.add_child(_label("PIRÂMIDE COMPETITIVA", 19, COLOR_GOLD))
+	var pyramid := GridContainer.new()
+	pyramid.columns = _responsive_menu_columns()
+	pyramid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pyramid.add_theme_constant_override("h_separation", 10)
+	pyramid.add_theme_constant_override("v_separation", 10)
+	root.add_child(pyramid)
+	for competition: Dictionary in CareerSeasonManager.COMPETITION_TIERS:
+		var tier_card := _panel()
+		tier_card.custom_minimum_size.y = 108
+		tier_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pyramid.add_child(tier_card)
+		var tier_box := VBoxContainer.new()
+		tier_card.add_child(tier_box)
+		var is_current := String(competition.id) == String(tier.id)
+		var unlocked := int(CareerManager.state.reputation) >= int(competition.min_reputation)
+		tier_box.add_child(_label(("●  " if is_current else "") + String(competition.name).to_upper(), 14, Color(String(competition.color)) if unlocked else COLOR_MUTED))
+		tier_box.add_child(_label("%s  •  REP %d" % [String(competition.division), int(competition.min_reputation)], 11, COLOR_CYAN if is_current else COLOR_MUTED))
+		tier_box.add_child(_label("ATUAL" if is_current else ("LIBERADA" if unlocked else "BLOQUEADA"), 11, COLOR_GOLD if is_current else COLOR_MUTED))
+
+func _career_competition_status(status: String) -> String:
+	return {"scheduled":"AGENDADO", "champion":"CAMPEÃO", "eliminated":"ELIMINADO", "finished":"ENCERRADO"}.get(status, status.to_upper())
+
+func _populate_career_calendar(root: VBoxContainer) -> void:
+	var season: Dictionary = CareerManager.state.season
+	var next_match := CareerManager.next_match()
+	var summary_panel := _panel()
+	root.add_child(summary_panel)
+	var summary_box := VBoxContainer.new()
+	summary_box.add_theme_constant_override("separation", 8)
+	summary_panel.add_child(summary_box)
+	summary_box.add_child(_label("AGENDA OFICIAL  •  TEMPORADA %d" % int(season.number), 13, COLOR_CYAN))
+	if not next_match.is_empty():
+		summary_box.add_child(_label("PRÓXIMO  •  SEMANA %02d  •  %s" % [int(next_match.week), String(next_match.competition).to_upper()], 23, COLOR_GOLD))
+		summary_box.add_child(_label("%s  ×  %s  •  %s  •  %s" % [String(CareerManager.state.club.name), String(next_match.opponent_club), String(next_match.venue), String(next_match.location)], 15, COLOR_TEXT))
+		summary_box.add_child(_label("%s  •  %s  •  prêmio € %s" % [String(next_match.stage), String(next_match.broadcast), _format_number(int(next_match.prize))], 12, COLOR_MUTED))
+	var progress := float(int(season.current_match_index)) / maxf(1.0, float(Array(season.schedule).size()))
+	summary_box.add_child(_stat_bar("TEMPORADA  %d / %d EVENTOS" % [int(season.current_match_index), Array(season.schedule).size()], progress))
+	root.add_child(_label("CALENDÁRIO COMPLETO", 19, COLOR_GOLD))
+	var calendar_grid := GridContainer.new()
+	calendar_grid.columns = _responsive_menu_columns()
+	calendar_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	calendar_grid.add_theme_constant_override("h_separation", 12)
+	calendar_grid.add_theme_constant_override("v_separation", 12)
+	root.add_child(calendar_grid)
+	for match_data: Dictionary in season.schedule:
+		var is_next := not next_match.is_empty() and String(match_data.id) == String(next_match.id)
+		var status := "ENCERRADO" if String(match_data.status) == "finished" else ("PRÓXIMO EVENTO" if is_next else "AGENDADO")
+		var result: Dictionary = match_data.get("result", {})
+		var card := _panel()
+		card.custom_minimum_size.y = 215
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		calendar_grid.add_child(card)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 6)
+		card.add_child(box)
+		var event_color := COLOR_GOLD if String(match_data.event_type) == "tournament" else COLOR_CYAN
+		box.add_child(_label("%s  •  %s" % [String(match_data.date_label), "TORNEIO" if String(match_data.event_type) == "tournament" else "LIGA"], 11, event_color))
+		box.add_child(_label(String(match_data.competition).to_upper(), 16, COLOR_TEXT))
+		box.add_child(_label(String(match_data.stage), 12, COLOR_MUTED))
+		box.add_child(_label("%s  ×  %s" % [String(CareerManager.state.club.name), String(match_data.opponent_club)], 14, COLOR_TEXT))
+		box.add_child(_label("%s  •  %s  •  %s" % [String(match_data.venue), String(match_data.location), String(match_data.broadcast)], 11, COLOR_MUTED))
+		if not result.is_empty():
+			box.add_child(_label("PLACAR  %d × %d  •  %s" % [int(result.get("home_score", 0)), int(result.get("away_score", 0)), "VITÓRIA" if bool(result.get("won", false)) else "DERROTA"], 14, COLOR_GOLD if bool(result.get("won", false)) else COLOR_MUTED))
+		else:
+			box.add_child(_label("%s  •  PRÊMIO € %s" % [status, _format_number(int(match_data.prize))], 13, COLOR_GOLD if is_next else COLOR_MUTED))
+
+func _populate_career_ranking(root: VBoxContainer) -> void:
+	var ranking: Dictionary = CareerManager.state.ranking
+	root.add_child(_label("#%d DO MUNDO" % int(ranking.position), 42, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	root.add_child(_label("Melhor posição: #%d  •  Pontos: %d" % [int(ranking.best_position), int(ranking.points)], 17, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	root.add_child(_label("O ranking avança exclusivamente por resultados e força dos adversários. Não pode ser comprado.", 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+
+func _populate_career_sponsors(root: VBoxContainer) -> void:
+	var active: Dictionary = CareerManager.state.get("sponsor", {})
+	if not active.is_empty():
+		root.add_child(_label("ATUAL  •  %s  •  € %s/TEMPORADA  •  META %d VITÓRIAS" % [String(active.name), _format_number(int(active.value)), int(active.wins)], 17, COLOR_GOLD))
+	for offer: Dictionary in CareerManager.state.sponsor_offers:
+		root.add_child(_label("%s  •  € %s  •  bônus € %s  •  meta %d vitórias" % [String(offer.name), _format_number(int(offer.value)), _format_number(int(offer.bonus)), int(offer.wins)], 15, COLOR_TEXT))
+		root.add_child(_button("ASSINAR COM %s" % String(offer.name).to_upper(), Callable(self, "_career_sign_sponsor").bind(String(offer.id)), false))
+
+func _career_sign_sponsor(sponsor_id: String) -> void:
+	var ok := CareerManager.sign_sponsor(sponsor_id)
+	_show_career_message("PATROCÍNIO FECHADO" if ok else "OFERTA INDISPONÍVEL", "O valor foi creditado na conta do clube." if ok else "A proposta não pôde ser aceita.", Callable(self, "show_career_section").bind("sponsors"))
+
+func _populate_career_news(root: VBoxContainer) -> void:
+	var news: Array = CareerManager.state.get("news", [])
+	if news.is_empty():
+		root.add_child(_label("A redação ainda não publicou notícias nesta temporada.", 16, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+		return
+	var featured: Dictionary = news[0]
+	var featured_meta: Dictionary = CareerEventManager.CATEGORY_META.get(String(featured.get("category", "club")), CareerEventManager.CATEGORY_META.club)
+	var lead := _panel()
+	lead.custom_minimum_size.y = 210
+	root.add_child(lead)
+	var lead_box := VBoxContainer.new()
+	lead_box.add_theme_constant_override("separation", 10)
+	lead.add_child(lead_box)
+	var lead_top := HBoxContainer.new()
+	lead_box.add_child(lead_top)
+	var category := _label("%s  %s" % [String(featured.get("icon", featured_meta.icon)), String(featured.get("category_label", featured_meta.label))], 12, Color(String(featured.get("color", featured_meta.color))))
+	category.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lead_top.add_child(category)
+	lead_top.add_child(_label(String(featured.get("kicker", "DESTAQUE")), 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_RIGHT))
+	lead_box.add_child(_label(String(featured.title), 30, COLOR_TEXT))
+	var lead_body := _label(String(featured.body), 16, COLOR_MUTED)
+	lead_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lead_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lead_box.add_child(lead_body)
+	lead_box.add_child(_label("%s  •  TEMPORADA %d  •  SEMANA %02d" % [String(featured.get("source", featured_meta.source)), int(featured.get("season", 1)), int(featured.get("week", 1))], 12, COLOR_CYAN))
+
+	var category_counts := {}
+	for item: Dictionary in news:
+		var category_id := String(item.get("category", "club"))
+		category_counts[category_id] = int(category_counts.get(category_id, 0)) + 1
+	var categories := GridContainer.new()
+	categories.columns = _responsive_menu_columns()
+	categories.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	categories.add_theme_constant_override("h_separation", 8)
+	categories.add_theme_constant_override("v_separation", 8)
+	root.add_child(categories)
+	for category_id in category_counts:
+		var meta: Dictionary = CareerEventManager.CATEGORY_META.get(String(category_id), CareerEventManager.CATEGORY_META.club)
+		var category_panel := _panel()
+		category_panel.custom_minimum_size.y = 62
+		category_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		categories.add_child(category_panel)
+		var category_label := _label("%s  %s  •  %d" % [String(meta.icon), String(meta.label), int(category_counts[category_id])], 13, Color(String(meta.color)), HORIZONTAL_ALIGNMENT_CENTER)
+		category_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		category_panel.add_child(category_label)
+
+	root.add_child(_label("ÚLTIMAS NOTÍCIAS", 19, COLOR_GOLD))
+	var feed := GridContainer.new()
+	feed.columns = _responsive_menu_columns()
+	feed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	feed.add_theme_constant_override("h_separation", 12)
+	feed.add_theme_constant_override("v_separation", 12)
+	root.add_child(feed)
+	for index in range(1, mini(news.size(), 13)):
+		var item: Dictionary = news[index]
+		var item_meta: Dictionary = CareerEventManager.CATEGORY_META.get(String(item.get("category", "club")), CareerEventManager.CATEGORY_META.club)
+		var card := _panel()
+		card.custom_minimum_size.y = 210
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		feed.add_child(card)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 7)
+		card.add_child(box)
+		var item_top := HBoxContainer.new()
+		box.add_child(item_top)
+		var item_category := _label("%s  %s" % [String(item.get("icon", item_meta.icon)), String(item.get("category_label", item_meta.label))], 11, Color(String(item.get("color", item_meta.color))))
+		item_category.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		item_top.add_child(item_category)
+		item_top.add_child(_label("S%02d  •  T%d" % [int(item.get("week", 1)), int(item.get("season", 1))], 10, COLOR_MUTED, HORIZONTAL_ALIGNMENT_RIGHT))
+		var item_title := _label(String(item.title), 18, COLOR_TEXT)
+		item_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(item_title)
+		var item_body := _label(String(item.body), 13, COLOR_MUTED)
+		item_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		item_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		box.add_child(item_body)
+		box.add_child(_label(String(item.get("source", item_meta.source)), 11, COLOR_CYAN))
+	if news.size() > 13:
+		root.add_child(_label("Arquivo da redação  •  exibindo 13 de %d publicações" % news.size(), 12, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+
+func _populate_career_finances(root: VBoxContainer) -> void:
+	root.add_child(_label("SALDO  •  € %s" % _format_number(int(CareerManager.state.career_credits)), 28, COLOR_GOLD))
+	root.add_child(_label("Cosméticos ficam na Loja Oficial do jogo e o item equipado também aparece nas partidas da carreira.", 15, COLOR_CYAN))
+	for transaction: Dictionary in CareerManager.state.transactions:
+		var amount := int(transaction.amount)
+		root.add_child(_label("%s€ %s  •  %s" % ["+" if amount > 0 else "", _format_number(amount), String(transaction.category).replace("_", " ").to_upper()], 14, COLOR_TEXT))
+
+func _show_career_message(title_text: String, body_text: String, continue_action: Callable) -> void:
+	var dialog := _modal_panel(Vector2(520, 300))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 16)
+	dialog.add_child(box)
+	box.add_child(_label(title_text, 27, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var body := _label(body_text, 16, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(body)
+	box.add_child(_button("CONTINUAR", func() -> void: _close_modal(); continue_action.call(), true))
+
+func show_career_pre_match() -> void:
+	if not CareerManager.has_career() or CareerManager.next_match().is_empty():
+		show_career_hub()
+		return
+	screen = &"career_pre_match"
+	_clear_screen()
+	var root := _career_screen_root("PRÉ-PARTIDA", show_career_hub)
+	var athlete := CareerManager.active_athlete()
+	var match_data := CareerManager.next_match()
+	var opponent: Dictionary = match_data.opponent
+	root.add_child(_label("%s  ×  %s" % [String(athlete.name).to_upper(), String(opponent.name).to_upper()], 29, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	root.add_child(_label("%s  •  %s" % [String(match_data.opponent_club), String(match_data.competition)], 15, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	var analysis := _panel()
+	root.add_child(analysis)
+	var analysis_box := VBoxContainer.new()
+	analysis.add_child(analysis_box)
+	analysis_box.add_child(_label("ANÁLISE DO ADVERSÁRIO", 17, COLOR_GOLD))
+	analysis_box.add_child(_label("Precisão %d  •  Efeito %d  •  Defesa %d  •  Controle %d  •  Mentalidade %d" % [int(opponent.precision), int(opponent.spin), int(opponent.defense), int(opponent.power_control), int(opponent.emotional_control)], 15, COLOR_TEXT))
+	analysis_box.add_child(_label(_career_opponent_tendency(opponent), 14, COLOR_MUTED))
+	var strategy_labels := {"balanced":"EQUILIBRADO", "aggressive":"AGRESSIVO", "defensive":"DEFENSIVO", "position":"POSIÇÃO", "precision":"PRECISÃO"}
+	root.add_child(_label("ESTRATÉGIA  •  %s" % String(strategy_labels.get(String(CareerManager.state.strategy), "EQUILIBRADO")), 16, COLOR_CYAN))
+	var strategies := GridContainer.new()
+	strategies.name = "CareerStrategiesGrid"
+	strategies.columns = _responsive_menu_columns()
+	strategies.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	strategies.add_theme_constant_override("h_separation", 8)
+	strategies.add_theme_constant_override("v_separation", 8)
+	root.add_child(strategies)
+	for strategy_data in [["EQUILIBRADO", "balanced"], ["AGRESSIVO", "aggressive"], ["DEFENSIVO", "defensive"], ["POSIÇÃO", "position"], ["PRECISÃO", "precision"]]:
+		strategies.add_child(_button(String(strategy_data[0]), Callable(self, "_career_set_strategy").bind(String(strategy_data[1])), String(CareerManager.state.strategy) == String(strategy_data[1]), 120))
+	var bonuses: Dictionary = athlete.get("temporary_bonuses", {})
+	var bonus_text := "Nenhum bônus preparado" if bonuses.is_empty() else "Bônus temporários: %s" % JSON.stringify(bonuses)
+	root.add_child(_label("ENERGIA %d  •  FADIGA %d  •  %s" % [int(athlete.energy), int(athlete.fatigue), bonus_text], 14, COLOR_MUTED))
+	root.add_child(_button("TREINO NA MESA REAL", Callable(self, "show_career_section").bind("training"), false))
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 10)
+	root.add_child(actions)
+	actions.add_child(_button("JOGAR", Callable(self, "_start_career_match").bind("play"), true))
+	actions.add_child(_button("ASSISTIR", Callable(self, "_start_career_match").bind("watch"), false))
+	actions.add_child(_button("SIMULAR", _simulate_career_match, false))
+	_enforce_career_touch_targets(root)
+
+func _career_opponent_tendency(opponent: Dictionary) -> String:
+	var weakest := "defesa"
+	var weakest_value := int(opponent.get("defense", 50))
+	for item in [["efeito lateral", "spin"], ["controle de força", "power_control"], ["jogo de tabela", "bank_shot"], ["controle emocional", "emotional_control"]]:
+		if int(opponent.get(String(item[1]), 50)) < weakest_value:
+			weakest = String(item[0])
+			weakest_value = int(opponent.get(String(item[1]), 50))
+	return "Tendência: perde eficiência sob pressão quando precisa de %s." % weakest
+
+func _career_set_strategy(strategy: String) -> void:
+	CareerManager.set_strategy(strategy)
+	show_career_pre_match.call_deferred()
+
+func _start_career_training(attribute: String) -> void:
+	if not CareerManager.begin_training(attribute):
+		return
+	career_training_active = true
+	career_match_active = false
+	career_watch_active = false
+	story_match_active = false
+	tournament_match_active = false
+	current_mode = &"practice"
+	current_region = GameContent.region("velvet")
+	current_npc = GameContent.npc("n00")
+	show_match()
+
+func _finish_career_training() -> void:
+	if not career_training_active:
+		return
+	if game != null:
+		game.paused = true
+	var result := CareerManager.finish_training()
+	career_training_active = false
+	var score := int(result.get("score", 0))
+	var bonus := int(result.get("bonus", 0))
+	_show_career_message("TREINO %d/100" % score, "Bônus temporário +%d para a próxima partida. Fadiga +%d." % [bonus, int(result.get("fatigue", 0))], show_career_pre_match)
+
+func _start_career_match(mode: String) -> void:
+	var context := CareerManager.prepare_match(mode)
+	if context.is_empty():
+		return
+	var opponent: Dictionary = context.opponent
+	current_npc = {
+		"id":String(opponent.id), "name":String(opponent.name), "portrait":absi(hash(String(opponent.id))) % 60,
+		"difficulty":String(CareerAIStrategy._difficulty_for_overall(int(opponent.overall))), "personality":String(opponent.personality),
+		"win":"Vitória importante para o clube.", "loss":"O calendário continua; é hora de ajustar a preparação.",
+	}
+	current_region = GameContent.region("velvet")
+	current_mode = &"career_match"
+	story_match_active = false
+	tournament_match_active = false
+	career_match_active = true
+	career_watch_active = mode == "watch"
+	career_match_assumed = false
+	_selected_difficulty_active = false
+	show_match()
+
+func _simulate_career_match() -> void:
+	var result := CareerManager.simulate_next_match()
+	if result.is_empty():
+		return
+	var title := "VITÓRIA NA SIMULAÇÃO" if bool(result.won) else "DERROTA NA SIMULAÇÃO"
+	var body := "Placar %d × %d  •  Chance calculada %d%%  •  Prêmio € %s" % [int(result.home_score), int(result.away_score), roundi(float(result.win_probability) * 100.0), _format_number(int(result.reward))]
+	_show_career_message(title, body, show_career_hub)
+
+func _assume_career_match() -> void:
+	if game != null and game.assume_local_control():
+		career_watch_active = false
+		career_match_assumed = true
+
+func _enforce_career_touch_targets(root: Node) -> void:
+	var portrait := get_viewport_rect().size.y > get_viewport_rect().size.x
+	var minimum_height := 86.0 if portrait else 54.0
+	var pending: Array[Node] = [root]
+	while not pending.is_empty():
+		var current: Node = pending.pop_back()
+		if current is Button:
+			var button := current as Button
+			button.custom_minimum_size.y = maxf(button.custom_minimum_size.y, minimum_height)
+		for child in current.get_children():
+			pending.append(child)
+
+func _run_career_integration_smoke() -> void:
+	CareerManager.persistence_enabled = false
+	CareerManager.state = CareerManager._default_state()
+	if not CareerManager.create_career("Clube Teste"):
+		push_error("CAREER_SMOKE: não criou carreira")
+		get_tree().quit(1)
+		return
+	var base_profile := AIDifficultyProfile.for_id(&"normal")
+	var base_sigma := base_profile.aim_sigma
+	_start_career_match("watch")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if game == null or not career_match_active or not game.career_watch_mode:
+		push_error("CAREER_SMOKE: assistir não iniciou na mesa existente")
+		get_tree().quit(1)
+		return
+	if game.ai.profile == base_profile or game.local_ai.profile == base_profile:
+		push_error("CAREER_SMOKE: perfis da carreira não são isolados")
+		get_tree().quit(1)
+		return
+	var neutral_cue := GameContent.cue("aurora")
+	if not is_equal_approx(game.cue_power_multiplier, float(neutral_cue.power)) or not is_equal_approx(game.cue_spin_multiplier, float(neutral_cue.spin)):
+		push_error("CAREER_SMOKE: cosmético oficial alterou a física da carreira")
+		get_tree().quit(1)
+		return
+	if not is_equal_approx(AIDifficultyProfile.for_id(&"normal").aim_sigma, base_sigma):
+		push_error("CAREER_SMOKE: perfil global da IA foi alterado")
+		get_tree().quit(1)
+		return
+	if not game.assume_local_control():
+		push_error("CAREER_SMOKE: não foi possível assumir a partida")
+		get_tree().quit(1)
+		return
+	CareerManager.recover_interrupted_match()
+	if not CareerManager.begin_training("precision"):
+		push_error("CAREER_SMOKE: treino não iniciou")
+		get_tree().quit(1)
+		return
+	CareerManager.record_training_pocket(3)
+	var training_result := CareerManager.finish_training(91)
+	if int(training_result.get("bonus", 0)) != 4 or int(CareerManager.active_athlete().precision) == int(CareerAthleteManager.effective_attributes(CareerManager.active_athlete()).precision):
+		push_error("CAREER_SMOKE: bônus temporário inválido")
+		get_tree().quit(1)
+		return
+	if not SaveService.defaults().has("career") or not SaveService.defaults().has("cosmetics") or int(SaveService.defaults().version) != SaveService.CURRENT_VERSION:
+		push_error("CAREER_SMOKE: migração do save ausente")
+		get_tree().quit(1)
+		return
+	print("CAREER_INTEGRATION_SMOKE: PASS • mesa real, IA isolada, assumir, treino e save")
+	get_tree().quit(0)
+
 
 func _start_mode(mode: StringName) -> void:
 	story_match_active = false
@@ -1371,9 +2212,9 @@ func _on_lan_remote_cue_placement(requested_position: Vector2) -> void:
 		if not game.perform_remote_cue_placement(requested_position):
 			MultiplayerManager.reject_remote_action()
 
-func _on_remote_cue_pose_received(angle: float, power: float, spin: Vector2, phase: int) -> void:
+func _on_remote_cue_pose_received(angle: float, power: float, spin: Vector2, phase: int, cosmetic_cue_id: String) -> void:
 	if current_mode == &"lan_versus" and game != null:
-		game.perform_remote_cue_pose(angle, power, spin, phase)
+		game.perform_remote_cue_pose(angle, power, spin, phase, cosmetic_cue_id)
 
 func _on_authoritative_shot_received(angle: float, power: float, spin: Vector2, cue_id: String) -> void:
 	if current_mode == &"lan_versus" and game != null:
@@ -1418,16 +2259,21 @@ func show_modes() -> void:
 	root_box.add_child(_label("Oito desafios jogáveis, cada um com mesa, objetivo e condição de vitória próprios.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 	root_box.add_child(_difficulty_selector_panel("DIFICULDADE DO RIVAL", "Vale para os oito modos abaixo, todos disputados contra a IA."))
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_child(scroll)
 	var grid := GridContainer.new()
-	grid.columns = 1 if _is_compact_layout() else 3
+	grid.columns = _responsive_menu_columns()
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_theme_constant_override("h_separation", 14)
 	grid.add_theme_constant_override("v_separation", 14)
 	scroll.add_child(grid)
 	for mode_data in SPECIAL_MODES:
 		var card := _panel()
-		card.custom_minimum_size = Vector2(0 if _is_compact_layout() else 355, 245)
+		card.custom_minimum_size.y = 245
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		grid.add_child(card)
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 9)
@@ -1455,10 +2301,14 @@ func show_tournament_mode_selection() -> void:
 	introduction.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root_box.add_child(introduction)
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_child(scroll)
 	var grid := GridContainer.new()
-	grid.columns = 1 if _is_compact_layout() else 3
+	grid.columns = _responsive_menu_columns()
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_theme_constant_override("h_separation", 18)
 	grid.add_theme_constant_override("v_separation", 18)
 	scroll.add_child(grid)
@@ -1469,7 +2319,8 @@ func show_tournament_mode_selection() -> void:
 	]
 	for mode_data in tournament_modes:
 		var card := _panel()
-		card.custom_minimum_size = Vector2(0 if _is_compact_layout() else 350, 300)
+		card.custom_minimum_size.y = 300
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		grid.add_child(card)
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 13)
@@ -1524,6 +2375,9 @@ func show_tournament_draw() -> void:
 	root_box.add_child(_label("SORTEIO CONCLUÍDO", 30, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	root_box.add_child(_label("Os participantes foram distribuídos sem repetição. Todos jogam contra todos dentro do grupo.", 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_child(scroll)
 	var groups_row := HBoxContainer.new()
@@ -1572,13 +2426,12 @@ func show_tournament_groups() -> void:
 	var root_box := _tournament_screen_root("FASE DE GRUPOS  •  %s" % String(TournamentManager.state.mode_label), show_tournament_resume)
 	_add_tournament_next_match(root_box)
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_child(scroll)
-	var groups_layout: BoxContainer
-	if _is_compact_layout():
-		groups_layout = VBoxContainer.new()
-	else:
-		groups_layout = HBoxContainer.new()
+	var groups_layout: BoxContainer = HBoxContainer.new()
 	groups_layout.add_theme_constant_override("separation", 16)
 	scroll.add_child(groups_layout)
 	var groups: Array = TournamentManager.state.groups
@@ -1628,6 +2481,9 @@ func show_tournament_bracket() -> void:
 		_animate_tournament_highlight.call_deferred(final_banner)
 	_add_tournament_next_match(root_box)
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_child(scroll)
 	var bracket := HBoxContainer.new()
@@ -1984,17 +2840,22 @@ func show_story_entry() -> void:
 	root_box.add_child(continue_button)
 	root_box.add_child(_label("CARREGAR SAVE", 22, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_child(scroll)
 	var slots_grid := GridContainer.new()
-	slots_grid.columns = 1 if _is_compact_layout() else 3
+	slots_grid.columns = _responsive_menu_columns()
+	slots_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slots_grid.add_theme_constant_override("h_separation", 14)
 	slots_grid.add_theme_constant_override("v_separation", 14)
 	scroll.add_child(slots_grid)
 	for summary_value in summaries:
 		var summary: Dictionary = summary_value
 		var card := _panel()
-		card.custom_minimum_size = Vector2(0 if _is_compact_layout() else 345, 250)
+		card.custom_minimum_size.y = 250
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		slots_grid.add_child(card)
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 10)
@@ -2049,16 +2910,23 @@ func show_regions() -> void:
 	var story_state := SaveService.story_state()
 	root_box.add_child(_label("INVESTIGAÇÃO  •  %d/60 PISTAS  •  CAPÍTULO %d/6" % [story_state.clues_found.size(), maxi(1, int(story_state.chapter))], 13, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_child(scroll)
-	var cards := HBoxContainer.new()
-	cards.add_theme_constant_override("separation", 14)
+	var cards := GridContainer.new()
+	cards.columns = _responsive_menu_columns()
+	cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cards.add_theme_constant_override("h_separation", 14)
+	cards.add_theme_constant_override("v_separation", 14)
 	scroll.add_child(cards)
 	for region_data in GameContent.REGIONS:
 		var unlocked := _is_story_region_unlocked(region_data)
 		var progress := GameContent.region_progress(region_data, SaveService.data.defeated_npcs)
 		var card := _panel()
-		card.custom_minimum_size = Vector2(295, 600)
+		card.custom_minimum_size.y = 520
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cards.add_child(card)
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 7)
@@ -2111,17 +2979,24 @@ func show_region_story(region_data: Dictionary) -> void:
 	var progress_text := "SESSÃO ADMINISTRATIVA • TODOS OS RIVAIS DISPONÍVEIS • PROGRESSO NÃO SERÁ SALVO" if _editor_story_unlock_all else "PROGRESSO DO DISTRITO  •  %d/10 RIVAIS VENCIDOS  •  VENÇA TODOS PARA AVANÇAR" % GameContent.region_progress(region_data, SaveService.data.defeated_npcs)
 	root_box.add_child(_label(progress_text, 13, COLOR_CYAN if _editor_story_unlock_all else COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_child(scroll)
-	var roster := HBoxContainer.new()
-	roster.add_theme_constant_override("separation", 12)
+	var roster := GridContainer.new()
+	roster.columns = _responsive_menu_columns()
+	roster.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	roster.add_theme_constant_override("h_separation", 12)
+	roster.add_theme_constant_override("v_separation", 12)
 	scroll.add_child(roster)
 	var region_npcs := GameContent.npcs_for_region(String(region_data.id))
 	for npc_data in region_npcs:
 		var previous_defeated: bool = _editor_story_unlock_all or GameContent.is_npc_unlocked(npc_data, SaveService.data.defeated_npcs)
 		var defeated: bool = SaveService.data.defeated_npcs.has(String(npc_data.id))
 		var card := _panel()
-		card.custom_minimum_size = Vector2(240, 500)
+		card.custom_minimum_size.y = 460
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		roster.add_child(card)
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 7)
@@ -2268,16 +3143,21 @@ func _show_story_choice(region_data: Dictionary, npc_data: Dictionary, choice: D
 	warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(warning)
 	var options_scroll: ScrollContainer = TouchScrollContainerScene.new()
+	options_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	options_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	options_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(options_scroll)
-	var options_box := VBoxContainer.new()
+	var options_box := GridContainer.new()
+	options_box.columns = 2 if _responsive_menu_columns() == 2 else 3
 	options_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	options_box.add_theme_constant_override("separation", 9)
+	options_box.add_theme_constant_override("h_separation", 9)
+	options_box.add_theme_constant_override("v_separation", 9)
 	options_scroll.add_child(options_box)
 	for option_value in choice.get("options", []):
 		var option: Dictionary = option_value
 		var option_button := _button(String(option.get("text", "Decidir")), Callable(self, "_select_story_choice").bind(region_data, npc_data, option), false)
 		option_button.custom_minimum_size.y = 58
+		option_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		options_box.add_child(option_button)
 	box.add_child(_button("VOLTAR À CONVERSA", func() -> void: _close_modal(); _show_npc_dialogue(region_data, npc_data), false))
 
@@ -2287,7 +3167,11 @@ func _select_story_choice(region_data: Dictionary, npc_data: Dictionary, option:
 	_close_modal()
 	_start_npc_match(region_data, npc_data)
 
-func show_shop(focus_id: String = "") -> void:
+func show_shop(focus_id: String = "", preserve_career_return: bool = false) -> void:
+	if preserve_career_return:
+		_customization_back_to_career = true
+	elif screen != &"shop" and screen != &"customization":
+		_customization_back_to_career = false
 	screen = &"shop"
 	_clear_screen()
 	var focus := GameContent.cue(focus_id if not focus_id.is_empty() else String(SaveService.data.selected_cue))
@@ -2296,8 +3180,9 @@ func show_shop(focus_id: String = "") -> void:
 	safe_root.add_child(root_box)
 	var top := HBoxContainer.new()
 	root_box.add_child(top)
-	top.add_child(_button("‹  MENU", show_main_menu, false, 130))
-	var heading := _label("OFICINA NEON", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	var shop_back_action := show_career_hub if _customization_back_to_career else show_main_menu
+	top.add_child(_button("‹  VOLTAR", shop_back_action, false, 130))
+	var heading := _label("LOJA OFICIAL • TACOS", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
 	top.add_child(_currency_chip())
@@ -2311,20 +3196,22 @@ func show_shop(focus_id: String = "") -> void:
 	catalog.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	catalog.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	catalog.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	catalog.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	catalog.follow_focus = true
 	content.add_child(catalog)
-	var grid := GridContainer.new()
-	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var viewport_width := get_viewport_rect().size.x
-	grid.columns = 2 if viewport_width < 1050.0 else (3 if viewport_width < 1450.0 else 4)
-	grid.add_theme_constant_override("h_separation", 12)
-	grid.add_theme_constant_override("v_separation", 12)
-	catalog.add_child(grid)
+	var cue_grid := GridContainer.new()
+	cue_grid.columns = _responsive_menu_columns()
+	cue_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cue_grid.add_theme_constant_override("h_separation", 12)
+	cue_grid.add_theme_constant_override("v_separation", 12)
+	catalog.add_child(cue_grid)
 	for cue_data in GameContent.cues():
 		var owned: bool = SaveService.data.unlocked_cues.has(String(cue_data.id))
 		var selected: bool = String(SaveService.data.selected_cue) == String(cue_data.id)
 		var card := _panel()
 		card.custom_minimum_size = Vector2(178, 278)
-		grid.add_child(card)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cue_grid.add_child(card)
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 5)
 		card.add_child(box)
@@ -2390,6 +3277,182 @@ func _equip_cue(cue_id: String) -> void:
 		current_cue = GameContent.cue(cue_id)
 		show_shop(cue_id)
 
+func _open_customization() -> void:
+	show_customization("table")
+
+func show_customization(category: String = "cue", focus_id: String = "") -> void:
+	if category == "cue":
+		show_shop(focus_id, _customization_back_to_career)
+		return
+	screen = &"customization"
+	_clear_screen()
+	CosmeticManager.refresh_unlocks()
+	var items := CosmeticData.items_for(category)
+	if items.is_empty():
+		category = "table"
+		items = CosmeticData.items_for(category)
+	var focus: Dictionary = items[0]
+	if focus_id.is_empty():
+		var category_definition: Dictionary = _cosmetic_category(category)
+		var slots: Array = category_definition.get("slots", [String(category_definition.get("slot", category))])
+		focus_id = String(Dictionary(CosmeticManager.state.get("equipped", {})).get(String(slots[0]), ""))
+	for item_data in items:
+		if String(item_data.id) == focus_id:
+			focus = item_data
+			break
+	var root_box := VBoxContainer.new()
+	root_box.add_theme_constant_override("separation", 9)
+	safe_root.add_child(root_box)
+	var top := HBoxContainer.new()
+	root_box.add_child(top)
+	var back_action := show_career_hub if _customization_back_to_career else show_main_menu
+	top.add_child(_button("‹  VOLTAR", back_action, false, 130))
+	var heading := _label("LOJA OFICIAL • VISUAIS", 27, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(heading)
+	top.add_child(_currency_chip())
+	root_box.add_child(_workshop_tabs(&"cosmetics"))
+	var categories := GridContainer.new()
+	categories.columns = _responsive_menu_columns()
+	categories.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	categories.add_theme_constant_override("h_separation", 7)
+	categories.add_theme_constant_override("v_separation", 7)
+	root_box.add_child(categories)
+	for category_data in CosmeticData.CATEGORIES:
+		var category_id := String(category_data.id)
+		categories.add_child(_button(String(category_data.label), Callable(self, "show_customization").bind(category_id, ""), category_id == category, 126))
+	if category == "effects":
+		root_box.add_child(_cosmetic_effect_settings())
+	var viewport_width := get_viewport_rect().size.x
+	var content: BoxContainer = VBoxContainer.new() if viewport_width < 900.0 else HBoxContainer.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.add_theme_constant_override("separation", 12)
+	root_box.add_child(content)
+	var catalog: ScrollContainer = TouchScrollContainerScene.new()
+	catalog.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	catalog.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	catalog.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	catalog.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	catalog.follow_focus = true
+	content.add_child(catalog)
+	var cosmetic_grid := GridContainer.new()
+	cosmetic_grid.columns = _responsive_menu_columns()
+	cosmetic_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cosmetic_grid.add_theme_constant_override("h_separation", 10)
+	cosmetic_grid.add_theme_constant_override("v_separation", 10)
+	catalog.add_child(cosmetic_grid)
+	for item_data in items:
+		var cosmetic_card := _cosmetic_card(item_data, category, String(focus.id))
+		cosmetic_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cosmetic_grid.add_child(cosmetic_card)
+	var detail_scroll: ScrollContainer = TouchScrollContainerScene.new()
+	detail_scroll.custom_minimum_size = Vector2(310, 250)
+	detail_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	content.add_child(detail_scroll)
+	detail_scroll.add_child(_cosmetic_detail(focus, category))
+
+func _cosmetic_category(category: String) -> Dictionary:
+	for definition in CosmeticData.CATEGORIES:
+		if String(definition.id) == category:
+			return definition
+	return CosmeticData.CATEGORIES[0]
+
+func _cosmetic_card(item_data: Dictionary, category: String, focus_id: String) -> PanelContainer:
+	var card := _panel()
+	card.custom_minimum_size = Vector2(172, 224)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 5)
+	card.add_child(box)
+	box.add_child(_label(String(item_data.icon), 34, CosmeticData.rarity_color(String(item_data.rarity)), HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label(String(item_data.name), 15, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label(CosmeticData.rarity_label(String(item_data.rarity)), 11, CosmeticData.rarity_color(String(item_data.rarity)), HORIZONTAL_ALIGNMENT_CENTER))
+	var item_id := String(item_data.id)
+	if CosmeticManager.is_equipped(item_id):
+		box.add_child(_label("EQUIPADO", 11, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	elif CosmeticManager.is_owned(item_id):
+		box.add_child(_label("ADQUIRIDO", 11, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	elif not Dictionary(item_data.get("unlock", {})).is_empty():
+		box.add_child(_label("CONQUISTA", 11, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	else:
+		box.add_child(_label("%s MOEDAS" % _format_number(int(item_data.price)), 11, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_button("VISUALIZAR", Callable(self, "show_customization").bind(category, item_id), item_id == focus_id, 130))
+	return card
+
+func _cosmetic_detail(item_data: Dictionary, category: String) -> PanelContainer:
+	var detail := _panel()
+	detail.custom_minimum_size.x = 300
+	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	detail.add_child(box)
+	var preview: Control = COSMETIC_PREVIEW.new()
+	preview.custom_minimum_size = Vector2(278, 150)
+	preview.configure(item_data)
+	box.add_child(preview)
+	box.add_child(_label(String(item_data.name), 23, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label(CosmeticData.rarity_label(String(item_data.rarity)), 12, CosmeticData.rarity_color(String(item_data.rarity)), HORIZONTAL_ALIGNMENT_CENTER))
+	var description := _label(String(item_data.description), 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	description.custom_minimum_size.y = 48
+	box.add_child(description)
+	box.add_child(_label("SOMENTE VISUAL • SEM BÔNUS DE FÍSICA", 11, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	var set_id := String(item_data.get("set_id", ""))
+	if not set_id.is_empty():
+		var progress := CosmeticManager.set_progress(set_id)
+		box.add_child(_label("%s  %d/%d" % [String(progress.get("name", "CONJUNTO")), int(progress.get("owned", 0)), int(progress.get("total", 0))], 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var item_id := String(item_data.id)
+	if CosmeticManager.is_equipped(item_id):
+		var equipped := _button("EQUIPADO", func() -> void: return, true)
+		equipped.disabled = true
+		box.add_child(equipped)
+	elif CosmeticManager.is_owned(item_id):
+		box.add_child(_button("EQUIPAR", Callable(self, "_equip_cosmetic").bind(item_id, category), true))
+	else:
+		var requirement: Dictionary = item_data.get("unlock", {})
+		if not requirement.is_empty():
+			var requirement_label := _label(String(requirement.get("label", "Conquista necessária")), 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+			requirement_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			box.add_child(requirement_label)
+		else:
+			box.add_child(_button("COMPRAR • %s MOEDAS" % _format_number(int(item_data.price)), Callable(self, "_buy_cosmetic").bind(item_id, category), true))
+	return detail
+
+func _buy_cosmetic(item_id: String, category: String) -> void:
+	var result := CosmeticManager.purchase(item_id)
+	if bool(result.get("ok", false)):
+		show_customization(category, item_id)
+	else:
+		show_not_enough_coins()
+
+func _equip_cosmetic(item_id: String, category: String) -> void:
+	if CosmeticManager.equip(item_id):
+		show_customization(category, item_id)
+
+func _cosmetic_effect_settings() -> PanelContainer:
+	var panel := _panel()
+	var grid := GridContainer.new()
+	grid.columns = _responsive_menu_columns()
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 7)
+	grid.add_theme_constant_override("v_separation", 7)
+	panel.add_child(grid)
+	var enabled := bool(CosmeticManager.state.get("effects_enabled", true))
+	grid.add_child(_button("EFEITOS: %s" % ("ATIVOS" if enabled else "DESLIGADOS"), Callable(self, "_set_cosmetic_effects").bind(not enabled), enabled, 180))
+	for quality_data in [["low", "BAIXO"], ["medium", "MÉDIO"], ["high", "ALTO"], ["ultra", "ULTRA"]]:
+		var quality_id := String(quality_data[0])
+		grid.add_child(_button(String(quality_data[1]), Callable(self, "_set_cosmetic_quality").bind(quality_id), String(CosmeticManager.state.get("quality", "auto")) == quality_id, 104))
+	return panel
+
+func _set_cosmetic_effects(enabled: bool) -> void:
+	CosmeticManager.set_effects_enabled(enabled)
+	show_customization("effects")
+
+func _set_cosmetic_quality(quality_id: String) -> void:
+	CosmeticManager.set_quality(quality_id)
+	show_customization("effects")
+
 func show_powerup_shop() -> void:
 	screen = &"powerup_shop"
 	_clear_screen()
@@ -2407,14 +3470,23 @@ func show_powerup_shop() -> void:
 	var copy := _label("Compre consumíveis táticos e leve-os para qualquer duelo. Cada unidade é usada uma vez.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 	copy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root_box.add_child(copy)
-	var cards := HBoxContainer.new()
+	var cards_scroll: ScrollContainer = TouchScrollContainerScene.new()
+	cards_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cards_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	cards_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	cards_scroll.follow_focus = true
+	root_box.add_child(cards_scroll)
+	var cards := GridContainer.new()
+	cards.columns = _responsive_menu_columns()
+	cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	cards.alignment = BoxContainer.ALIGNMENT_CENTER
-	cards.add_theme_constant_override("separation", 20)
-	root_box.add_child(cards)
+	cards.add_theme_constant_override("h_separation", 20)
+	cards.add_theme_constant_override("v_separation", 20)
+	cards_scroll.add_child(cards)
 	for powerup in GameContent.POWERUPS:
 		var card := _panel()
-		card.custom_minimum_size = Vector2(290, 360)
+		card.custom_minimum_size.y = 360
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cards.add_child(card)
 		var box := VBoxContainer.new()
 		box.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -2436,15 +3508,20 @@ func _buy_powerup(powerup_id: String, price: int) -> void:
 	else:
 		show_not_enough_coins()
 
-func _workshop_tabs(active_tab: StringName) -> HBoxContainer:
-	var tabs := HBoxContainer.new()
-	tabs.alignment = BoxContainer.ALIGNMENT_CENTER
-	tabs.add_theme_constant_override("separation", 10)
-	var cue_tab := _button("TACOS  •  %d" % GameContent.cues().size(), show_shop, active_tab == &"cues", 245)
-	var powerup_tab := _button("POWER-UPS  •  %d" % GameContent.POWERUPS.size(), show_powerup_shop, active_tab == &"powerups", 245)
-	cue_tab.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	powerup_tab.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+func _workshop_tabs(active_tab: StringName) -> GridContainer:
+	var tabs := GridContainer.new()
+	tabs.columns = _responsive_menu_columns()
+	tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tabs.add_theme_constant_override("h_separation", 10)
+	tabs.add_theme_constant_override("v_separation", 10)
+	var cue_tab := _button("EQUIPAMENTO  •  %d" % GameContent.cues().size(), show_shop, active_tab == &"cues", 210)
+	var cosmetic_tab := _button("VISUAIS  •  %d" % (CosmeticData.ITEMS.size() - 1), _open_customization, active_tab == &"cosmetics", 230)
+	var powerup_tab := _button("POWER-UPS  •  %d" % GameContent.POWERUPS.size(), show_powerup_shop, active_tab == &"powerups", 210)
+	cue_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cosmetic_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	powerup_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tabs.add_child(cue_tab)
+	tabs.add_child(cosmetic_tab)
 	tabs.add_child(powerup_tab)
 	return tabs
 
@@ -2470,6 +3547,7 @@ func show_match() -> void:
 	current_cue = GameContent.cue(String(SaveService.data.selected_cue))
 	game.configure_content(current_cue, current_region)
 	game.configure_graphics_quality(StringName(SaveService.data.settings.get("graphics", "auto")))
+	game.configure_cosmetics(CosmeticManager.match_loadout(), CosmeticManager.effect_quality(StringName(SaveService.data.settings.get("graphics", "auto"))))
 	game.configure_ai_quality(&"high")
 	game.configure_rival(String(current_npc.name), _rival_difficulty_for_match(), current_npc.get("personality", &"strategic"))
 	game.status_changed.connect(_on_status_changed)
@@ -2481,6 +3559,8 @@ func show_match() -> void:
 	game.point_race_changed.connect(_on_point_race_changed)
 	game.group_assigned.connect(_on_group_assigned)
 	game.ball_in_hand_changed.connect(_on_ball_in_hand_changed)
+	if career_training_active:
+		game.ball_pocketed.connect(CareerManager.record_training_pocket)
 	if current_mode == &"lan_versus":
 		game.lan_shot_requested.connect(MultiplayerManager.send_shot)
 		game.lan_cue_placement_requested.connect(MultiplayerManager.send_cue_placement)
@@ -2489,6 +3569,16 @@ func show_match() -> void:
 		game.network_state_ready.connect(MultiplayerManager.send_state)
 	add_child(game)
 	move_child(game, 4)
+	if career_match_active:
+		var career_match_data := CareerManager.next_match()
+		if not career_match_data.is_empty():
+			game.configure_career_duel(
+				CareerManager.ai_context_for(CareerManager.active_athlete(), true),
+				CareerManager.ai_context_for(Dictionary(career_match_data.opponent), false),
+				career_watch_active
+			)
+	if career_match_active or career_training_active:
+		game.configure_career_cosmetic_physics(GameContent.cue("aurora"))
 
 	var overlay := VBoxContainer.new()
 	overlay.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2513,7 +3603,7 @@ func show_match() -> void:
 	var player_box := HBoxContainer.new()
 	player_box.add_theme_constant_override("separation", 10)
 	player_panel.add_child(player_box)
-	turn_label = _label(tr(&"player_you"), 20, COLOR_CYAN)
+	turn_label = _label(String(CareerManager.active_athlete().get("name", tr(&"player_you"))) if career_match_active else tr(&"player_you"), 20, COLOR_CYAN)
 	player_box.add_child(turn_label)
 	group_label = _label(tr(&"group_open"), 16, COLOR_MUTED)
 	group_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2528,7 +3618,7 @@ func show_match() -> void:
 	var opponent_name := ("CONVIDADO" if MultiplayerManager.is_host else "ANFITRIÃO") if current_mode == &"lan_versus" else String(current_npc.name)
 	rival_info.add_child(_label(opponent_name, 17, COLOR_GOLD))
 	var active_difficulty_label := _match_difficulty_label(game.ai_difficulty).to_upper()
-	var opponent_subtitle := "TORNEIO • %s • IA %s" % [TournamentManager.stage_label(String(TournamentManager.state.get("current_stage", "groups"))), active_difficulty_label] if tournament_match_active else ("VERSUS • SALA ONLINE" if current_mode == &"lan_versus" else (("%s • %s • IA %s" % [String(current_npc.match_context), String(current_npc.mode_label).to_upper(), active_difficulty_label]) if story_match_active else (("%s • IA %s" % [_current_mode_name(), active_difficulty_label]) if _is_special_mode() else (("PARTIDA RÁPIDA • IA %s" % active_difficulty_label) if _selected_difficulty_active else String(current_region.difficulty_label)))))
+	var opponent_subtitle := "CARREIRA • %s" % ("ASSISTINDO IA × IA" if career_watch_active else "PARTIDA OFICIAL") if career_match_active else ("TORNEIO • %s • IA %s" % [TournamentManager.stage_label(String(TournamentManager.state.get("current_stage", "groups"))), active_difficulty_label] if tournament_match_active else ("VERSUS • SALA ONLINE" if current_mode == &"lan_versus" else (("%s • %s • IA %s" % [String(current_npc.match_context), String(current_npc.mode_label).to_upper(), active_difficulty_label]) if story_match_active else (("%s • IA %s" % [_current_mode_name(), active_difficulty_label]) if _is_special_mode() else (("PARTIDA RÁPIDA • IA %s" % active_difficulty_label) if _selected_difficulty_active else String(current_region.difficulty_label))))))
 	var opponent_subtitle_label := _label(opponent_subtitle, 12, COLOR_MUTED)
 	opponent_subtitle_label.visible = not compact
 	rival_info.add_child(opponent_subtitle_label)
@@ -2550,6 +3640,14 @@ func show_match() -> void:
 		mode_61_hud = Mode61HUD.new()
 		mode_61_hud.configure("JOGADOR", opponent_name.to_upper(), game.point_rules.target_score)
 		match_center.add_child(mode_61_hud)
+	if career_watch_active:
+		var assume_button := _button("ASSUMIR", _assume_career_match, true, 112)
+		assume_button.custom_minimum_size.y = 62
+		top.add_child(assume_button)
+	elif career_training_active:
+		var finish_training_button := _button("FINALIZAR TREINO", _finish_career_training, true, 180)
+		finish_training_button.custom_minimum_size.y = 62
+		top.add_child(finish_training_button)
 	var pause_button := _button("Ⅱ", show_pause, false, 64)
 	pause_button.custom_minimum_size.y = 62
 	pause_button.size_flags_horizontal = Control.SIZE_SHRINK_END
@@ -2634,7 +3732,7 @@ func show_match() -> void:
 	powerup_button.custom_minimum_size.y = 72
 	powerup_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL if controls_on_side else Control.SIZE_SHRINK_END
 	powerup_button.tooltip_text = "Abrir inventário de power-ups"
-	powerup_button.visible = current_mode != &"lan_versus" and not (story_match_active and _editor_story_unlock_all)
+	powerup_button.visible = current_mode != &"lan_versus" and not career_match_active and not career_training_active and not (story_match_active and _editor_story_unlock_all)
 	controls_host.add_child(powerup_button)
 	spin_button = _button("●", show_spin_selector, false, side_button_width if controls_on_side else 72)
 	spin_button.custom_minimum_size.y = 72
@@ -2675,25 +3773,38 @@ func _powerup_total() -> int:
 func show_match_powerups() -> void:
 	if game == null or modal != null:
 		return
-	var dialog := _modal_panel(Vector2(620, 450))
+	var dialog := _modal_panel(Vector2(760, 500))
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 12)
 	dialog.add_child(box)
 	box.add_child(_label("POWER-UPS DA PARTIDA", 27, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
 	box.add_child(_label("Escolha um consumível. Ele será removido do estoque somente ao ativar.", 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	var powerup_grid := GridContainer.new()
+	powerup_grid.columns = _responsive_menu_columns()
+	powerup_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	powerup_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	powerup_grid.add_theme_constant_override("h_separation", 10)
+	powerup_grid.add_theme_constant_override("v_separation", 10)
+	box.add_child(powerup_grid)
 	for powerup in GameContent.POWERUPS:
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 12)
-		box.add_child(row)
-		row.add_child(_label(String(powerup.icon), 34, Color(String(powerup.color)), HORIZONTAL_ALIGNMENT_CENTER))
+		var card := _panel()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		powerup_grid.add_child(card)
+		var item_box := VBoxContainer.new()
+		item_box.alignment = BoxContainer.ALIGNMENT_CENTER
+		item_box.add_theme_constant_override("separation", 8)
+		card.add_child(item_box)
+		item_box.add_child(_label(String(powerup.icon), 34, Color(String(powerup.color)), HORIZONTAL_ALIGNMENT_CENTER))
 		var info := VBoxContainer.new()
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(info)
-		info.add_child(_label(String(powerup.name), 17, COLOR_TEXT))
-		info.add_child(_label("%s  •  ESTOQUE: %d" % [String(powerup.description), SaveService.powerup_count(String(powerup.id))], 12, COLOR_MUTED))
+		item_box.add_child(info)
+		info.add_child(_label(String(powerup.name), 17, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+		var description := _label("%s  •  ESTOQUE: %d" % [String(powerup.description), SaveService.powerup_count(String(powerup.id))], 12, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+		description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		info.add_child(description)
 		var use_button := _button("USAR", Callable(self, "_use_match_powerup").bind(String(powerup.id)), true, 105)
 		use_button.disabled = SaveService.powerup_count(String(powerup.id)) <= 0
-		row.add_child(use_button)
+		item_box.add_child(use_button)
 	box.add_child(_button("FECHAR", _close_modal, false))
 
 func _use_match_powerup(powerup_id: String) -> void:
@@ -2928,10 +4039,15 @@ func show_pause() -> void:
 	dialog.add_child(box)
 	box.add_child(_label(tr(&"paused"), 32, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
 	box.add_child(_button(tr(&"resume"), _resume_match, true))
-	if current_mode != &"lan_versus":
+	if career_training_active:
+		box.add_child(_button("FINALIZAR TREINO", func() -> void: _close_modal(); _finish_career_training(), true))
+	elif career_match_active:
+		box.add_child(_button("ABANDONAR PARTIDA", _leave_career_match, false))
+	elif current_mode != &"lan_versus":
 		box.add_child(_button(tr(&"restart"), _restart_match))
 		box.add_child(_button(tr(&"settings"), func() -> void: _close_modal(); show_settings()))
-	box.add_child(_button(tr(&"main_menu"), _return_to_menu))
+	if not career_training_active and not career_match_active:
+		box.add_child(_button(tr(&"main_menu"), _return_to_menu))
 
 func _resume_match() -> void:
 	_close_modal()
@@ -2954,7 +4070,18 @@ func _return_to_menu() -> void:
 	tournament_match_active = false
 	show_main_menu()
 
+func _leave_career_match() -> void:
+	_close_modal()
+	CareerManager.recover_interrupted_match()
+	career_match_active = false
+	career_watch_active = false
+	career_match_assumed = false
+	show_career_hub()
+
 func _on_match_finished(player_won: bool, pocketed_count: int) -> void:
+	if career_match_active:
+		_finish_career_match(player_won, pocketed_count)
+		return
 	if tournament_match_active:
 		_finish_tournament_match(player_won, pocketed_count)
 		return
@@ -3016,6 +4143,19 @@ func _on_match_finished(player_won: bool, pocketed_count: int) -> void:
 	elif current_mode != &"lan_versus":
 		box.add_child(_button(tr(&"play_again"), _restart_match, true))
 	box.add_child(_button(tr(&"main_menu"), _return_to_menu))
+
+func _finish_career_match(player_won: bool, pocketed_count: int) -> void:
+	var result := CareerManager.complete_real_match(player_won, 1 if player_won else 0, 0 if player_won else 1, career_match_assumed)
+	career_match_active = false
+	career_watch_active = false
+	var dialog := _modal_panel(Vector2(540, 410))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	dialog.add_child(box)
+	box.add_child(_label("VITÓRIA" if player_won else "DERROTA", 38, COLOR_GOLD if player_won else COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("PARTIDA DA CARREIRA%s" % (" • VOCÊ ASSUMIU O CONTROLE" if career_match_assumed else ""), 14, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("Bolas encaçapadas: %d  •  Prêmio: € %s  •  Ranking: %s%d" % [pocketed_count, _format_number(int(result.get("reward", 0))), "+" if int(result.get("ranking_delta", 0)) >= 0 else "", int(result.get("ranking_delta", 0))], 16, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_button("CONTINUAR CARREIRA", func() -> void: _close_modal(); show_career_hub(), true))
 
 func _continue_story_after_match() -> void:
 	_close_modal()
@@ -3138,14 +4278,22 @@ func show_coin_store() -> void:
 	top.add_child(heading)
 	top.add_child(_currency_chip(false))
 	root_box.add_child(_label("Pacotes consumíveis vendidos pela Google Play • preço final localizado na sua conta", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-	var content := HBoxContainer.new()
-	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content.alignment = BoxContainer.ALIGNMENT_CENTER
-	content.add_theme_constant_override("separation", 16)
-	root_box.add_child(content)
+	var content_scroll: ScrollContainer = TouchScrollContainerScene.new()
+	content_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	content_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	content_scroll.follow_focus = true
+	root_box.add_child(content_scroll)
+	var content := GridContainer.new()
+	content.columns = _responsive_menu_columns()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_theme_constant_override("h_separation", 16)
+	content.add_theme_constant_override("v_separation", 16)
+	content_scroll.add_child(content)
 	for product in MonetizationService.PRODUCTS:
 		var card := _panel()
-		card.custom_minimum_size = Vector2(205, 300)
+		card.custom_minimum_size.y = 300
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		content.add_child(card)
 		var box := VBoxContainer.new()
 		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3165,7 +4313,8 @@ func show_coin_store() -> void:
 		buy.tooltip_text = "O preço final e localizado vem da Google Play."
 		box.add_child(buy)
 	var reward_card := _panel()
-	reward_card.custom_minimum_size = Vector2(260, 300)
+	reward_card.custom_minimum_size.y = 300
+	reward_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_child(reward_card)
 	var reward_box := VBoxContainer.new()
 	reward_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3378,7 +4527,7 @@ func _option_row(parent: VBoxContainer, label_key: StringName, items: Array, val
 
 func _difficulty_selector_panel(title_text: String, subtitle_text: String) -> PanelContainer:
 	var panel := _panel()
-	panel.custom_minimum_size.y = 126
+	panel.custom_minimum_size.y = 250 if _responsive_menu_columns() == 2 else 188
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 9)
 	panel.add_child(root)
@@ -3397,22 +4546,19 @@ func _difficulty_selector_panel(title_text: String, subtitle_text: String) -> Pa
 	selected_label.custom_minimum_size.x = 130
 	selected_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(selected_label)
-	var scroll: ScrollContainer = TouchScrollContainerScene.new()
-	scroll.name = "MatchDifficultySelector"
-	scroll.custom_minimum_size.y = 60
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.follow_focus = true
-	root.add_child(scroll)
-	var choices := HBoxContainer.new()
-	choices.add_theme_constant_override("separation", 8)
-	scroll.add_child(choices)
+	var choices := GridContainer.new()
+	choices.name = "MatchDifficultySelectorGrid"
+	choices.columns = _responsive_menu_columns()
+	choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	choices.add_theme_constant_override("h_separation", 8)
+	choices.add_theme_constant_override("v_separation", 8)
+	root.add_child(choices)
 	var group := ButtonGroup.new()
 	group.allow_unpress = false
-	var selected_button: Button
 	for difficulty_data in MATCH_DIFFICULTIES:
 		var difficulty_id := StringName(difficulty_data.id)
-		var button := _selector_button(String(difficulty_data.label), 124.0)
+		var button := _selector_button(String(difficulty_data.label), 0.0)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.toggle_mode = true
 		button.button_group = group
 		button.button_pressed = difficulty_id == selected_match_difficulty
@@ -3422,10 +4568,6 @@ func _difficulty_selector_panel(title_text: String, subtitle_text: String) -> Pa
 			selected_label.text = _match_difficulty_label(difficulty_id).to_upper()
 		)
 		choices.add_child(button)
-		if button.button_pressed:
-			selected_button = button
-	if selected_button != null:
-		scroll.call_deferred("ensure_control_visible", selected_button)
 	return panel
 
 func _selector_button(text_value: String, minimum_width: float) -> Button:
@@ -3647,6 +4789,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_close_modal()
 	elif screen == &"match":
 		show_pause()
+	elif screen == &"customization":
+		if _customization_back_to_career:
+			show_career_hub()
+		else:
+			show_main_menu()
 	elif screen == &"regions" or screen == &"shop" or screen == &"modes" or screen == &"lan_lobby":
 		if screen == &"lan_lobby":
 			MultiplayerManager.disconnect_session()

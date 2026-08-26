@@ -59,3 +59,12 @@ Os MP3 são previews oficiais integrais das gravações. As atribuições de KVV
 - Uso: 35 renders originais de tacos na oficina, organizados em grade 5 × 7.
 - Direção: render de inventário 3D elegante com madeiras, carbono, titânio, madrepérola e detalhes neon.
 - Atribuição: não requerida. Sem marcas, texto ou designs copiados de jogos existentes.
+
+## Redesigned collectible cue atlases
+
+- Autor/ferramenta: OpenAI ImageGen, modo integrado.
+- Data: 2026-08-25.
+- Arquivos: `assets/cues/cue_atlas_premium_redesign.png` e `assets/cues/cue_atlas_professional_2_redesign.png`.
+- Uso: 65 tacos originais redesenhados em grades 5 × 7 e 5 × 6, preservando os IDs e recortes do catálogo existente.
+- Direção: joalheria, ouro, titânio, fogo, gelo, sistema solar, galáxia, nebulosa e buraco negro; referência enviada pelo usuário usada apenas como direção temática.
+- Atribuição: não requerida. Sem marcas, textos, personagens ou elementos de interface da referência.

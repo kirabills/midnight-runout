@@ -3,6 +3,11 @@ render_mode unshaded;
 
 uniform vec4 ball_orientation = vec4(0.0, 0.0, 0.0, 1.0);
 uniform float ball_index = 0.0;
+// Alfa do tint representa intensidade. Todos os parâmetros abaixo são apenas
+// de fragmento e não participam da simulação física.
+uniform vec4 cosmetic_tint : source_color = vec4(1.0, 1.0, 1.0, 0.0);
+uniform float cosmetic_metallic : hint_range(0.0, 1.0) = 0.0;
+uniform float cosmetic_emission : hint_range(0.0, 0.45) = 0.0;
 
 vec3 rotate_inverse_quaternion(vec4 quaternion, vec3 vector) {
 	vec3 inverse_axis = -quaternion.xyz;
@@ -52,6 +57,7 @@ void fragment() {
 	float footprint_squared = max(dot(texel_gradient_x, texel_gradient_x), dot(texel_gradient_y, texel_gradient_y));
 	float surface_lod = clamp(0.5 * log2(max(footprint_squared, 1.0)), 0.0, 4.0);
 	vec3 base = textureLod(TEXTURE, atlas_uv, surface_lod).rgb;
+	base = mix(base, base * cosmetic_tint.rgb, cosmetic_tint.a);
 
 	// Luz calculada no espaço da tela: permanece presa à mesa enquanto número
 	// e faixa giram com o quaternion, reproduzindo a leitura de uma esfera real.
@@ -64,9 +70,11 @@ void fragment() {
 	vec3 shaded = base * (diffuse - rim);
 	float highlight = pow(max(0.0, dot(lighting_normal, normalize(vec3(-0.43, 0.56, 0.71)))), 25.0);
 	float tight_highlight = pow(max(0.0, dot(lighting_normal, normalize(vec3(-0.52, 0.52, 0.68)))), 105.0);
-	shaded = mix(shaded, vec3(1.0, 0.973, 0.91), clamp(highlight * 0.42 + tight_highlight * 0.68, 0.0, 1.0));
+	float metallic_highlight = mix(1.0, 1.42, cosmetic_metallic);
+	shaded = mix(shaded, vec3(1.0, 0.973, 0.91), clamp((highlight * 0.42 + tight_highlight * 0.68) * metallic_highlight, 0.0, 1.0));
 	float cool_rim = pow(max(0.0, dot(lighting_normal, normalize(vec3(0.78, -0.34, 0.52)))), 15.0) * 0.13;
 	shaded = mix(shaded, vec3(0.79, 0.94, 1.0), cool_rim);
+	shaded += cosmetic_tint.rgb * cosmetic_emission * pow(1.0 - lighting_normal.z, 2.4);
 
 	COLOR = vec4(shaded, silhouette);
 }

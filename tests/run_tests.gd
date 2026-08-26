@@ -1317,6 +1317,8 @@ func _test_npc_story_dialogues() -> void:
 	_expect(FileAccess.file_exists("res://data/story_content.gd"), "Original Story Mode content must be packaged")
 	_expect(FileAccess.file_exists("res://assets/cues/cue_atlas_premium.png"), "The 35-cue premium atlas should be packaged")
 	_expect(FileAccess.file_exists("res://assets/cues/cue_atlas_professional_2.png"), "The 30-cue professional atlas should be packaged")
+	_expect(FileAccess.file_exists("res://assets/cues/cue_atlas_premium_redesign.png"), "The redesigned 35-cue atlas should be packaged")
+	_expect(FileAccess.file_exists("res://assets/cues/cue_atlas_professional_2_redesign.png"), "The redesigned 30-cue atlas should be packaged")
 	_expect(FileAccess.file_exists("res://assets/characters/npc_atlas_c.png") and FileAccess.file_exists("res://assets/characters/npc_atlas_d.png"), "Both new 15-NPC portrait atlases should be packaged")
 
 func _test_edge_cue_and_ball_drawer() -> void:
@@ -1346,6 +1348,12 @@ func _test_edge_cue_and_ball_drawer() -> void:
 	edge_release.position = edge_drag.position
 	simulation._input(edge_release)
 	_expect(cue.velocity.length() > 200.0, "The inward edge gesture should charge an otherwise off-screen cue")
+	simulation._power_control_area = Rect2(100, 80, 92, 500)
+	var full_power_panel := simulation._side_cue_handle_rect()
+	_expect(full_power_panel.size == Vector2(76, 500), "The PUXE panel should match the full-size drawer width and height")
+	simulation._power_control_area = Rect2(100, 80, 82, 420)
+	var compact_power_panel := simulation._side_cue_handle_rect()
+	_expect(compact_power_panel.size == Vector2(62, 420), "The compact PUXE panel should match the compact drawer width and height")
 	simulation.free()
 	var drawer := PocketedBallDrawer.new()
 	drawer.size = Vector2(76, 440)

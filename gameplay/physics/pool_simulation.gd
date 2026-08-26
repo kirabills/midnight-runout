@@ -3,6 +3,7 @@ extends Node2D
 
 const TEN_BALL_RULES := preload("res://gameplay/rules/ten_ball_rules.gd")
 const ODD_EVEN_RULES := preload("res://gameplay/rules/odd_even_rules.gd")
+const COSMETIC_EFFECT_POOL := preload("res://gameplay/visual/cosmetic_effect_pool.gd")
 
 class AITaskWrapper extends RefCounted:
 	var ai: PoolAIController
@@ -29,7 +30,7 @@ signal ball_in_hand_changed(active: bool)
 signal point_race_changed(scores: Array[int], current_player: int, scoring_player: int, shot_gain: int, shot_balls: Array[int], message: String)
 signal lan_shot_requested(angle: float, power: float, spin: Vector2, cue_id: String)
 signal lan_cue_placement_requested(position: Vector2)
-signal network_cue_pose_requested(angle: float, power: float, spin: Vector2, phase: int)
+signal network_cue_pose_requested(angle: float, power: float, spin: Vector2, phase: int, cosmetic_cue_id: String)
 signal network_authoritative_shot_started(angle: float, power: float, spin: Vector2, cue_id: String)
 signal network_state_ready(state: Dictionary)
 signal ai_preparation_state_changed(state: StringName)
@@ -97,8 +98,8 @@ const COLORS: Array[Color] = [
 	Color("#f08a31"), Color("#2f9a66"), Color("#77352d"), Color("#161a25"), Color("#f7d047"),
 	Color("#2b70d6"), Color("#dc3d44"), Color("#7f43c8"), Color("#f08a31"), Color("#2f9a66"), Color("#77352d")
 ]
-const CUE_ATLAS := preload("res://assets/cues/cue_atlas_premium.png")
-const CUE_ATLAS_PRO_2 := preload("res://assets/cues/cue_atlas_professional_2.png")
+const CUE_ATLAS := preload("res://assets/cues/cue_atlas_premium_redesign.png")
+const CUE_ATLAS_PRO_2 := preload("res://assets/cues/cue_atlas_professional_2_redesign.png")
 const BALL_IN_HAND_GLOVE_TEXTURE := preload("res://assets/ui/ball_in_hand_glove.png")
 const BALL_IN_HAND_GLOVE_BALL_CENTER := Vector2(411.0, 792.0)
 const BALL_IN_HAND_GLOVE_BALL_DIAMETER := 430.0
@@ -121,6 +122,7 @@ var ten_rules := TEN_BALL_RULES.new()
 var odd_even_rules := ODD_EVEN_RULES.new()
 var point_rules := PointRaceRules.new()
 var ai := PoolAI.new()
+var local_ai := PoolAI.new()
 @export_group("Modo 61")
 @export_range(1, 999, 1) var mode_61_winning_score: int = 61
 @export var mode_61_continue_turn_after_pot: bool = true
@@ -150,6 +152,7 @@ var cue_control_multiplier: float = 1.0
 var cue_design_index: int = 0
 var cue_content_id: String = "aurora"
 var ai_difficulty: StringName = &"normal"
+var local_ai_difficulty: StringName = &"normal"
 var ai_personality: Variant = &"strategic"
 var ai_quality: StringName = &"high"
 var graphics_quality: StringName = &"auto"
@@ -165,6 +168,17 @@ var legendary_trajectory: bool = false
 var ball_in_hand: bool = false
 var _powerup_trajectory_shots: int = 0
 var _powerup_control_shots: int = 0
+var career_watch_mode: bool = false
+var cosmetic_loadout: Dictionary = {}
+var cosmetic_effect_quality: StringName = &"off"
+var cosmetic_cue_content_id: String = "cue_equipment"
+var table_cosmetic_style: String = "original"
+var cloth_cosmetic_style: String = "original"
+var ball_cosmetic_visual: Dictionary = {}
+var trajectory_cosmetic_visual: Dictionary = {}
+var shot_cosmetic_visual: Dictionary = {}
+var ball_effect_cosmetic_visual: Dictionary = {}
+var pocket_cosmetic_visual: Dictionary = {}
 
 var _accumulator: float = 0.0
 var _still_time: float = 0.0
@@ -191,6 +205,7 @@ var _pull_from_side_control: bool = false
 var _power_control_pressed: bool = false
 var _cue_sprite: Sprite2D
 var _power_cue_sprite: Sprite2D
+var _remote_cue_sprite: Sprite2D
 var _ball_sphere_sprites: Array[Sprite2D] = []
 var _ball_sphere_last_orientations: Array[Quaternion] = []
 var _ball_sphere_last_diameter: float = -1.0
@@ -229,6 +244,9 @@ var _remote_cue_visible: bool = false
 var _remote_cue_angle: float = 0.0
 var _remote_cue_pull: float = 0.0
 var _remote_cue_spin := Vector2.ZERO
+var _remote_cosmetic_cue_visual: Dictionary = {}
+var _last_emitted_cosmetic_cue_id: String = ""
+var _cosmetic_effect_pool := COSMETIC_EFFECT_POOL.new(20)
 var physics_debug_enabled: bool = false
 var _ai_analysis_token: int = 0
 var _ai_debug_visualizer: AIDebugVisualizer
@@ -378,6 +396,45 @@ func configure_rival(opponent_name: String, difficulty: StringName, personality_
 		&"trick_shot": rival_target = 3
 		&"arcade": rival_target = 1500
 	_duel_rng.seed = hash("%s:%s" % [opponent_name, game_mode])
+
+func configure_career_duel(local_context: Dictionary, rival_context: Dictionary, watch_mode: bool) -> void:
+	# Os Resources recebidos são cópias específicas desta partida. Nenhum perfil
+	# global da IA é alterado e a instância inteira é descartada ao sair da mesa.
+	career_watch_mode = watch_mode
+	var local_profile: AIDifficultyProfile = local_context.get("profile")
+	var local_personality: AIPersonalityProfile = local_context.get("personality")
+	var rival_profile: AIDifficultyProfile = rival_context.get("profile")
+	var rival_personality: AIPersonalityProfile = rival_context.get("personality")
+	if local_profile != null and local_personality != null:
+		local_ai.profile = local_profile.duplicate() as AIDifficultyProfile
+		local_ai.personality = local_personality.duplicate() as AIPersonalityProfile
+		local_ai_difficulty = local_ai.profile.id
+	if rival_profile != null and rival_personality != null:
+		ai.profile = rival_profile.duplicate() as AIDifficultyProfile
+		ai.personality = rival_personality.duplicate() as AIPersonalityProfile
+		ai_difficulty = ai.profile.id
+
+func configure_career_cosmetic_physics(neutral_cue: Dictionary) -> void:
+	# Preserva sprite, cores e ID do taco oficial equipado, mas normaliza toda a
+	# capacidade física na carreira para impedir vantagem comprada.
+	cue_power_multiplier = float(neutral_cue.get("power", 0.90))
+	cue_spin_multiplier = float(neutral_cue.get("spin", 0.82))
+	cue_aim_multiplier = float(neutral_cue.get("aim", 0.92))
+	cue_control_multiplier = float(neutral_cue.get("control", 0.94))
+
+func assume_local_control() -> bool:
+	if not career_watch_mode or rules.is_finished or _mode_finished:
+		return false
+	career_watch_mode = false
+	if _get_current_player() == 0 and not _shot_active:
+		_ai_analysis_token += 1
+		_reset_ai_cue_visual()
+		controls_locked = false
+		if _ai_has_ball_in_hand:
+			_ai_has_ball_in_hand = false
+			_begin_ball_in_hand(_rack_shot_number > 0)
+		status_changed.emit("VOCÊ ASSUMIU • prepare a tacada")
+	return true
 
 func new_match() -> void:
 	_ai_analysis_token += 1
@@ -532,8 +589,13 @@ func _activate_opening_turn(expected_token: int) -> void:
 		_begin_ball_in_hand(false)
 		controls_locked = not _is_local_turn()
 	elif opening_player == 0:
-		_begin_ball_in_hand(false)
-		controls_locked = false
+		if career_watch_mode:
+			_ai_has_ball_in_hand = true
+			controls_locked = true
+			_start_ai_turn.call_deferred(0)
+		else:
+			_begin_ball_in_hand(false)
+			controls_locked = false
 	else:
 		_ai_has_ball_in_hand = true
 		controls_locked = true
@@ -644,6 +706,42 @@ func adjust_aim(delta_radians: float) -> void:
 	_emit_network_cue_pose(PoolStateCodec.CuePhase.AIM)
 	queue_redraw()
 
+func configure_cosmetics(loadout: Dictionary, effect_quality: StringName) -> void:
+	# Esta camada só copia parâmetros de apresentação. Massa, raio, atrito,
+	# precisão e multiplicadores do equipamento permanecem intocados.
+	cosmetic_loadout = loadout.duplicate(true)
+	cosmetic_effect_quality = effect_quality if effect_quality in [&"off", &"low", &"medium", &"high", &"ultra"] else &"low"
+	var ids: Dictionary = loadout.get("ids", {})
+	cosmetic_cue_content_id = String(ids.get("cue", "cue_equipment"))
+	var cue_item: Dictionary = loadout.get("cue", {})
+	var cue_visual: Dictionary = cue_item.get("visual", {})
+	if bool(cue_visual.get("use_equipment", false)):
+		# Os tacos atuais já são a coleção visual oficial; não há uma skin
+		# paralela. O ID enviado na pose é o mesmo ID do taco selecionado.
+		cosmetic_cue_content_id = cue_content_id
+	else:
+		cue_design_index = clampi(int(cue_visual.get("cue_index", cue_design_index)), 0, 64)
+		cue_color = Color(String(cue_visual.get("color", cue_color.to_html())))
+		cue_accent = Color(String(cue_visual.get("accent", cue_accent.to_html())))
+		_setup_equipped_cue_sprite(true)
+	var table_visual: Dictionary = Dictionary(loadout.get("table", {})).get("visual", {})
+	table_cosmetic_style = String(table_visual.get("style", "original"))
+	if not bool(table_visual.get("use_region", false)):
+		rail_color = Color(String(table_visual.get("rail", rail_color.to_html())))
+		table_accent = Color(String(table_visual.get("accent", table_accent.to_html())))
+	var cloth_visual: Dictionary = Dictionary(loadout.get("cloth", {})).get("visual", {})
+	cloth_cosmetic_style = String(cloth_visual.get("style", "original"))
+	if not bool(cloth_visual.get("use_region", false)):
+		felt_color = Color(String(cloth_visual.get("felt", felt_color.to_html())))
+	ball_cosmetic_visual = Dictionary(Dictionary(loadout.get("balls", {})).get("visual", {})).duplicate(true)
+	trajectory_cosmetic_visual = Dictionary(Dictionary(loadout.get("trajectory", {})).get("visual", {})).duplicate(true)
+	shot_cosmetic_visual = Dictionary(Dictionary(loadout.get("shot_effect", {})).get("visual", {})).duplicate(true)
+	ball_effect_cosmetic_visual = Dictionary(Dictionary(loadout.get("ball_effect", {})).get("visual", {})).duplicate(true)
+	pocket_cosmetic_visual = Dictionary(Dictionary(loadout.get("pocket_effect", {})).get("visual", {})).duplicate(true)
+	_apply_ball_cosmetic_materials()
+	_configure_power_control_styles()
+	queue_redraw()
+
 func set_power(value: float) -> void:
 	shot_power = clampf(value, 0.08, 1.0)
 	_emit_network_cue_pose(PoolStateCodec.CuePhase.POWER)
@@ -704,7 +802,7 @@ func perform_remote_shot(angle: float, power: float, spin: Vector2, remote_cue_d
 	_assign_cue_attributes(local_cue_attributes)
 	return started
 
-func perform_remote_cue_pose(angle: float, power: float, spin: Vector2, phase: int) -> void:
+func perform_remote_cue_pose(angle: float, power: float, spin: Vector2, phase: int, remote_cosmetic_cue_id: String = "") -> void:
 	if not lan_mode or _shot_active or _is_local_turn():
 		return
 	if not is_finite(angle) or not is_finite(power) or not is_finite(spin.x) or not is_finite(spin.y):
@@ -712,6 +810,20 @@ func perform_remote_cue_pose(angle: float, power: float, spin: Vector2, phase: i
 	_remote_cue_angle = wrapf(angle, -PI, PI)
 	_remote_cue_pull = clampf(power, 0.0, 1.0)
 	_remote_cue_spin = spin.limit_length(1.0)
+	if not remote_cosmetic_cue_id.is_empty():
+		var remote_item := CosmeticData.item(remote_cosmetic_cue_id)
+		if String(remote_item.get("category", "")) == "cue":
+			_remote_cosmetic_cue_visual = Dictionary(remote_item.get("visual", {})).duplicate(true)
+		else:
+			for existing_cue in GameContent.cues():
+				if String(existing_cue.id) == remote_cosmetic_cue_id:
+					_remote_cosmetic_cue_visual = {
+						"cue_index":int(existing_cue.sprite_index),
+						"color":String(existing_cue.color),
+						"accent":String(existing_cue.accent),
+					}
+					_setup_remote_cue_sprite(int(existing_cue.sprite_index))
+					break
 	_remote_cue_visible = phase != PoolStateCodec.CuePhase.END and phase != PoolStateCodec.CuePhase.STRIKE
 	queue_redraw()
 
@@ -730,7 +842,10 @@ func _emit_network_cue_pose(phase: int, force: bool = false) -> void:
 		return
 	_network_cue_pose_last_msec = now
 	var visual_power := cue_pull if cue_pull > 0.005 else shot_power
-	network_cue_pose_requested.emit(aim_angle, visual_power, selected_spin, phase)
+	var cosmetic_id := cosmetic_cue_content_id if phase == PoolStateCodec.CuePhase.PREPARE or cosmetic_cue_content_id != _last_emitted_cosmetic_cue_id else ""
+	if not cosmetic_id.is_empty():
+		_last_emitted_cosmetic_cue_id = cosmetic_id
+	network_cue_pose_requested.emit(aim_angle, visual_power, selected_spin, phase, cosmetic_id)
 
 func _execute_shot(angle: float, power: float, spin: Vector2) -> bool:
 	if not is_finite(angle) or not is_finite(power) or not is_finite(spin.x) or not is_finite(spin.y):
@@ -760,6 +875,7 @@ func _execute_shot(angle: float, power: float, spin: Vector2) -> bool:
 	var boost_multiplier: float = 1.10 if boosted else 1.0
 	var strike_spin := _cue_strike_spin(selected_spin, boosted)
 	var opening_break := _rack_shot_number == 0 and game_mode in [&"eight_ball", &"nine_ball", &"ten_ball", &"odd_even", &"mode_61"]
+	_spawn_cosmetic_effect(shot_cosmetic_visual, cue.position, Vector2.RIGHT.rotated(aim_angle), 0.34, 4.8)
 	_prepare_ball_shot(cue, Vector2.RIGHT.rotated(aim_angle), _cue_shot_speed(shot_power, boost_multiplier, opening_break), strike_spin)
 	if boosted:
 		_powerup_control_shots = 0
@@ -840,7 +956,7 @@ func _process(delta: float) -> void:
 	# frame apenas enquanto o taco ainda não foi apresentado, sem voltar a
 	# renderizar a mesa inteira continuamente quando ela está parada.
 	var needs_initial_aim_draw := not controls_locked and _is_local_turn() and not ball_in_hand and (_cue_sprite == null or not _cue_sprite.visible)
-	if _shot_active or not _impact_effects.is_empty() or not _pocket_effects.is_empty() or _opening_draw_visible or ball_in_hand or _ai_cue_visible or needs_initial_aim_draw:
+	if _shot_active or not _impact_effects.is_empty() or not _pocket_effects.is_empty() or _cosmetic_effect_pool.has_active() or _opening_draw_visible or ball_in_hand or _ai_cue_visible or needs_initial_aim_draw:
 		queue_redraw()
 
 func _update_visual_effects(delta: float) -> void:
@@ -852,6 +968,22 @@ func _update_visual_effects(delta: float) -> void:
 		_impact_effects[i].time = float(_impact_effects[i].time) + delta
 		if float(_impact_effects[i].time) >= 0.16:
 			_impact_effects.remove_at(i)
+	_cosmetic_effect_pool.advance(delta)
+
+func _cosmetic_effect_density() -> int:
+	match cosmetic_effect_quality:
+		&"low": return 2
+		&"medium": return 4
+		&"high": return 7
+		&"ultra": return 10
+		_: return 0
+
+func _spawn_cosmetic_effect(visual: Dictionary, position: Vector2, direction: Vector2, duration: float, size: float) -> void:
+	var density := _cosmetic_effect_density()
+	var effect_id := String(visual.get("effect", "none"))
+	if density <= 0 or effect_id == "none":
+		return
+	_cosmetic_effect_pool.spawn(effect_id, position, direction, Color(String(visual.get("color", "#ffffff"))), duration, size, density)
 
 func _add_impact_effect(impact_position: Vector2, color: Color, size: float) -> void:
 	# Em uma saída, dezenas de contatos podem ocorrer no mesmo frame. Limitar os
@@ -1004,6 +1136,7 @@ func _check_pocket_or_cushion(ball: BallState, delta: float = FIXED_STEP) -> voi
 				"frame": BallSpriteSheet.frame_for_angle(ball.visual_rotation_angle),
 				"sprite_rotation": 0.0,
 			})
+			_spawn_cosmetic_effect(pocket_cosmetic_visual, pocket, ball.velocity.normalized(), 0.48, 7.0)
 			ball_pocketed.emit(ball.number)
 			return
 	var speed_before_cushion := ball.velocity.length()
@@ -1074,6 +1207,8 @@ func _resolve_ball_collision(a: BallState, b: BallState) -> void:
 	var collision_strength := clampf(-relative_speed / 900.0, 0.04, 1.0)
 	_play_audio(&"play_ball_collision", collision_strength)
 	_add_impact_effect(a.position.lerp(b.position, 0.5), Color.WHITE, lerpf(2.0, 7.0, collision_strength))
+	if impact_speed >= 170.0 and (a.number == 0 or b.number == 0):
+		_spawn_cosmetic_effect(ball_effect_cosmetic_visual, a.position.lerp(b.position, 0.5), normal, 0.26, lerpf(2.5, 6.0, collision_strength))
 	if _shot_active and _first_hit == -1:
 		if a.number == 0 and b.number != 0:
 			_first_hit = b.number
@@ -1111,6 +1246,8 @@ func _finish_shot() -> void:
 	var outcome := rules.evaluate_shot(_first_hit, _pocketed_this_shot, scratch, balls, _rail_after_contact, is_break, _rail_balls.size())
 	if shooter == 1:
 		ai.metrics.record_outcome(bool(outcome.foul), scratch, _pocketed_this_shot.any(func(number: int) -> bool: return number != 0))
+	elif career_watch_mode:
+		local_ai.metrics.record_outcome(bool(outcome.foul), scratch, _pocketed_this_shot.any(func(number: int) -> bool: return number != 0))
 	_rack_shot_number += 1
 	if bool(outcome.get("spot_eight", false)):
 		_respot_object_ball(8)
@@ -1141,9 +1278,18 @@ func _finish_shot() -> void:
 		_emit_network_state_now()
 		return
 	if _get_current_player() == 0:
-		controls_locked = false
-		if outcome.foul:
-			_begin_ball_in_hand(false)
+		if career_watch_mode:
+			_set_ball_in_hand(false)
+			if outcome.foul:
+				if not opening_no_contact:
+					_respot_cue()
+				_ai_has_ball_in_hand = true
+			controls_locked = true
+			_start_ai_turn(0)
+		else:
+			controls_locked = false
+			if outcome.foul:
+				_begin_ball_in_hand(false)
 	else:
 		_set_ball_in_hand(false)
 		if outcome.foul:
@@ -1472,6 +1618,7 @@ func _start_special_rival_turn(final_turn: bool = false) -> void:
 	_still_time = 0.0
 	# Execute exactly the force that the planner validated. A hidden multiplier here
 	# made Mode 61 shots weaker than their simulated trajectory.
+	_spawn_cosmetic_effect(shot_cosmetic_visual, cue.position, rival_direction, 0.34, 4.8)
 	_prepare_ball_shot(cue, rival_direction, profile.shot_speed(rival_power), Vector2(rival_shot.spin))
 	_play_audio(&"play_cue", rival_power)
 	_complete_ai_cue_visual()
@@ -1996,9 +2143,10 @@ func _reset_ai_ball_in_hand_visual() -> void:
 	_ai_ball_in_hand_visual_progress = 0.0
 	queue_redraw()
 
-func _start_ai_turn() -> void:
+func _start_ai_turn(player_index: int = 1) -> void:
 	if not is_inside_tree():
 		return
+	var active_ai: PoolAIController = local_ai if player_index == 0 else ai
 	_ai_analysis_token += 1
 	var analysis_token := _ai_analysis_token
 	_set_ai_preparation_state(AI_THINKING)
@@ -2009,7 +2157,7 @@ func _start_ai_turn() -> void:
 		if not is_inside_tree():
 			return
 		await get_tree().process_frame
-	if not is_inside_tree() or rules.is_finished or _get_current_player() != 1 or analysis_token != _ai_analysis_token:
+	if not is_inside_tree() or rules.is_finished or _get_current_player() != player_index or analysis_token != _ai_analysis_token:
 		return
 	if _ai_has_ball_in_hand:
 		var cue_for_hand := _ball_by_number(0)
@@ -2021,7 +2169,7 @@ func _start_ai_turn() -> void:
 				_s2.pocketed = _b2.pocketed
 				_bih_balls_clone2.append(_s2)
 			var _bih_wrapper2 := BallInHandTaskWrapper.new()
-			_bih_wrapper2.ai = ai.clone_for_thread()
+			_bih_wrapper2.ai = active_ai.clone_for_thread()
 			if _can_use_ai_worker_thread():
 				var _bih_thread2 := Thread.new()
 				_bih_thread2.start(_bih_wrapper2.execute.bind(_bih_balls_clone2, rules.legal_targets(balls).duplicate(), BALL_RADIUS, _ai_context().duplicate(true)))
@@ -2037,14 +2185,18 @@ func _start_ai_turn() -> void:
 					return
 				_bih_wrapper2.result = await _bih_wrapper2.ai.choose_ball_in_hand_position_incremental(_bih_balls_clone2, rules.legal_targets(balls).duplicate(), BALL_RADIUS, _ai_context().duplicate(true), get_tree())
 			if is_inside_tree():
-				ai = _bih_wrapper2.ai
+				active_ai = _bih_wrapper2.ai
+				if player_index == 0:
+					local_ai = active_ai
+				else:
+					ai = active_ai
 				var safe_target := _safe_ai_ball_in_hand_target(_bih_wrapper2.result, cue_for_hand)
 				var placement_completed := await _animate_ai_ball_in_hand_placement(cue_for_hand, safe_target, analysis_token)
 				if not placement_completed:
 					return
 		_ai_has_ball_in_hand = false
 		queue_redraw()
-	status_changed.emit("Rival: escolhendo a jogada...")
+	status_changed.emit(("%s: escolhendo a jogada..." % rival_name) if player_index == 1 else "Seu atleta: analisando a mesa...")
 	var balls_clone: Array[BallState] = []
 	for b in balls:
 		if b == null:
@@ -2055,7 +2207,7 @@ func _start_ai_turn() -> void:
 	var legal_numbers_clone := rules.legal_targets(balls).duplicate()
 	var context_clone := _ai_context().duplicate(true)
 	var wrapper := AITaskWrapper.new()
-	wrapper.ai = ai.clone_for_thread()
+	wrapper.ai = active_ai.clone_for_thread()
 	if _can_use_ai_worker_thread():
 		var ai_thread := Thread.new()
 		ai_thread.start(wrapper.execute.bind(balls_clone, legal_numbers_clone, BALL_RADIUS, context_clone))
@@ -2073,9 +2225,13 @@ func _start_ai_turn() -> void:
 		if not is_inside_tree() or analysis_token != _ai_analysis_token:
 			return
 		wrapper.result = await wrapper.ai.choose_shot_incremental(balls_clone, legal_numbers_clone, BALL_RADIUS, context_clone, get_tree())
-	if not is_inside_tree() or analysis_token != _ai_analysis_token or rules.is_finished or _get_current_player() != 1:
+	if not is_inside_tree() or analysis_token != _ai_analysis_token or rules.is_finished or _get_current_player() != player_index:
 		return
-	ai = wrapper.ai
+	active_ai = wrapper.ai
+	if player_index == 0:
+		local_ai = active_ai
+	else:
+		ai = active_ai
 	var shot: Dictionary = wrapper.result
 	_update_ai_debug()
 	var shot_direction: Vector2 = shot.direction
@@ -2083,8 +2239,9 @@ func _start_ai_turn() -> void:
 	aim_angle = shot_direction.angle()
 	shot_power = shot.power
 	selected_spin = shot_spin
-	var visual_completed := await _animate_ai_cue(shot_direction, shot_power, ai_difficulty, _ai_shot_visual_complexity(shot))
-	if not is_inside_tree() or analysis_token != _ai_analysis_token or rules.is_finished or _get_current_player() != 1:
+	var active_difficulty := local_ai_difficulty if player_index == 0 else ai_difficulty
+	var visual_completed := await _animate_ai_cue(shot_direction, shot_power, active_difficulty, _ai_shot_visual_complexity(shot))
+	if not is_inside_tree() or analysis_token != _ai_analysis_token or rules.is_finished or _get_current_player() != player_index:
 		_reset_ai_cue_visual()
 		return
 	if not visual_completed:
@@ -2101,6 +2258,7 @@ func _start_ai_turn() -> void:
 	_rail_balls.clear()
 	_required_ball_at_shot_start = _lowest_active_object_ball()
 	_still_time = 0.0
+	_spawn_cosmetic_effect(shot_cosmetic_visual, cue.position, shot_direction, 0.34, 4.8)
 	_prepare_ball_shot(cue, shot_direction, profile.shot_speed(float(shot.power)), shot_spin)
 	_play_audio(&"play_cue", shot_power)
 	_complete_ai_cue_visual()
@@ -2774,8 +2932,11 @@ func _is_touching_cue(screen_position: Vector2) -> bool:
 
 func _side_cue_handle_rect() -> Rect2:
 	if _power_control_area.size.x > 1.0 and _power_control_area.size.y > 1.0:
-		var responsive_width := clampf(_power_control_area.size.x - 18.0, 54.0, 70.0)
-		var responsive_height := clampf(_power_control_area.size.y - 8.0, 216.0, 430.0)
+		# A gaveta e o controle de força ocupam a mesma linha do HUD. Usar toda
+		# a altura do slot deixa o PUXE exatamente do tamanho visual da gaveta,
+		# sem alterar o trilho, o cálculo da força ou sua área de toque.
+		var responsive_width := 62.0 if _power_control_area.size.x <= 86.0 else 76.0
+		var responsive_height := _power_control_area.size.y
 		return Rect2(
 			_power_control_area.get_center() - Vector2(responsive_width, responsive_height) * 0.5,
 			Vector2(responsive_width, responsive_height)
@@ -2846,6 +3007,12 @@ func _draw_table_frame(table_rect: Rect2, render_scale: float) -> void:
 		var band_color := felt_color.lightened(0.13 * (1.0 - progress)).darkened(0.055 * progress)
 		draw_rect(band, band_color, true, -1.0, true)
 	draw_rect(table_rect.grow(-4.0 * render_scale), felt_color.lightened(0.16), false, 1.15 * render_scale, true)
+	if _resolved_graphics_quality != &"low" and table_cosmetic_style in ["neon", "gold", "cosmic"]:
+		draw_rect(table_rect.grow(27.0 * render_scale), Color(table_accent, 0.42), false, 2.0 * render_scale, true)
+	if _resolved_graphics_quality == &"high" and cloth_cosmetic_style in ["neon", "carbon", "cosmic"]:
+		for detail_index in range(6):
+			var detail_x := table_rect.position.x + table_rect.size.x * (float(detail_index) + 0.5) / 6.0
+			draw_circle(Vector2(detail_x, table_rect.get_center().y), 1.2 * render_scale, Color(table_accent, 0.19), true, -1.0, true)
 
 func _draw_rounded_table_layer(rect: Rect2, color: Color, radius: float) -> void:
 	var layer := StyleBoxFlat.new()
@@ -2932,6 +3099,10 @@ func _draw_table_pockets(render_scale: float) -> void:
 func _draw_ball_shadow(ball: BallState) -> void:
 	var center: Vector2 = _table_to_screen(_visual_ball_position(ball))
 	var radius: float = BALL_RADIUS * _render_scale
+	var emission := float(ball_cosmetic_visual.get("emission", 0.0))
+	if emission > 0.0 and cosmetic_effect_quality in [&"medium", &"high", &"ultra"]:
+		var tint := Color(String(ball_cosmetic_visual.get("tint", "#ffffff")))
+		draw_circle(center, radius * 1.38, Color(tint, emission * 0.18), true, -1.0, true)
 	draw_circle(center + Vector2(2.5, 3.8) * _render_scale, radius * 1.13, Color(0, 0, 0, 0.17), true, -1.0, false)
 	if _resolved_graphics_quality != &"low":
 		draw_circle(center + Vector2(1.5, 2.4) * _render_scale, radius * 1.02, Color(0, 0, 0, 0.29), true, -1.0, false)
@@ -2990,10 +3161,13 @@ func _draw() -> void:
 			Color(1, 1, 1, 1.0 - pocket_progress)
 		)
 		draw_arc(effect_center, _pocket_capture_radius(Vector2(effect.position)) * table_scale * (0.72 + pocket_progress * 0.6), 0, TAU, 24, Color(table_accent, (1.0 - pocket_progress) * 0.7), 2.0 * table_scale, true)
+	_draw_cosmetic_effects(table_scale)
 	if _cue_sprite != null:
 		_cue_sprite.visible = false
 	if _power_cue_sprite != null:
 		_power_cue_sprite.visible = false
+	if _remote_cue_sprite != null:
+		_remote_cue_sprite.visible = false
 	if ball_in_hand and not controls_locked:
 		_draw_ball_in_hand()
 	elif not controls_locked and _is_local_turn():
@@ -3004,7 +3178,7 @@ func _draw() -> void:
 		if remote_cue != null and not remote_cue.pocketed:
 			var saved_pull := cue_pull
 			cue_pull = _remote_cue_pull
-			_draw_cue(remote_cue, Vector2.RIGHT.rotated(_remote_cue_angle))
+			_draw_remote_cosmetic_cue(remote_cue, Vector2.RIGHT.rotated(_remote_cue_angle))
 			cue_pull = saved_pull
 	elif _ai_cue_visible:
 		var ai_cue := _ball_by_number(0)
@@ -3013,6 +3187,26 @@ func _draw() -> void:
 			_draw_cue(ai_cue, Vector2.RIGHT.rotated(aim_angle))
 	if _opening_draw_visible:
 		_draw_opening_draw()
+
+func _draw_cosmetic_effects(table_scale: float) -> void:
+	for effect in _cosmetic_effect_pool.active_entries():
+		var duration := maxf(0.08, float(effect.duration))
+		var progress := clampf(float(effect.time) / duration, 0.0, 1.0)
+		var center := _table_to_screen(Vector2(effect.position))
+		var direction := Vector2(effect.direction)
+		var color := Color(effect.color)
+		var alpha := 1.0 - progress
+		var radius := float(effect.size) * table_scale * lerpf(1.2, 5.2, progress)
+		draw_arc(center, radius, 0, TAU, 16, Color(color, alpha * 0.72), maxf(1.0, 2.0 * table_scale), true)
+		var density := int(effect.density)
+		for particle_index in range(density):
+			var angle := float(particle_index) * TAU / float(density) + float(effect.time) * (2.0 if String(effect.kind) == "cosmic" else 0.8)
+			var spread := direction.rotated(angle) * radius * (0.7 + float(particle_index % 3) * 0.16)
+			var particle_position := center + spread
+			if String(effect.kind) in ["fire", "energy"]:
+				draw_line(center.lerp(particle_position, 0.55), particle_position, Color(color, alpha * 0.66), maxf(1.0, 1.5 * table_scale), true)
+			else:
+				draw_circle(particle_position, maxf(1.0, (1.8 - progress) * table_scale), Color(color, alpha * 0.74), true, -1.0, true)
 
 
 func _draw_opening_draw() -> void:
@@ -3104,6 +3298,22 @@ func _setup_ball_sphere_sprites() -> void:
 		_cue_sprite.z_index = 3
 	if _power_cue_sprite != null:
 		_power_cue_sprite.z_index = 3
+	_apply_ball_cosmetic_materials()
+
+func _apply_ball_cosmetic_materials() -> void:
+	var tint := Color(String(ball_cosmetic_visual.get("tint", "#ffffff")))
+	var tint_strength := clampf(float(ball_cosmetic_visual.get("tint_strength", 0.0)), 0.0, 0.28)
+	var metallic := clampf(float(ball_cosmetic_visual.get("metallic", 0.0)), 0.0, 1.0)
+	var emission := clampf(float(ball_cosmetic_visual.get("emission", 0.0)), 0.0, 0.45)
+	if cosmetic_effect_quality in [&"off", &"low"]:
+		emission = 0.0
+	for sprite in _ball_sphere_sprites:
+		var sphere_material := sprite.material as ShaderMaterial
+		if sphere_material == null:
+			continue
+		sphere_material.set_shader_parameter(&"cosmetic_tint", Color(tint, tint_strength))
+		sphere_material.set_shader_parameter(&"cosmetic_metallic", metallic)
+		sphere_material.set_shader_parameter(&"cosmetic_emission", emission)
 
 func _sync_ball_sphere_sprites(force: bool = false) -> void:
 	if _ball_sphere_sprites.size() != 16:
@@ -3191,6 +3401,10 @@ func _draw_aim() -> void:
 	var aim_color := _aim_target_color(target_state)
 	# Linha contínua inspirada na referência, mais espessa para permanecer
 	# legível no celular sem cobrir o ponto de contato.
+	var trajectory_strength := clampf(float(trajectory_cosmetic_visual.get("strength", 0.0)), 0.0, 0.5)
+	if trajectory_strength > 0.0 and cosmetic_effect_quality != &"off":
+		var glow_color := Color(String(trajectory_cosmetic_visual.get("glow", "#ffffff")))
+		draw_line(start, finish, Color(glow_color, trajectory_strength), maxf(7.0, 9.0 * _render_scale), true)
 	draw_line(start, finish, Color(0, 0, 0, 0.30), maxf(5.0, 6.0 * _render_scale), true)
 	draw_line(start, finish, aim_color.lerp(Color.WHITE, 0.52), maxf(3.0, 3.6 * _render_scale), true)
 	if hit.number >= 0:
@@ -3380,6 +3594,31 @@ func _draw_cue(cue: BallState, direction: Vector2) -> void:
 	if cue_pull > 0.02:
 		var meter_center := _table_to_screen(cue.position) - direction.orthogonal() * 46.0
 		draw_arc(meter_center, 25.0, -PI * 0.5, -PI * 0.5 + TAU * cue_pull, 32, Color("#f2c451"), 6.0)
+
+func _draw_remote_cosmetic_cue(cue: BallState, direction: Vector2) -> void:
+	if _remote_cosmetic_cue_visual.is_empty() or bool(_remote_cosmetic_cue_visual.get("use_equipment", false)):
+		_draw_cue(cue, direction)
+		return
+	if _cue_sprite != null:
+		_cue_sprite.visible = false
+	var cue_points := _cue_screen_segment(cue, direction, cue_pull * 115.0)
+	var tip := Vector2(cue_points.tip)
+	var cue_end := Vector2(cue_points.end)
+	if _remote_cue_sprite != null and _remote_cue_sprite.texture != null and tip.distance_to(cue_end) >= 34.0:
+		_remote_cue_sprite.visible = true
+		_remote_cue_sprite.position = cue_end.lerp(tip, 0.5)
+		_remote_cue_sprite.rotation = direction.angle()
+		var texture_width := maxf(1.0, _remote_cue_sprite.texture.get_width())
+		var remote_scale := cue_end.distance_to(tip) / texture_width
+		_remote_cue_sprite.scale = Vector2(remote_scale, remote_scale)
+		draw_line(cue_end, tip, Color(0, 0, 0, 0.34), 12.0 * _render_scale, true)
+		return
+	var remote_color := Color(String(_remote_cosmetic_cue_visual.get("color", "#b67b3d")))
+	var remote_accent := Color(String(_remote_cosmetic_cue_visual.get("accent", "#54e4ef")))
+	draw_line(cue_end, tip, Color(0, 0, 0, 0.38), 13.0 * _render_scale, true)
+	draw_line(cue_end, tip, remote_color, 9.0 * _render_scale, true)
+	draw_line(cue_end, cue_end.lerp(tip, 0.25), remote_accent, 7.0 * _render_scale, true)
+	draw_line(tip - direction * 9.0 * _render_scale, tip, Color("#d8f5f4"), 6.0 * _render_scale, true)
 
 func _draw_ai_aim_preview(cue: BallState) -> void:
 	if _ai_aim_preview_alpha <= 0.01 or _ai_aim_preview_distance <= 0.0:
@@ -3578,6 +3817,25 @@ func _setup_equipped_cue_sprite(force_refresh: bool = false) -> void:
 	_cue_sprite.visible = false
 	_power_cue_sprite.texture = atlas
 	_power_cue_sprite.visible = false
+
+func _setup_remote_cue_sprite(design_index: int) -> void:
+	var safe_index := clampi(design_index, 0, 64)
+	var atlas := AtlasTexture.new()
+	var source: Texture2D = CUE_ATLAS if safe_index < 35 else CUE_ATLAS_PRO_2
+	var local_index := safe_index if safe_index < 35 else safe_index - 35
+	var rows := 7 if safe_index < 35 else 6
+	var cell := Vector2(source.get_width() / 5.0, source.get_height() / float(rows))
+	atlas.atlas = source
+	atlas.region = Rect2(Vector2(local_index % 5, floori(float(local_index) / 5.0)) * cell + Vector2(7, 7), cell - Vector2(14, 14))
+	atlas.filter_clip = true
+	if _remote_cue_sprite == null:
+		_remote_cue_sprite = Sprite2D.new()
+		_remote_cue_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		_remote_cue_sprite.material = _cue_sprite.material if _cue_sprite != null else null
+		_remote_cue_sprite.z_index = 3
+		add_child(_remote_cue_sprite)
+	_remote_cue_sprite.texture = atlas
+	_remote_cue_sprite.visible = false
 
 func _update_equipped_cue_sprite(tip: Vector2, end: Vector2, direction: Vector2) -> void:
 	if _cue_sprite == null:

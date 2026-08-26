@@ -1,13 +1,14 @@
 extends Node
 
 const STORY_STATE := preload("res://data/story_state.gd")
+const COSMETIC_DATA := preload("res://data/cosmetic_data.gd")
 
 const SAVE_PATH := "user://midnight_runout_save.json"
 const TEMP_PATH := "user://midnight_runout_save.tmp"
 const BACKUP_PATH := "user://midnight_runout_save.backup.json"
 const LEGACY_SAVE_PATH := "user://neon_break_save.json"
 const LEGACY_BACKUP_PATH := "user://neon_break_save.backup.json"
-const CURRENT_VERSION := 8
+const CURRENT_VERSION := 10
 const STORY_SLOT_COUNT := 3
 
 var data: Dictionary = {}
@@ -47,6 +48,9 @@ func defaults() -> Dictionary:
 		"billing_profile_id": "",
 		"rewarded_ads_claimed": 0,
 		"tournament": {},
+		"career": {},
+		"cosmetics": COSMETIC_DATA.defaults(),
+		"season_pass": {"season": 1, "xp": 0, "free_claimed": [], "premium_claimed": [], "premium_owned": false},
 		"settings": {
 			"language": "pt_BR",
 			"control_scheme": "simplified",

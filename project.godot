@@ -20,6 +20,8 @@ config/icon="res://assets/icons/midnight_runout_icon.png"
 [autoload]
 
 SaveService="*res://autoload/save_service.gd"
+CosmeticManager="*res://autoload/cosmetic_manager.gd"
+CareerManager="*res://autoload/career_manager.gd"
 TournamentManager="*res://autoload/tournament_manager.gd"
 AudioService="*res://autoload/audio_service.gd"
 MonetizationService="*res://autoload/monetization_service.gd"

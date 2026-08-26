@@ -7,9 +7,22 @@ const TOUCH_DEADZONE := 7.0
 var _touch_index: int = -1
 var _touch_start := Vector2.ZERO
 var _dragging := false
+var _scrollbars_hidden := true
 
 func _ready() -> void:
 	set_process_input(true)
+	_apply_scrollbar_visibility.call_deferred()
+
+func set_scrollbars_hidden(hidden: bool) -> void:
+	_scrollbars_hidden = hidden
+	_apply_scrollbar_visibility.call_deferred()
+
+func _apply_scrollbar_visibility() -> void:
+	for scrollbar in [get_h_scroll_bar(), get_v_scroll_bar()]:
+		if scrollbar == null:
+			continue
+		scrollbar.self_modulate = Color(1, 1, 1, 0 if _scrollbars_hidden else 1)
+		scrollbar.mouse_filter = Control.MOUSE_FILTER_IGNORE if _scrollbars_hidden else Control.MOUSE_FILTER_STOP
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
@@ -34,3 +47,14 @@ func _input(event: InputEvent) -> void:
 		scroll_horizontal -= int(round(drag.relative.x))
 		scroll_vertical -= int(round(drag.relative.y))
 		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton:
+		var mouse_button := event as InputEventMouseButton
+		if not mouse_button.pressed or not get_global_rect().has_point(mouse_button.position):
+			return
+		if horizontal_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED and vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED:
+			if mouse_button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				scroll_horizontal += 92
+				get_viewport().set_input_as_handled()
+			elif mouse_button.button_index == MOUSE_BUTTON_WHEEL_UP:
+				scroll_horizontal -= 92
+				get_viewport().set_input_as_handled()

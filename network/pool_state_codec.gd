@@ -7,7 +7,7 @@ extends RefCounted
 
 const MAGIC_A := 0x4D # M
 const MAGIC_B := 0x52 # R
-const VERSION := 1
+const VERSION := 2
 const MAX_PACKET_BYTES := 1170
 const MAX_STATUS_BYTES := 160
 const ROOM_CODE_LENGTH := 6
@@ -102,7 +102,7 @@ static func encode_cue_placement(request_id: int, position: Vector2) -> PackedBy
 	buffer.put_float(position.y)
 	return _finish_packet(buffer)
 
-static func encode_cue_pose(sequence: int, angle: float, power: float, spin: Vector2, phase: int) -> PackedByteArray:
+static func encode_cue_pose(sequence: int, angle: float, power: float, spin: Vector2, phase: int, cosmetic_cue_id: String = "") -> PackedByteArray:
 	var buffer := _new_buffer(PacketType.CUE_POSE)
 	buffer.put_u32(sequence & 0xFFFFFFFF)
 	buffer.put_u8(clampi(phase, CuePhase.PREPARE, CuePhase.END))
@@ -110,6 +110,7 @@ static func encode_cue_pose(sequence: int, angle: float, power: float, spin: Vec
 	buffer.put_float(clampf(power, 0.0, 1.0))
 	buffer.put_float(spin.x)
 	buffer.put_float(spin.y)
+	_put_short_string(buffer, cosmetic_cue_id, 48)
 	return _finish_packet(buffer)
 
 static func encode_sync_request(last_sequence: int) -> PackedByteArray:
@@ -162,6 +163,7 @@ static func decode(packet: PackedByteArray) -> Dictionary:
 			decoded["angle"] = buffer.get_float()
 			decoded["power"] = buffer.get_float()
 			decoded["spin"] = Vector2(buffer.get_float(), buffer.get_float())
+			decoded["cosmetic_cue_id"] = _get_short_string(buffer, 48)
 		PacketType.SYNC_REQUEST:
 			decoded["last_sequence"] = buffer.get_u32()
 		PacketType.STATE_ACK:

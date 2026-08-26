@@ -30,8 +30,9 @@ func _run() -> void:
 	if int(shot.get("shot_id", 0)) != 7 or not is_equal_approx(float(shot.get("power", 0.0)), 0.63):
 		_fail("shot event changed during codec round-trip")
 		return
-	var cue_packet := PoolStateCodec.encode_cue_pose(9, -0.25, 0.7, Vector2(0.1, -0.2), PoolStateCodec.CuePhase.POWER)
-	if int(PoolStateCodec.decode(cue_packet).get("sequence", 0)) != 9:
+	var cue_packet := PoolStateCodec.encode_cue_pose(9, -0.25, 0.7, Vector2(0.1, -0.2), PoolStateCodec.CuePhase.POWER, "cue_28")
+	var cue_message := PoolStateCodec.decode(cue_packet)
+	if int(cue_message.get("sequence", 0)) != 9 or String(cue_message.get("cosmetic_cue_id", "")) != "cue_28":
 		_fail("cue preparation event lost its sequence")
 		return
 	service.active = true

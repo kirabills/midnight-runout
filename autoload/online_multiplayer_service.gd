@@ -11,7 +11,7 @@ signal state_received(state: Dictionary)
 signal remote_shot_received(angle: float, power: float, spin: Vector2, cue_id: String)
 signal authoritative_shot_received(angle: float, power: float, spin: Vector2, cue_id: String)
 signal remote_cue_placement_received(placement_position: Vector2)
-signal remote_cue_pose_received(angle: float, power: float, spin: Vector2, phase: int)
+signal remote_cue_pose_received(angle: float, power: float, spin: Vector2, phase: int, cosmetic_cue_id: String)
 signal desync_detected()
 
 const ROOM_CODE_LENGTH := 6
@@ -149,11 +149,11 @@ func send_cue_placement(placement_position: Vector2) -> void:
 	_placement_id += 1
 	EOSLobbyManager.send_packet(PoolStateCodec.encode_cue_placement(_placement_id, placement_position))
 
-func send_cue_pose(angle: float, power: float, spin: Vector2, phase: int) -> void:
+func send_cue_pose(angle: float, power: float, spin: Vector2, phase: int, cosmetic_cue_id: String = "") -> void:
 	if not active or not _valid_shot(angle, power, spin):
 		return
 	_cue_pose_sequence += 1
-	EOSLobbyManager.send_packet(PoolStateCodec.encode_cue_pose(_cue_pose_sequence, angle, power, spin.limit_length(1.0), phase))
+	EOSLobbyManager.send_packet(PoolStateCodec.encode_cue_pose(_cue_pose_sequence, angle, power, spin.limit_length(1.0), phase, cosmetic_cue_id))
 
 func reject_remote_action() -> void:
 	if not active or not is_host:
@@ -338,7 +338,7 @@ func _handle_cue_pose_packet(message: Dictionary) -> void:
 	if not _valid_shot(angle, power, spin):
 		return
 	_last_remote_cue_pose_sequence = sequence
-	remote_cue_pose_received.emit(angle, power, spin, int(message.get("phase", 0)))
+	remote_cue_pose_received.emit(angle, power, spin, int(message.get("phase", 0)), String(message.get("cosmetic_cue_id", "")))
 
 func _handle_state_ack(message: Dictionary) -> void:
 	if not is_host or int(message.get("sequence", 0)) != _state_sequence:
