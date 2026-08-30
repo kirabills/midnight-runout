@@ -1,0 +1,117 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://ui/loading/loading_manager.gd" id="1_manager"]
+[ext_resource type="Texture2D" path="res://assets/icons/midnight_runout_icon.png" id="2_icon"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBox_panel"]
+bg_color = Color(0.035, 0.039, 0.085, 0.96)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.216, 0.847, 0.91, 0.72)
+corner_radius_top_left = 24
+corner_radius_top_right = 24
+corner_radius_bottom_right = 24
+corner_radius_bottom_left = 24
+shadow_color = Color(0, 0, 0, 0.55)
+shadow_size = 24
+
+[node name="LoadingManager" type="CanvasLayer"]
+layer = 120
+script = ExtResource("1_manager")
+
+[node name="Blocker" type="Control" parent="."]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+
+[node name="Backdrop" type="TextureRect" parent="Blocker"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 6
+
+[node name="Shade" type="ColorRect" parent="Blocker"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.008, 0.012, 0.035, 0.82)
+
+[node name="Center" type="CenterContainer" parent="Blocker"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Panel" type="PanelContainer" parent="Blocker/Center"]
+custom_minimum_size = Vector2(640, 340)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBox_panel")
+
+[node name="Margin" type="MarginContainer" parent="Blocker/Center/Panel"]
+layout_mode = 2
+theme_override_constants/margin_left = 42
+theme_override_constants/margin_top = 30
+theme_override_constants/margin_right = 42
+theme_override_constants/margin_bottom = 30
+
+[node name="Content" type="VBoxContainer" parent="Blocker/Center/Panel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 18
+
+[node name="Icon" type="TextureRect" parent="Blocker/Center/Panel/Margin/Content"]
+custom_minimum_size = Vector2(72, 72)
+layout_mode = 2
+texture = ExtResource("2_icon")
+expand_mode = 3
+stretch_mode = 5
+
+[node name="Title" type="Label" parent="Blocker/Center/Panel/Margin/Content"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.941, 0.949, 0.973, 1)
+theme_override_font_sizes/font_size = 30
+text = "MIDNIGHT RUNOUT"
+horizontal_alignment = 1
+
+[node name="Message" type="Label" parent="Blocker/Center/Panel/Margin/Content"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.843, 0.659, 0.29, 1)
+theme_override_font_sizes/font_size = 18
+text = "Preparando a mesa..."
+horizontal_alignment = 1
+
+[node name="Progress" type="ProgressBar" parent="Blocker/Center/Panel/Margin/Content"]
+custom_minimum_size = Vector2(0, 20)
+layout_mode = 2
+show_percentage = false
+
+[node name="Pulse" type="ColorRect" parent="Blocker/Center/Panel/Margin/Content"]
+custom_minimum_size = Vector2(0, 3)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.216, 0.847, 0.91, 1)
+
+[node name="Tip" type="Label" parent="Blocker/Center/Panel/Margin/Content"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.663, 0.659, 0.749, 1)
+theme_override_font_sizes/font_size = 14
+text = "DICA  •  Planeje posição e força antes de cada tacada."
+horizontal_alignment = 1
+autowrap_mode = 2

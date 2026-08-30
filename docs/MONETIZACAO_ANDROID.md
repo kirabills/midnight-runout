@@ -4,14 +4,15 @@ O jogo não possui mais compra simulada. No editor, no Windows ou em um APK que 
 
 ## O que já está configurado no projeto
 
-- Pacote imutável: `com.midnightrunout.pool`.
+- Pacote do preset Android: `com.AleTecnoApps2.midnightrunout`.
 - Plugin oficial `GodotGooglePlayBilling 3.3.0`.
 - Google Play Billing Library `9.1.0`.
 - Exportação Android com Gradle e permissão de internet.
 - Formato de publicação AAB.
 - Consulta de catálogo e preços localizados na Google Play.
 - Tratamento de compras `PENDING` e `PURCHASED`.
-- Entrega idempotente: um `purchaseToken` nunca concede moedas duas vezes.
+- Validação obrigatória no backend: sem endpoint configurado, a loja fica bloqueada e nenhuma moeda é entregue.
+- Entrega idempotente: o hash de cada `purchaseToken` é único no servidor e no save local.
 - Consumo automático depois da entrega, permitindo comprar novamente o mesmo pacote.
 - Consulta de compras não consumidas ao iniciar, reconectar e voltar ao aplicativo.
 - Botão `RESTAURAR COMPRAS PENDENTES`.
@@ -41,7 +42,7 @@ Não configure esses pacotes como assinatura nem como produto não consumível.
 
 ## Configuração obrigatória da conta Google Play
 
-1. Crie o aplicativo na Play Console usando `com.midnightrunout.pool`.
+1. Crie o aplicativo na Play Console usando `com.AleTecnoApps2.midnightrunout`.
 2. Conclua o perfil de pagamentos/conta de comerciante para receber pagamentos.
 3. Preencha classificação indicativa, segurança de dados, política de privacidade, conteúdo do app e países de distribuição.
 4. Ative o Play App Signing.
@@ -97,25 +98,39 @@ Os botões do próprio jogo não têm modo de teste. O único teste sem cobranç
 3. O botão só é habilitado depois que a Google Play devolve o produto e o preço.
 4. A Google Play abre sua própria tela segura de pagamento.
 5. `PENDING` informa o jogador, mas não entrega moedas.
-6. `PURCHASED` entrega as moedas uma única vez usando o `purchaseToken` como chave.
-7. O jogo solicita o consumo à Google Play, permitindo nova compra do mesmo pacote.
-8. Se consumo ou conexão falhar, o token reaparece na consulta seguinte; a idempotência impede crédito duplicado.
+6. `PURCHASED` envia produto, token, pacote e perfil ofuscado ao backend por HTTPS.
+7. O backend consulta a Google Play Developer API e registra o hash do token em transação única.
+8. Somente a resposta autoritativa com produto e quantidade exatos libera as moedas.
+9. Depois da concessão validada, o jogo solicita o consumo à Google Play.
+10. Se validação, consumo ou conexão falhar, a compra continua pendente e é consultada novamente; nunca há concessão local de contingência.
 
-## Segurança para lançamento comercial
+## Backend obrigatório para lançamento comercial
 
-Esta implementação realiza compras reais e usa a confirmação retornada pelo Google Play Billing no dispositivo. Como a economia e o save do jogo são locais, um aparelho modificado ainda pode adulterar o saldo sem realizar compra.
+O cliente opera em modo `fail closed`. Configure em `project.godot`:
+
+```ini
+[monetization]
+validation_endpoint="https://SEU-PROJETO.supabase.co/functions/v1"
+public_client_key="CHAVE-ANON-PUBLICÁVEL-DO-SUPABASE"
+android_package_name="com.AleTecnoApps2.midnightrunout"
+reward_ssv_enabled=false
+```
+
+A implementação de referência está em `backend/supabase`. Aplique a migration e publique as funções `verify-google-play-purchase` e `verify-rewarded-ad`. Configure `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`, `ANDROID_PACKAGE_NAME`, `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` somente como secrets das Edge Functions. A chave `anon` é publicável e autentica a chamada no gateway; ela não substitui a validação do recibo nem concede acesso às tabelas protegidas por RLS.
 
 Para proteção comercial forte, mova saldo e validação para um backend autenticado:
 
-1. Envie `productId`, `purchaseToken` e o ID da conta autenticada ao servidor.
-2. Grave cada token como chave única e recuse repetição.
+1. Envie `productId`, `purchaseToken` e o perfil ofuscado ao servidor.
+2. Grave apenas o SHA-256 do token como chave única e recuse uso por outro perfil.
 3. Consulte `Purchases.products:get` na Google Play Developer API.
-4. Confirme pacote `com.midnightrunout.pool`, produto esperado e estado `PURCHASED`.
+4. Confirme pacote, produto esperado, perfil ofuscado, estado `PURCHASED` e item ainda não consumido.
 5. Credite o saldo em uma transação atômica no servidor.
 6. Consuma com `Purchases.products:consume` no servidor.
 7. Use Real-time Developer Notifications e a Voided Purchases API para reconciliação e estornos.
 
 Nunca coloque o JSON da conta de serviço Google, chave privada, senha do keystore ou credencial do backend dentro do jogo. Um segredo embarcado no APK/AAB pode ser extraído.
+
+Anúncios premiados permanecem desabilitados (`reward_ssv_enabled=false`) até o plugin AdMob fornecer `custom_data` e o callback SSV assinado da Google ser validado e gravado em `admob_reward_grants`. Ativar a flag sem esse receptor não concede recompensa: a consulta autoritativa continuará recusando o evento.
 
 Referências oficiais:
 

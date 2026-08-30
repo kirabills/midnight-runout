@@ -24,6 +24,7 @@ CosmeticManager="*res://autoload/cosmetic_manager.gd"
 CareerManager="*res://autoload/career_manager.gd"
 TournamentManager="*res://autoload/tournament_manager.gd"
 AudioService="*res://autoload/audio_service.gd"
+LoadingManager="*res://ui/loading/loading_manager.tscn"
 MonetizationService="*res://autoload/monetization_service.gd"
 HSessions="*uid://bieh2rxxahuu2"
 EOSGRuntime="*uid://7saywdx0ipep"
@@ -65,7 +66,7 @@ product_id="9dec1da4ce8e49b0b2821bfffd559905"
 sandbox_id="bd71341eeaee44d480edde751023ff48"
 deployment_id="e6a42aafc9034f6b856cd8f0617c0de5"
 client_id="xyza7891nq2Z3U6Qh9KNQN5Lxw9kf7dO"
-client_secret="Mr7qHtzPuOWTYMorF8YDrN0y+B/hNS09KDOxH4vqcXw"
+client_secret=""
 encryption_key=""
 network_timeout_seconds=12.0
 
@@ -90,6 +91,14 @@ pointing/emulate_mouse_from_touch=false
 [internationalization]
 
 locale/translations=PackedStringArray("res://localization/strings.pt_BR.translation", "res://localization/strings.en.translation", "res://localization/strings.es.translation")
+
+[monetization]
+
+validation_endpoint=""
+public_client_key=""
+android_package_name="com.AleTecnoApps2.midnightrunout"
+validation_timeout_seconds=12.0
+reward_ssv_enabled=false
 
 [rendering]
 

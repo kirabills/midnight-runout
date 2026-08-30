@@ -4,6 +4,8 @@ extends Node2D
 const TEN_BALL_RULES := preload("res://gameplay/rules/ten_ball_rules.gd")
 const ODD_EVEN_RULES := preload("res://gameplay/rules/odd_even_rules.gd")
 const COSMETIC_EFFECT_POOL := preload("res://gameplay/visual/cosmetic_effect_pool.gd")
+const TABLE_GEOMETRY := preload("res://gameplay/physics/pool_table_geometry.gd")
+const MOTION_KERNEL := preload("res://gameplay/physics/pool_motion_kernel.gd")
 
 class AITaskWrapper extends RefCounted:
 	var ai: PoolAIController
@@ -39,46 +41,43 @@ class BallState extends RefCounted:
 	var number: int
 	var position: Vector2
 	var previous_position: Vector2
-	var velocity: Vector2 = Vector2.ZERO
-	var spin: Vector2 = Vector2.ZERO
-	var angular_velocity: Vector3 = Vector3.ZERO
-	var orientation: Quaternion = Quaternion()
-	var previous_orientation: Quaternion = Quaternion()
-	var visual_rotation_angle: float = 0.0
-	var previous_visual_rotation_angle: float = 0.0
-	var visual_roll_axis_angle: float = 0.0
-	var rolling_ratio: float = 1.0
+	var velocity := Vector2.ZERO
+	var spin := Vector2.ZERO
+	var angular_velocity := Vector3.ZERO
+	var orientation := Quaternion()
+	var previous_orientation := Quaternion()
+	var visual_rotation_angle := 0.0
+	var previous_visual_rotation_angle := 0.0
+	var visual_roll_axis_angle := 0.0
+	var rolling_ratio := 1.0
 	var motion_state: StringName = &"SLEEPING"
-	var distance_travelled: float = 0.0
-	var rotation: float = 0.0
-	var pocketed: bool = false
+	var distance_travelled := 0.0
+	var rotation := 0.0
+	var pocketed := false
 
 	func _init(ball_number: int, start: Vector2) -> void:
 		number = ball_number
 		position = start
 		previous_position = start
-		# O selo começa voltado para a câmera, mas cada bola recebe uma rotação
-		# discreta em torno desse eixo. A física continua determinística e a
-		# formação não parece composta por discos idênticos.
 		var paint_tilt := deg_to_rad(-24.0 + fposmod(float(ball_number * 17), 49.0))
 		orientation = (Quaternion(Vector3.RIGHT, -PI * 0.5) * Quaternion(Vector3.BACK, paint_tilt)).normalized()
 		previous_orientation = orientation
 
-const TABLE_SIZE := Vector2(1000.0, 500.0)
-const BALL_RADIUS := 12.0
+const TABLE_SIZE := TABLE_GEOMETRY.TABLE_SIZE
+const BALL_RADIUS := TABLE_GEOMETRY.BALL_RADIUS
 const RACK_ROW_STEP_X := 20.7846096908 # sqrt(3) * BALL_RADIUS: triângulo sem folgas.
 const RACK_ROW_STEP_Y := BALL_RADIUS * 2.0
 const TABLE_VISUAL_MARGIN := Vector2(68.0, 68.0)
 const HEAD_STRING_X := TABLE_SIZE.x * 0.25
 const OPENING_PLACEMENT_MAX_X := HEAD_STRING_X - 0.5
-const POCKET_RADIUS := 21.5
-const CORNER_POCKET_RADIUS := 22.5
-const CUSHION_DEPTH := 17.0
-const CORNER_MOUTH_GAP := 34.0
-const MIDDLE_MOUTH_GAP := 33.5
-const CORNER_JAW_BEVEL := 15.0
-const MIDDLE_JAW_BEVEL := 10.0
-const JAW_FACE_THICKNESS := 1.8
+const POCKET_RADIUS := TABLE_GEOMETRY.POCKET_RADIUS
+const CORNER_POCKET_RADIUS := TABLE_GEOMETRY.CORNER_POCKET_RADIUS
+const CUSHION_DEPTH := TABLE_GEOMETRY.CUSHION_DEPTH
+const CORNER_MOUTH_GAP := TABLE_GEOMETRY.CORNER_MOUTH_GAP
+const MIDDLE_MOUTH_GAP := TABLE_GEOMETRY.MIDDLE_MOUTH_GAP
+const CORNER_JAW_BEVEL := TABLE_GEOMETRY.CORNER_JAW_BEVEL
+const MIDDLE_JAW_BEVEL := TABLE_GEOMETRY.MIDDLE_JAW_BEVEL
+const JAW_FACE_THICKNESS := TABLE_GEOMETRY.JAW_FACE_THICKNESS
 const BALL_IN_HAND_CLEARANCE := 2.0
 const TABLE_CORNER_BLOCK_RADIUS := 32.0
 const CORNER_POCKET_COLLAR_RADIUS := 27.5
@@ -978,12 +977,12 @@ func _cosmetic_effect_density() -> int:
 		&"ultra": return 10
 		_: return 0
 
-func _spawn_cosmetic_effect(visual: Dictionary, position: Vector2, direction: Vector2, duration: float, size: float) -> void:
+func _spawn_cosmetic_effect(visual: Dictionary, effect_position: Vector2, direction: Vector2, duration: float, size: float) -> void:
 	var density := _cosmetic_effect_density()
 	var effect_id := String(visual.get("effect", "none"))
 	if density <= 0 or effect_id == "none":
 		return
-	_cosmetic_effect_pool.spawn(effect_id, position, direction, Color(String(visual.get("color", "#ffffff"))), duration, size, density)
+	_cosmetic_effect_pool.spawn(effect_id, effect_position, direction, Color(String(visual.get("color", "#ffffff"))), duration, size, density)
 
 func _add_impact_effect(impact_position: Vector2, color: Color, size: float) -> void:
 	# Em uma saída, dezenas de contatos podem ocorrer no mesmo frame. Limitar os
@@ -1029,74 +1028,13 @@ func _is_ball_sleeping(ball: BallState) -> bool:
 	return ball.motion_state == &"SLEEPING" and ball.velocity == Vector2.ZERO
 
 func _apply_motion_decay(ball: BallState, delta: float) -> void:
-	var speed: float = ball.velocity.length()
-	var planar_angular := Vector2(ball.angular_velocity.x, ball.angular_velocity.y)
-	var rolling_angular := Vector2(ball.velocity.y, -ball.velocity.x) / BALL_RADIUS
-	var angular_slip: float = planar_angular.distance_to(rolling_angular)
-	if speed <= profile.sleep_speed and angular_slip <= profile.sleep_angular_speed:
-		ball.velocity = Vector2.ZERO
-		ball.angular_velocity = Vector3.ZERO
-		ball.spin = Vector2.ZERO
-		ball.rolling_ratio = 1.0
-		ball.motion_state = &"SLEEPING"
-		return
-	var surface_velocity := Vector2(-ball.angular_velocity.y, ball.angular_velocity.x) * BALL_RADIUS
-	var slip_velocity := ball.velocity - surface_velocity
-	if slip_velocity.length() > 5.0 and speed > profile.sleep_speed:
-		ball.motion_state = &"MOVING"
-		ball.rolling_ratio = move_toward(ball.rolling_ratio, 0.0, profile.rolling_transition_rate * delta)
-		ball.velocity = ball.velocity.move_toward(surface_velocity, profile.sliding_deceleration * 0.34 * delta)
-		var transition: float = clampf(profile.rolling_transition_rate * delta, 0.0, 1.0)
-		planar_angular = planar_angular.lerp(rolling_angular, transition)
-		ball.angular_velocity.x = planar_angular.x
-		ball.angular_velocity.y = planar_angular.y
-	else:
-		ball.motion_state = &"SLOWING" if speed < profile.sleep_speed * 4.0 else &"MOVING"
-		ball.rolling_ratio = move_toward(ball.rolling_ratio, 1.0, profile.rolling_transition_rate * delta)
-		ball.velocity = ball.velocity.move_toward(Vector2.ZERO, profile.cloth_deceleration * delta)
-		if ball.velocity.length() < profile.sleep_speed * 4.0:
-			ball.velocity *= exp(-profile.low_speed_damping * delta)
-		ball.angular_velocity.x = ball.velocity.y / BALL_RADIUS
-		ball.angular_velocity.y = -ball.velocity.x / BALL_RADIUS
-	ball.angular_velocity.z *= exp(-profile.spin_decay * delta)
-	ball.spin *= exp(-profile.spin_decay * delta)
-	if ball.velocity.length() > profile.maximum_speed:
-		ball.velocity = ball.velocity.limit_length(profile.maximum_speed)
+	MOTION_KERNEL.apply_motion_decay(ball, delta, BALL_RADIUS, profile)
 
 func _prepare_ball_shot(ball: BallState, direction: Vector2, speed: float, english: Vector2) -> void:
-	var safe_direction: Vector2 = direction.normalized()
-	if safe_direction.length_squared() < 0.5:
-		safe_direction = Vector2.RIGHT
-	ball.velocity = safe_direction * clampf(speed, profile.minimum_strike_speed * 0.68, profile.maximum_speed * 1.12)
-	ball.spin = english.limit_length(1.0)
-	var rolling_axis := Vector3(safe_direction.y, -safe_direction.x, 0.0)
-	var rolling_speed: float = ball.velocity.length() / BALL_RADIUS
-	var launch_roll: float = clampf(0.12 + ball.spin.y * 1.12, -0.72, 1.48)
-	ball.angular_velocity = rolling_axis * rolling_speed * launch_roll
-	ball.angular_velocity.z = ball.spin.x * rolling_speed * 0.68
-	ball.motion_state = &"MOVING"
-	ball.rolling_ratio = 0.0
+	MOTION_KERNEL.prepare_ball_shot(ball, direction, speed, english, BALL_RADIUS, profile)
 
 func _integrate_ball_orientation(ball: BallState, delta: float, visual_travel_distance: float = 0.0) -> void:
-	# O spritesheet percorre uma volta a cada circunferência avançada. A física
-	# continua livre para simular draw/follow e sidespin, mas a leitura visual
-	# mantém contato firme com o pano em vez de herdar o slip inicial do taco.
-	if visual_travel_distance > 0.0:
-		ball.visual_rotation_angle = fposmod(ball.visual_rotation_angle + visual_travel_distance / BALL_RADIUS, TAU)
-		if ball.velocity.length_squared() > 0.0001:
-			ball.visual_roll_axis_angle = ball.velocity.angle()
-	# A orientação usada pelo render 2D percorre exatamente distância / raio e
-	# muda de eixo junto com a trajetória. Isso produz rolagem esférica em todas
-	# as direções sem herdar o slip transitório da dinâmica do taco.
-	if visual_travel_distance > 0.0 and ball.velocity.length_squared() > 0.0001:
-		var travel_direction := ball.velocity.normalized()
-		var world_roll_axis := Vector3(travel_direction.y, 0.0, -travel_direction.x)
-		var rolling_step := Quaternion(world_roll_axis, visual_travel_distance / BALL_RADIUS)
-		ball.orientation = (rolling_step * ball.orientation).normalized()
-	if absf(ball.angular_velocity.z) > 0.0001:
-		var side_spin_step := Quaternion(Vector3.UP, ball.angular_velocity.z * delta)
-		ball.orientation = (side_spin_step * ball.orientation).normalized()
-	ball.rotation += ball.angular_velocity.z * delta
+	MOTION_KERNEL.integrate_orientation(ball, delta, visual_travel_distance, BALL_RADIUS)
 
 func _check_pocket_or_cushion(ball: BallState, delta: float = FIXED_STEP) -> void:
 	for pocket in _pocket_positions():
@@ -2629,54 +2567,21 @@ func _ball_by_number(number: int) -> BallState:
 	return null
 
 func _pocket_positions() -> Array[Vector2]:
-	return _cached_pockets
+	return _cached_pockets if not _cached_pockets.is_empty() else TABLE_GEOMETRY.pocket_positions()
 
 func _pocket_capture_radius(pocket: Vector2) -> float:
-	return CORNER_POCKET_RADIUS if absf(pocket.x - TABLE_SIZE.x * 0.5) > 1.0 else POCKET_RADIUS
+	return TABLE_GEOMETRY.pocket_capture_radius(pocket)
 
 static func _pocket_corner_opening_for_test() -> float:
-	return CORNER_MOUTH_GAP + CORNER_JAW_BEVEL
+	return TABLE_GEOMETRY.pocket_corner_opening()
 
 func _pocket_jaw_segments() -> Array[PackedVector2Array]:
-	var width := TABLE_SIZE.x
-	var height := TABLE_SIZE.y
-	var center_x := width * 0.5
-	return [
-		# Almofada superior: canto esquerdo, duas faces da caçapa central e canto direito.
-		PackedVector2Array([Vector2(CORNER_MOUTH_GAP, 0), Vector2(CORNER_MOUTH_GAP + CORNER_JAW_BEVEL, CUSHION_DEPTH)]),
-		PackedVector2Array([Vector2(center_x - MIDDLE_MOUTH_GAP, 0), Vector2(center_x - MIDDLE_MOUTH_GAP - MIDDLE_JAW_BEVEL, CUSHION_DEPTH)]),
-		PackedVector2Array([Vector2(center_x + MIDDLE_MOUTH_GAP, 0), Vector2(center_x + MIDDLE_MOUTH_GAP + MIDDLE_JAW_BEVEL, CUSHION_DEPTH)]),
-		PackedVector2Array([Vector2(width - CORNER_MOUTH_GAP, 0), Vector2(width - CORNER_MOUTH_GAP - CORNER_JAW_BEVEL, CUSHION_DEPTH)]),
-		# Almofada inferior.
-		PackedVector2Array([Vector2(CORNER_MOUTH_GAP, height), Vector2(CORNER_MOUTH_GAP + CORNER_JAW_BEVEL, height - CUSHION_DEPTH)]),
-		PackedVector2Array([Vector2(center_x - MIDDLE_MOUTH_GAP, height), Vector2(center_x - MIDDLE_MOUTH_GAP - MIDDLE_JAW_BEVEL, height - CUSHION_DEPTH)]),
-		PackedVector2Array([Vector2(center_x + MIDDLE_MOUTH_GAP, height), Vector2(center_x + MIDDLE_MOUTH_GAP + MIDDLE_JAW_BEVEL, height - CUSHION_DEPTH)]),
-		PackedVector2Array([Vector2(width - CORNER_MOUTH_GAP, height), Vector2(width - CORNER_MOUTH_GAP - CORNER_JAW_BEVEL, height - CUSHION_DEPTH)]),
-		# Almofadas laterais.
-		PackedVector2Array([Vector2(0, CORNER_MOUTH_GAP), Vector2(CUSHION_DEPTH, CORNER_MOUTH_GAP + CORNER_JAW_BEVEL)]),
-		PackedVector2Array([Vector2(0, height - CORNER_MOUTH_GAP), Vector2(CUSHION_DEPTH, height - CORNER_MOUTH_GAP - CORNER_JAW_BEVEL)]),
-		PackedVector2Array([Vector2(width, CORNER_MOUTH_GAP), Vector2(width - CUSHION_DEPTH, CORNER_MOUTH_GAP + CORNER_JAW_BEVEL)]),
-		PackedVector2Array([Vector2(width, height - CORNER_MOUTH_GAP), Vector2(width - CUSHION_DEPTH, height - CORNER_MOUTH_GAP - CORNER_JAW_BEVEL)]),
-	]
+	return TABLE_GEOMETRY.pocket_jaw_segments()
 
 func _cushion_collision_segments() -> Array[PackedVector2Array]:
 	if not _cached_cushion_segments.is_empty():
 		return _cached_cushion_segments
-	var segments: Array[PackedVector2Array] = _pocket_jaw_segments()
-	var width := TABLE_SIZE.x
-	var height := TABLE_SIZE.y
-	var center_x := width * 0.5
-	var corner_inner := CORNER_MOUTH_GAP + CORNER_JAW_BEVEL
-	var middle_inner := MIDDLE_MOUTH_GAP + MIDDLE_JAW_BEVEL
-	# Os seis trechos abaixo são exatamente a borda interna azul indicada pela
-	# linha vermelha: quatro horizontais e duas verticais.
-	segments.append(PackedVector2Array([Vector2(corner_inner, CUSHION_DEPTH), Vector2(center_x - middle_inner, CUSHION_DEPTH)]))
-	segments.append(PackedVector2Array([Vector2(center_x + middle_inner, CUSHION_DEPTH), Vector2(width - corner_inner, CUSHION_DEPTH)]))
-	segments.append(PackedVector2Array([Vector2(corner_inner, height - CUSHION_DEPTH), Vector2(center_x - middle_inner, height - CUSHION_DEPTH)]))
-	segments.append(PackedVector2Array([Vector2(center_x + middle_inner, height - CUSHION_DEPTH), Vector2(width - corner_inner, height - CUSHION_DEPTH)]))
-	segments.append(PackedVector2Array([Vector2(CUSHION_DEPTH, corner_inner), Vector2(CUSHION_DEPTH, height - corner_inner)]))
-	segments.append(PackedVector2Array([Vector2(width - CUSHION_DEPTH, corner_inner), Vector2(width - CUSHION_DEPTH, height - corner_inner)]))
-	_cached_cushion_segments = segments
+	_cached_cushion_segments = TABLE_GEOMETRY.cushion_collision_segments()
 	return _cached_cushion_segments
 
 func _resolve_cushion_collision(ball: BallState) -> bool:

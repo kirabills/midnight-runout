@@ -27,12 +27,21 @@ func _run() -> void:
 	if failures.is_empty():
 		print("PHYSICS CALIBRATION A-O: PASS")
 		simulation.free()
-		quit(0)
+		call_deferred("_finish", 0)
 		return
 	for failure in failures:
 		push_error(failure)
 	simulation.free()
-	quit(1)
+	call_deferred("_finish", 1)
+
+func _finish(exit_code: int, frames_remaining: int = 3) -> void:
+	# Encerra somente depois de a pilha de calibração liberar seus RefCounted e
+	# os autoloads processarem uma iteração final. O quit imediato mascarava uma
+	# limpeza incompleta como leaks no modo headless não verboso.
+	if frames_remaining > 0:
+		call_deferred("_finish", exit_code, frames_remaining - 1)
+		return
+	quit(exit_code)
 
 func _expect(condition: bool, message: String) -> void:
 	if not condition:

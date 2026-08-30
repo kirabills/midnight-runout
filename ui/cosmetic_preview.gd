@@ -71,6 +71,5 @@ func _draw_sparkles(rect: Rect2, color: Color, effect: String) -> void:
 	if effect == "none":
 		return
 	for index in range(7):
-		var position := rect.position + Vector2(32.0 + fmod(float(index * 47), rect.size.x - 64.0), 28.0 + fmod(float(index * 31), rect.size.y - 56.0))
-		draw_circle(position, 1.5 + float(index % 2), Color(color, 0.72))
-
+		var sparkle_position := rect.position + Vector2(32.0 + fmod(float(index * 47), rect.size.x - 64.0), 28.0 + fmod(float(index * 31), rect.size.y - 56.0))
+		draw_circle(sparkle_position, 1.5 + float(index % 2), Color(color, 0.72))

@@ -1,0 +1,551 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://ui/career/club_world/club_world.gd" id="1_world"]
+[ext_resource type="PackedScene" path="res://ui/career/club_world/components/pool_table.tscn" id="2_table"]
+[ext_resource type="PackedScene" path="res://ui/career/club_world/components/reception.tscn" id="3_reception"]
+[ext_resource type="PackedScene" path="res://ui/career/club_world/components/bar.tscn" id="4_bar"]
+[ext_resource type="PackedScene" path="res://ui/career/club_world/components/shop.tscn" id="5_shop"]
+[ext_resource type="PackedScene" path="res://ui/career/club_world/components/entrance.tscn" id="6_entrance"]
+[ext_resource type="PackedScene" path="res://ui/career/club_world/club_facility_marker.tscn" id="7_marker"]
+[ext_resource type="PackedScene" path="res://ui/career/club_world/club_actor.tscn" id="8_actor"]
+
+[node name="ClubWorld" type="Control"]
+custom_minimum_size = Vector2(0, 430)
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+clip_contents = true
+script = ExtResource("1_world")
+
+[node name="PhysicalWorld" type="Node2D" parent="."]
+
+[node name="Environment" type="Node2D" parent="PhysicalWorld"]
+
+[node name="ExteriorGround" type="Polygon2D" parent="PhysicalWorld/Environment"]
+polygon = PackedVector2Array(0, 0, 960, 0, 960, 430, 0, 430)
+color = Color(0.022, 0.043, 0.066, 1)
+
+[node name="AmbientGlowLeft" type="Polygon2D" parent="PhysicalWorld/Environment"]
+polygon = PackedVector2Array(0, 0, 360, 0, 250, 430, 0, 430)
+color = Color(0.16, 0.055, 0.12, 0.20)
+
+[node name="AmbientGlowRight" type="Polygon2D" parent="PhysicalWorld/Environment"]
+polygon = PackedVector2Array(710, 0, 960, 0, 960, 430, 790, 430)
+color = Color(0.02, 0.31, 0.34, 0.13)
+
+[node name="PavementShadow" type="Polygon2D" parent="PhysicalWorld/Environment"]
+polygon = PackedVector2Array(22, 315, 812, 315, 947, 408, 142, 408)
+color = Color(0.006, 0.012, 0.018, 0.62)
+
+[node name="Pavement" type="Polygon2D" parent="PhysicalWorld/Environment"]
+polygon = PackedVector2Array(35, 303, 815, 303, 931, 386, 145, 386)
+color = Color(0.20, 0.23, 0.25, 1)
+
+[node name="PavementInset" type="Polygon2D" parent="PhysicalWorld/Environment"]
+polygon = PackedVector2Array(72, 316, 812, 316, 898, 376, 158, 376)
+color = Color(0.25, 0.27, 0.28, 1)
+
+[node name="PavementSeams" type="Line2D" parent="PhysicalWorld/Environment"]
+points = PackedVector2Array(83, 328, 835, 328, 118, 352, 872, 352, 158, 377, 906, 377)
+width = 1.0
+default_color = Color(0.44, 0.46, 0.46, 0.55)
+
+[node name="Street" type="Polygon2D" parent="PhysicalWorld/Environment"]
+polygon = PackedVector2Array(0, 380, 960, 380, 960, 430, 0, 430)
+color = Color(0.035, 0.045, 0.055, 1)
+
+[node name="Curb" type="Line2D" parent="PhysicalWorld/Environment"]
+points = PackedVector2Array(0, 381, 960, 381)
+width = 5.0
+default_color = Color(0.59, 0.60, 0.57, 0.68)
+
+[node name="RoadMarkLeft" type="Polygon2D" parent="PhysicalWorld/Environment"]
+polygon = PackedVector2Array(85, 407, 190, 407, 205, 412, 99, 412)
+color = Color(0.87, 0.80, 0.56, 0.5)
+
+[node name="RoadMarkRight" type="Polygon2D" parent="PhysicalWorld/Environment"]
+polygon = PackedVector2Array(710, 407, 815, 407, 830, 412, 724, 412)
+color = Color(0.87, 0.80, 0.56, 0.5)
+
+[node name="Building" type="Node2D" parent="PhysicalWorld"]
+
+[node name="FoundationShadow" type="Polygon2D" parent="PhysicalWorld/Building"]
+position = Vector2(12, 17)
+polygon = PackedVector2Array(49, 84, 818, 84, 927, 163, 802, 382, 146, 382, 22, 290)
+color = Color(0.002, 0.006, 0.01, 0.72)
+
+[node name="FoundationEdge" type="Polygon2D" parent="PhysicalWorld/Building"]
+polygon = PackedVector2Array(45, 80, 817, 80, 925, 158, 802, 375, 146, 375, 22, 286, 22, 294, 146, 386, 807, 386, 936, 160, 820, 73, 45, 73)
+color = Color(0.34, 0.24, 0.18, 1)
+
+[node name="Floor" type="Node2D" parent="PhysicalWorld/Building"]
+
+[node name="MainFloor" type="Polygon2D" parent="PhysicalWorld/Building/Floor"]
+polygon = PackedVector2Array(45, 80, 817, 80, 925, 158, 802, 375, 146, 375, 22, 286)
+color = Color(0.21, 0.18, 0.15, 1)
+
+[node name="FloorInset" type="Polygon2D" parent="PhysicalWorld/Building/Floor"]
+polygon = PackedVector2Array(70, 101, 797, 101, 895, 170, 786, 355, 160, 355, 51, 278)
+color = Color(0.12, 0.16, 0.16, 1)
+
+[node name="MainHallFloor" type="Polygon2D" parent="PhysicalWorld/Building/Floor"]
+polygon = PackedVector2Array(274, 114, 649, 114, 727, 174, 625, 345, 278, 345, 205, 286)
+color = Color(0.075, 0.24, 0.205, 1)
+
+[node name="MainHallInset" type="Polygon2D" parent="PhysicalWorld/Building/Floor"]
+polygon = PackedVector2Array(292, 128, 636, 128, 706, 181, 612, 329, 292, 329, 225, 278)
+color = Color(0.065, 0.19, 0.17, 1)
+
+[node name="HallFloorLines" type="Line2D" parent="PhysicalWorld/Building/Floor"]
+points = PackedVector2Array(265, 145, 677, 145, 246, 178, 701, 178, 228, 213, 683, 213, 212, 250, 662, 250, 229, 287, 641, 287, 273, 323, 619, 323)
+width = 1.0
+default_color = Color(0.25, 0.55, 0.47, 0.28)
+
+[node name="HallCenterLine" type="Line2D" parent="PhysicalWorld/Building/Floor"]
+points = PackedVector2Array(467, 119, 456, 339)
+width = 2.0
+default_color = Color(0.78, 0.64, 0.33, 0.18)
+
+[node name="BarFloor" type="Polygon2D" parent="PhysicalWorld/Building/Floor"]
+polygon = PackedVector2Array(71, 103, 264, 103, 302, 138, 242, 318, 80, 318, 42, 282)
+color = Color(0.28, 0.12, 0.075, 1)
+
+[node name="BarFloorInset" type="Polygon2D" parent="PhysicalWorld/Building/Floor"]
+polygon = PackedVector2Array(85, 115, 249, 115, 285, 145, 231, 302, 91, 302, 57, 274)
+color = Color(0.22, 0.095, 0.06, 1)
+
+[node name="BarFloorPattern" type="Line2D" parent="PhysicalWorld/Building/Floor"]
+points = PackedVector2Array(65, 271, 225, 271, 75, 289, 233, 289, 89, 306, 239, 306)
+width = 1.0
+default_color = Color(0.69, 0.38, 0.16, 0.32)
+
+[node name="ShopFloor" type="Polygon2D" parent="PhysicalWorld/Building/Floor"]
+polygon = PackedVector2Array(652, 103, 810, 103, 899, 168, 819, 287, 650, 287, 617, 254)
+color = Color(0.06, 0.22, 0.26, 1)
+
+[node name="ShopFloorInset" type="Polygon2D" parent="PhysicalWorld/Building/Floor"]
+polygon = PackedVector2Array(665, 116, 797, 116, 882, 176, 808, 272, 660, 272, 631, 247)
+color = Color(0.055, 0.17, 0.20, 1)
+
+[node name="ReceptionFloor" type="Polygon2D" parent="PhysicalWorld/Building/Floor"]
+polygon = PackedVector2Array(620, 286, 816, 286, 866, 324, 798, 370, 609, 370)
+color = Color(0.10, 0.27, 0.25, 1)
+
+[node name="ReceptionFloorInset" type="Polygon2D" parent="PhysicalWorld/Building/Floor"]
+polygon = PackedVector2Array(635, 298, 803, 298, 846, 329, 788, 357, 629, 357)
+color = Color(0.08, 0.22, 0.21, 1)
+
+[node name="CirculationPath" type="Line2D" parent="PhysicalWorld/Building/Floor"]
+points = PackedVector2Array(823, 348, 741, 330, 655, 331, 595, 312, 545, 337)
+width = 10.0
+default_color = Color(0.59, 0.49, 0.28, 0.17)
+
+[node name="Walls" type="Node2D" parent="PhysicalWorld/Building"]
+z_index = 2
+
+[node name="BackWall" type="Polygon2D" parent="PhysicalWorld/Building/Walls"]
+polygon = PackedVector2Array(45, 25, 817, 25, 817, 82, 45, 82)
+color = Color(0.27, 0.18, 0.15, 1)
+
+[node name="BackWallInterior" type="Polygon2D" parent="PhysicalWorld/Building/Walls"]
+polygon = PackedVector2Array(66, 38, 796, 38, 796, 77, 66, 77)
+color = Color(0.16, 0.115, 0.11, 1)
+
+[node name="BackWallCap" type="Polygon2D" parent="PhysicalWorld/Building/Walls"]
+polygon = PackedVector2Array(45, 17, 817, 17, 834, 29, 61, 29)
+color = Color(0.63, 0.39, 0.19, 1)
+
+[node name="BackWallBrass" type="Line2D" parent="PhysicalWorld/Building/Walls"]
+points = PackedVector2Array(66, 76, 796, 76)
+width = 3.0
+default_color = Color(0.80, 0.60, 0.27, 0.82)
+
+[node name="ClubName" type="Label" parent="PhysicalWorld/Building/Walls"]
+offset_left = 357.0
+offset_top = 42.0
+offset_right = 561.0
+offset_bottom = 70.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.88, 0.72, 0.37, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.9)
+theme_override_constants/shadow_offset_x = 2
+theme_override_constants/shadow_offset_y = 2
+theme_override_font_sizes/font_size = 17
+text = "CLUBE AURORA"
+horizontal_alignment = 1
+text_overrun_behavior = 3
+
+[node name="LeftWall" type="Polygon2D" parent="PhysicalWorld/Building/Walls"]
+polygon = PackedVector2Array(22, 211, 45, 80, 72, 101, 51, 279, 22, 286)
+color = Color(0.23, 0.16, 0.15, 1)
+
+[node name="LeftWallCap" type="Line2D" parent="PhysicalWorld/Building/Walls"]
+points = PackedVector2Array(22, 211, 45, 80, 72, 101)
+width = 7.0
+default_color = Color(0.58, 0.36, 0.19, 1)
+
+[node name="RightWall" type="Polygon2D" parent="PhysicalWorld/Building/Walls"]
+polygon = PackedVector2Array(817, 25, 925, 106, 925, 158, 817, 81)
+color = Color(0.20, 0.17, 0.16, 1)
+
+[node name="RightWallCap" type="Line2D" parent="PhysicalWorld/Building/Walls"]
+points = PackedVector2Array(817, 22, 929, 106, 929, 159)
+width = 7.0
+default_color = Color(0.54, 0.35, 0.20, 1)
+
+[node name="Window01" type="Polygon2D" parent="PhysicalWorld/Building/Walls"]
+polygon = PackedVector2Array(100, 42, 205, 42, 205, 68, 100, 68)
+color = Color(0.14, 0.62, 0.62, 0.54)
+
+[node name="Window01Frame" type="Line2D" parent="PhysicalWorld/Building/Walls"]
+points = PackedVector2Array(100, 42, 205, 42, 205, 68, 100, 68, 100, 42, 152, 42, 152, 68)
+width = 3.0
+default_color = Color(0.49, 0.31, 0.17, 1)
+
+[node name="Window02" type="Polygon2D" parent="PhysicalWorld/Building/Walls"]
+polygon = PackedVector2Array(584, 42, 687, 42, 687, 68, 584, 68)
+color = Color(0.14, 0.62, 0.62, 0.54)
+
+[node name="Window02Frame" type="Line2D" parent="PhysicalWorld/Building/Walls"]
+points = PackedVector2Array(584, 42, 687, 42, 687, 68, 584, 68, 584, 42, 635, 42, 635, 68)
+width = 3.0
+default_color = Color(0.49, 0.31, 0.17, 1)
+
+[node name="Window03" type="Polygon2D" parent="PhysicalWorld/Building/Walls"]
+polygon = PackedVector2Array(706, 42, 778, 42, 778, 68, 706, 68)
+color = Color(0.14, 0.62, 0.62, 0.54)
+
+[node name="Window03Frame" type="Line2D" parent="PhysicalWorld/Building/Walls"]
+points = PackedVector2Array(706, 42, 778, 42, 778, 68, 706, 68, 706, 42, 742, 42, 742, 68)
+width = 3.0
+default_color = Color(0.49, 0.31, 0.17, 1)
+
+[node name="RoomDividers" type="Node2D" parent="PhysicalWorld/Building"]
+z_index = 3
+
+[node name="BarDivider" type="Line2D" parent="PhysicalWorld/Building/RoomDividers"]
+points = PackedVector2Array(266, 83, 266, 117, 239, 316)
+width = 9.0
+default_color = Color(0.44, 0.27, 0.17, 1)
+
+[node name="BarDividerCap" type="Line2D" parent="PhysicalWorld/Building/RoomDividers"]
+points = PackedVector2Array(266, 83, 266, 117, 239, 316)
+width = 3.0
+default_color = Color(0.77, 0.53, 0.27, 1)
+
+[node name="ShopDivider" type="Line2D" parent="PhysicalWorld/Building/RoomDividers"]
+points = PackedVector2Array(650, 83, 650, 115, 620, 284)
+width = 9.0
+default_color = Color(0.34, 0.32, 0.26, 1)
+
+[node name="ShopDividerCap" type="Line2D" parent="PhysicalWorld/Building/RoomDividers"]
+points = PackedVector2Array(650, 83, 650, 115, 620, 284)
+width = 3.0
+default_color = Color(0.77, 0.58, 0.29, 1)
+
+[node name="MainHall" type="Node2D" parent="PhysicalWorld/Building"]
+z_index = 6
+
+[node name="Table01" parent="PhysicalWorld/Building/MainHall" instance=ExtResource("2_table")]
+position = Vector2(300, 174)
+
+[node name="Table02" parent="PhysicalWorld/Building/MainHall" instance=ExtResource("2_table")]
+position = Vector2(397, 272)
+
+[node name="CueStand" type="Node2D" parent="PhysicalWorld/Building/MainHall"]
+position = Vector2(580, 182)
+
+[node name="StandBack" type="Polygon2D" parent="PhysicalWorld/Building/MainHall/CueStand"]
+polygon = PackedVector2Array(-13, -48, 42, -48, 51, -41, -4, -41, -4, 28, 51, 28, 51, -41, 42, -48, -13, -48)
+color = Color(0.28, 0.12, 0.055, 1)
+
+[node name="StandTop" type="Line2D" parent="PhysicalWorld/Building/MainHall/CueStand"]
+points = PackedVector2Array(-7, -39, 43, -39)
+width = 5.0
+default_color = Color(0.64, 0.34, 0.14, 1)
+
+[node name="Cue01" type="Line2D" parent="PhysicalWorld/Building/MainHall/CueStand"]
+points = PackedVector2Array(2, -37, 11, 23)
+width = 3.0
+default_color = Color(0.88, 0.64, 0.29, 1)
+
+[node name="Cue02" type="Line2D" parent="PhysicalWorld/Building/MainHall/CueStand"]
+points = PackedVector2Array(18, -37, 24, 23)
+width = 3.0
+default_color = Color(0.67, 0.34, 0.15, 1)
+
+[node name="Cue03" type="Line2D" parent="PhysicalWorld/Building/MainHall/CueStand"]
+points = PackedVector2Array(34, -37, 36, 23)
+width = 3.0
+default_color = Color(0.25, 0.72, 0.61, 1)
+
+[node name="Bar" parent="PhysicalWorld/Building" instance=ExtResource("4_bar")]
+position = Vector2(64, 181)
+z_index = 7
+
+[node name="Shop" parent="PhysicalWorld/Building" instance=ExtResource("5_shop")]
+position = Vector2(654, 181)
+z_index = 7
+
+[node name="Reception" parent="PhysicalWorld/Building" instance=ExtResource("3_reception")]
+position = Vector2(630, 301)
+z_index = 9
+
+[node name="Entrance" parent="PhysicalWorld/Building" instance=ExtResource("6_entrance")]
+position = Vector2(829, 357)
+z_index = 10
+
+[node name="Stage2Details" type="Node2D" parent="PhysicalWorld/Building"]
+visible = false
+z_index = 7
+
+[node name="Bench" type="Polygon2D" parent="PhysicalWorld/Building/Stage2Details"]
+polygon = PackedVector2Array(275, 326, 352, 326, 366, 337, 289, 337)
+color = Color(0.43, 0.23, 0.10, 1)
+
+[node name="Stage3Details" type="Node2D" parent="PhysicalWorld/Building"]
+visible = false
+z_index = 8
+
+[node name="SponsorBoard" type="Polygon2D" parent="PhysicalWorld/Building/Stage3Details"]
+polygon = PackedVector2Array(293, 40, 346, 40, 346, 68, 293, 68)
+color = Color(0.08, 0.31, 0.34, 1)
+
+[node name="SponsorText" type="Label" parent="PhysicalWorld/Building/Stage3Details"]
+offset_left = 297.0
+offset_top = 45.0
+offset_right = 342.0
+offset_bottom = 64.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.45, 0.94, 0.82, 1)
+theme_override_font_sizes/font_size = 9
+text = "PARTNER"
+horizontal_alignment = 1
+
+[node name="Stage4Details" type="Node2D" parent="PhysicalWorld/Building"]
+visible = false
+z_index = 8
+
+[node name="TrophyCase" type="Polygon2D" parent="PhysicalWorld/Building/Stage4Details"]
+polygon = PackedVector2Array(527, 39, 568, 39, 568, 70, 527, 70)
+color = Color(0.16, 0.53, 0.51, 0.52)
+
+[node name="Trophy" type="Polygon2D" parent="PhysicalWorld/Building/Stage4Details"]
+polygon = PackedVector2Array(542, 46, 554, 46, 552, 56, 548, 60, 544, 56)
+color = Color(0.94, 0.72, 0.28, 1)
+
+[node name="Stage5Details" type="Node2D" parent="PhysicalWorld/Building"]
+visible = false
+z_index = 8
+
+[node name="ChampionshipLight" type="Polygon2D" parent="PhysicalWorld/Building/Stage5Details"]
+polygon = PackedVector2Array(350, 20, 570, 20, 580, 27, 360, 27)
+color = Color(0.90, 0.69, 0.29, 0.65)
+
+[node name="Stage6Details" type="Node2D" parent="PhysicalWorld/Building"]
+visible = false
+z_index = 8
+
+[node name="VipDeck" type="Polygon2D" parent="PhysicalWorld/Building/Stage6Details"]
+polygon = PackedVector2Array(664, 119, 796, 119, 851, 159, 817, 208, 670, 208, 635, 181)
+color = Color(0.12, 0.11, 0.20, 0.94)
+
+[node name="VipTrim" type="Line2D" parent="PhysicalWorld/Building/Stage6Details"]
+points = PackedVector2Array(664, 119, 796, 119, 851, 159, 817, 208, 670, 208)
+width = 3.0
+default_color = Color(0.86, 0.67, 0.29, 0.92)
+
+[node name="VipSofa" type="Polygon2D" parent="PhysicalWorld/Building/Stage6Details"]
+polygon = PackedVector2Array(694, 148, 773, 148, 797, 165, 782, 187, 701, 187, 681, 171)
+color = Color(0.25, 0.18, 0.35, 1)
+
+[node name="Stage7Details" type="Node2D" parent="PhysicalWorld/Building"]
+visible = false
+z_index = 9
+
+[node name="BroadcastDesk" type="Polygon2D" parent="PhysicalWorld/Building/Stage7Details"]
+polygon = PackedVector2Array(300, 88, 407, 88, 422, 101, 313, 101)
+color = Color(0.04, 0.19, 0.25, 1)
+
+[node name="BroadcastScreens" type="Line2D" parent="PhysicalWorld/Building/Stage7Details"]
+points = PackedVector2Array(315, 81, 340, 81, 340, 96, 315, 96, 354, 81, 379, 81, 379, 96, 354, 96)
+width = 2.0
+default_color = Color(0.24, 0.90, 0.91, 0.9)
+
+[node name="Stage8Details" type="Node2D" parent="PhysicalWorld/Building"]
+visible = false
+z_index = 9
+
+[node name="TrophyGallery" type="Polygon2D" parent="PhysicalWorld/Building/Stage8Details"]
+polygon = PackedVector2Array(474, 36, 567, 36, 567, 71, 474, 71)
+color = Color(0.08, 0.26, 0.27, 0.95)
+
+[node name="GalleryGlow" type="Line2D" parent="PhysicalWorld/Building/Stage8Details"]
+points = PackedVector2Array(474, 36, 567, 36, 567, 71, 474, 71, 474, 36)
+width = 3.0
+default_color = Color(0.40, 0.95, 0.82, 0.86)
+
+[node name="GalleryTrophies" type="Polygon2D" parent="PhysicalWorld/Building/Stage8Details"]
+polygon = PackedVector2Array(490, 45, 501, 45, 499, 55, 495, 60, 492, 55, 518, 43, 531, 43, 528, 56, 524, 62, 520, 56, 547, 46, 558, 46, 556, 56, 552, 61, 549, 56)
+color = Color(0.96, 0.75, 0.28, 1)
+
+[node name="Stage9Details" type="Node2D" parent="PhysicalWorld/Building"]
+visible = false
+z_index = 10
+
+[node name="EliteLighting" type="Line2D" parent="PhysicalWorld/Building/Stage9Details"]
+points = PackedVector2Array(87, 111, 250, 111, 294, 118, 625, 118, 664, 111, 794, 111)
+width = 4.0
+default_color = Color(0.30, 0.96, 0.89, 0.78)
+
+[node name="EliteLightingGold" type="Line2D" parent="PhysicalWorld/Building/Stage9Details"]
+points = PackedVector2Array(291, 331, 610, 331)
+width = 3.0
+default_color = Color(0.96, 0.72, 0.27, 0.76)
+
+[node name="Stage10Details" type="Node2D" parent="PhysicalWorld/Building"]
+visible = false
+z_index = 11
+
+[node name="PrestigeSeal" type="Polygon2D" parent="PhysicalWorld/Building/Stage10Details"]
+polygon = PackedVector2Array(438, 205, 456, 192, 474, 205, 468, 226, 444, 226)
+color = Color(0.89, 0.68, 0.22, 0.92)
+
+[node name="PrestigeCore" type="Polygon2D" parent="PhysicalWorld/Building/Stage10Details"]
+polygon = PackedVector2Array(448, 207, 456, 201, 464, 207, 461, 217, 451, 217)
+color = Color(0.23, 0.92, 0.86, 1)
+
+[node name="Decorations" type="Node2D" parent="PhysicalWorld/Building"]
+z_index = 8
+
+[node name="PlantLeft" type="Node2D" parent="PhysicalWorld/Building/Decorations"]
+position = Vector2(274, 309)
+
+[node name="Pot" type="Polygon2D" parent="PhysicalWorld/Building/Decorations/PlantLeft"]
+polygon = PackedVector2Array(-10, 4, 10, 4, 7, 27, -7, 27)
+color = Color(0.51, 0.25, 0.11, 1)
+
+[node name="Leaves" type="Polygon2D" parent="PhysicalWorld/Building/Decorations/PlantLeft"]
+polygon = PackedVector2Array(0, 7, -19, -18, -7, -24, 3, -3, 14, -27, 24, -18, 8, 8)
+color = Color(0.10, 0.56, 0.34, 1)
+
+[node name="PlantRight" type="Node2D" parent="PhysicalWorld/Building/Decorations"]
+position = Vector2(594, 315)
+
+[node name="Pot" type="Polygon2D" parent="PhysicalWorld/Building/Decorations/PlantRight"]
+polygon = PackedVector2Array(-10, 4, 10, 4, 7, 27, -7, 27)
+color = Color(0.51, 0.25, 0.11, 1)
+
+[node name="Leaves" type="Polygon2D" parent="PhysicalWorld/Building/Decorations/PlantRight"]
+polygon = PackedVector2Array(0, 7, -19, -18, -7, -24, 3, -3, 14, -27, 24, -18, 8, 8)
+color = Color(0.10, 0.56, 0.34, 1)
+
+[node name="FacilityMarkers" type="Node2D" parent="PhysicalWorld/Building"]
+z_index = 30
+
+[node name="ArenaMarker" parent="PhysicalWorld/Building/FacilityMarkers" instance=ExtResource("7_marker")]
+position = Vector2(490, 104)
+facility_id = "arena"
+title = "SALÃO PRINCIPAL"
+
+[node name="BarMarker" parent="PhysicalWorld/Building/FacilityMarkers" instance=ExtResource("7_marker")]
+position = Vector2(158, 99)
+facility_id = "bar"
+title = "BAR"
+
+[node name="ShopMarker" parent="PhysicalWorld/Building/FacilityMarkers" instance=ExtResource("7_marker")]
+position = Vector2(760, 99)
+facility_id = "shop"
+title = "PRO SHOP"
+
+[node name="ReceptionMarker" parent="PhysicalWorld/Building/FacilityMarkers" instance=ExtResource("7_marker")]
+position = Vector2(710, 284)
+facility_id = "reception"
+title = "RECEPÇÃO"
+
+[node name="Actors" type="Node2D" parent="PhysicalWorld/Building"]
+z_index = 18
+
+[node name="Visitor01" parent="PhysicalWorld/Building/Actors" instance=ExtResource("8_actor")]
+position = Vector2(303, 239)
+route_offsets = PackedVector2Array(0, 0, 50, -23, 91, 2, 40, 28)
+movement_speed = 25.0
+start_delay = 0.4
+body_color = Color(0.16, 0.39, 0.62, 1)
+accent_color = Color(0.91, 0.66, 0.25, 1)
+carries_cue = true
+
+[node name="Visitor02" parent="PhysicalWorld/Building/Actors" instance=ExtResource("8_actor")]
+position = Vector2(501, 222)
+route_offsets = PackedVector2Array(0, 0, 35, 22, -3, 51, -38, 20)
+movement_speed = 23.0
+start_delay = 1.3
+body_color = Color(0.48, 0.18, 0.29, 1)
+accent_color = Color(0.35, 0.83, 0.69, 1)
+carries_cue = true
+
+[node name="Visitor03" parent="PhysicalWorld/Building/Actors" instance=ExtResource("8_actor")]
+position = Vector2(246, 285)
+route_offsets = PackedVector2Array(0, 0, 49, 8, 76, 32, 26, 39)
+movement_speed = 27.0
+start_delay = 2.0
+body_color = Color(0.50, 0.32, 0.14, 1)
+accent_color = Color(0.23, 0.75, 0.63, 1)
+
+[node name="Visitor04" parent="PhysicalWorld/Building/Actors" instance=ExtResource("8_actor")]
+position = Vector2(825, 352)
+route_offsets = PackedVector2Array(0, 0, -52, -17, -103, -17, -73, 10)
+movement_speed = 29.0
+start_delay = 0.9
+body_color = Color(0.35, 0.24, 0.52, 1)
+accent_color = Color(0.92, 0.69, 0.27, 1)
+
+[node name="Visitor05" parent="PhysicalWorld/Building/Actors" instance=ExtResource("8_actor")]
+position = Vector2(640, 272)
+route_offsets = PackedVector2Array(0, 0, 47, -19, 94, -8, 52, 20)
+movement_speed = 24.0
+start_delay = 2.8
+body_color = Color(0.12, 0.47, 0.43, 1)
+accent_color = Color(0.89, 0.47, 0.20, 1)
+
+[node name="Visitor06" parent="PhysicalWorld/Building/Actors" instance=ExtResource("8_actor")]
+position = Vector2(431, 334)
+route_offsets = PackedVector2Array(0, 0, 47, -16, 89, -5, 39, 19)
+movement_speed = 26.0
+start_delay = 3.5
+body_color = Color(0.29, 0.46, 0.22, 1)
+accent_color = Color(0.82, 0.67, 0.30, 1)
+
+[node name="Bartender" parent="PhysicalWorld/Building/Actors" instance=ExtResource("8_actor")]
+position = Vector2(153, 158)
+route_offsets = PackedVector2Array(0, 0, 35, 5, 12, 15)
+movement_speed = 20.0
+start_delay = 1.8
+body_color = Color(0.12, 0.19, 0.18, 1)
+accent_color = Color(0.84, 0.62, 0.25, 1)
+is_visitor = false
+required_facility = "bar"
+
+[node name="ShopClerk" parent="PhysicalWorld/Building/Actors" instance=ExtResource("8_actor")]
+position = Vector2(750, 161)
+route_offsets = PackedVector2Array(0, 0, 32, 14, 7, 22)
+movement_speed = 19.0
+start_delay = 1.0
+body_color = Color(0.08, 0.30, 0.33, 1)
+accent_color = Color(0.34, 0.88, 0.76, 1)
+is_visitor = false
+required_facility = "shop"
+
+[node name="Receptionist" parent="PhysicalWorld/Building/Actors" instance=ExtResource("8_actor")]
+position = Vector2(704, 297)
+route_offsets = PackedVector2Array(0, 0, 22, 5, 4, 13)
+movement_speed = 18.0
+start_delay = 2.4
+body_color = Color(0.16, 0.32, 0.43, 1)
+accent_color = Color(0.89, 0.68, 0.28, 1)
+is_visitor = false
+required_facility = "reception"

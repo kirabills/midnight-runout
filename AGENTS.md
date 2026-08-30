@@ -40,6 +40,20 @@ Meta de frame time:
 
 FPS médio alto não compensa spikes de 100–200 ms. Alterações significativas devem ser verificadas quanto a frame time, spikes, FPS, memória, travamentos, atraso no touch/mira e congelamentos da IA. Se houver regressão significativa no Android, procure uma implementação alternativa antes de considerar a tarefa concluída.
 
-Antes de finalizar qualquer alteração, carregue o projeto no editor e verifique o console. Resolva todos os warnings e erros originados pelos scripts ou recursos do projeto; mensagens externas do sistema/editor devem ser identificadas separadamente e nunca confundidas com problemas do jogo.
+## Regra absoluta: zero warnings e zero erros reais
+
+Esta regra é obrigatória em toda tarefa, sem exceção:
+
+- Nunca considere apenas a abertura headless do editor como validação suficiente. Ela pode não recompilar scripts ou executar caminhos usados pela cena principal.
+- Antes de concluir, execute a cena principal e pelo menos um fluxo real diretamente afetado pela alteração. Mudanças de inicialização ou loading devem incluir uma inicialização completa desde o processo fechado.
+- Verifique o painel `Debugger`, a saída de execução e os logs mais recentes do Godot. Limpe entradas históricas antes da execução final para não confundir mensagens antigas com o estado atual.
+- Todo warning originado pelo projeto deve ser corrigido, incluindo parâmetros não utilizados, nomes que sombreiam membros da classe base, identificadores que sombreiam funções nativas e inferências inseguras. Warnings são tratados como falhas de aceite.
+- É proibido esconder o problema desativando warnings, reduzindo sua severidade, limpando o painel sem corrigir a origem ou usando anotações de supressão apenas para fazer a mensagem desaparecer.
+- Todo erro de runtime deve ser reproduzido e corrigido na origem. Testes unitários aprovados não compensam erro na inicialização, navegação, carregamento assíncrono ou cena principal.
+- Depois da correção, repita a inicialização real, o fluxo afetado e as suítes proporcionais ao risco. Só finalize quando essa última execução estiver limpa.
+- Mensagens comprovadamente externas — sistema operacional, driver, editor ou addon de terceiros — devem ser identificadas separadamente com evidência. Nunca as classifique como externas apenas por suposição.
+- Se uma verificação paralela falhar porque outra instância do editor bloqueou uma DLL, isso não prova defeito nem limpeza do projeto. Use a execução normal disponível e relate o bloqueio separadamente; não encerre o editor do usuário sem autorização.
+
+O relatório final deve dizer quais execuções reais foram feitas e confirmar explicitamente o estado de warnings e erros. Se alguma verificação obrigatória não puder ser realizada, a tarefa não pode ser declarada concluída.
 
 O resultado esperado combina visual bonito, controles precisos, responsividade, boa física, IA fluida, baixo custo de processamento e estabilidade em aparelhos fracos.

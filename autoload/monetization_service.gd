@@ -9,6 +9,7 @@ signal store_updated
 
 const REWARDED_COINS := 300
 const BILLING_CLIENT_SCRIPT := preload("res://addons/GodotGooglePlayBilling/BillingClient.gd")
+const MONETIZATION_VALIDATOR_SCRIPT := preload("res://autoload/monetization_validator.gd")
 const PRODUCTS := [
 	{"id":"coins_5000", "coins":5000, "label":"5.000 MOEDAS"},
 	{"id":"coins_15000", "coins":15000, "label":"15.000 MOEDAS"},
@@ -23,12 +24,18 @@ var _purchase_in_progress := false
 var _reconnect_scheduled := false
 var _reconnect_attempt := 0
 var _pending_consumptions: Dictionary = {}
+var _verification_pending: Dictionary = {}
 var _product_details: Dictionary = {}
 var _billing_status := "Conectando à Google Play..."
 var _admob_node: Node
 var _rewarded_ad_id := ""
+var _validator: MonetizationValidator
 
 func _ready() -> void:
+	_validator = MONETIZATION_VALIDATOR_SCRIPT.new()
+	add_child(_validator)
+	_validator.purchase_verified.connect(_on_purchase_verified)
+	_validator.reward_verified.connect(_on_reward_verified)
 	_initialize_billing()
 	_find_admob_node()
 
@@ -36,16 +43,20 @@ func billing_available() -> bool:
 	return OS.has_feature("android") and Engine.has_singleton("GodotGooglePlayBilling")
 
 func purchase_enabled(product_id: String = "") -> bool:
-	if not billing_available() or not _billing_ready or _purchase_in_progress:
+	if not billing_available() or not _billing_ready or _purchase_in_progress or _validator == null or not _validator.is_configured():
 		return false
 	return product_id.is_empty() or _product_details.has(product_id)
 
 func rewarded_available() -> bool:
-	return OS.has_feature("android") and _find_admob_node() != null
+	return OS.has_feature("android") \
+		and bool(ProjectSettings.get_setting("monetization/reward_ssv_enabled", false)) \
+		and _validator != null and _validator.is_configured() and _find_admob_node() != null
 
 func store_status() -> String:
 	if not OS.has_feature("android"):
 		return "COMPRAS DISPONÍVEIS SOMENTE NO ANDROID PELA GOOGLE PLAY"
+	if _validator == null or not _validator.is_configured():
+		return "LOJA BLOQUEADA: CONFIGURE A VALIDAÇÃO AUTORITATIVA DO SERVIDOR"
 	return _billing_status
 
 func product_price(product_id: String) -> String:
@@ -82,19 +93,22 @@ func restore_purchases() -> void:
 	store_updated.emit()
 	_billing_client.call("query_purchases", 0)
 
-func _grant_purchase(product_id: String, purchase_token: String) -> bool:
+func _grant_validated_purchase(product_id: String, purchase_token: String, verified_coins: int) -> bool:
 	var product := product_for_id(product_id)
-	if product.is_empty() or purchase_token.is_empty():
+	if product.is_empty() or purchase_token.is_empty() or verified_coins != int(product.coins):
 		return false
 	if SaveService.has_processed_purchase_token(purchase_token):
 		return true
-	if SaveService.grant_google_play_coins(int(product.coins), purchase_token):
-		purchase_completed.emit(product_id, int(product.coins))
+	if SaveService.grant_google_play_coins(verified_coins, purchase_token):
+		purchase_completed.emit(product_id, verified_coins)
 		return true
 	return false
 
 func show_rewarded_ad() -> void:
 	if _reward_busy:
+		return
+	if not bool(ProjectSettings.get_setting("monetization/reward_ssv_enabled", false)):
+		purchase_failed.emit("Anúncios premiados permanecem bloqueados até a verificação SSV do AdMob estar ativa.")
 		return
 	var admob := _find_admob_node()
 	if admob == null:
@@ -114,12 +128,14 @@ func show_rewarded_ad() -> void:
 	purchase_failed.emit("O plugin AdMob não expôs load_rewarded_ad.")
 
 func complete_rewarded_ad(ad_event_id: String) -> void:
-	_complete_reward("ad:%s" % ad_event_id)
+	_complete_reward(ad_event_id)
 
 func _complete_reward(transaction_id: String) -> void:
 	_reward_busy = false
-	if SaveService.grant_coins(REWARDED_COINS, "rewarded_ad", transaction_id):
-		reward_completed.emit(REWARDED_COINS)
+	if _validator == null or not _validator.is_configured():
+		purchase_failed.emit("Recompensa não entregue: validação autoritativa indisponível.")
+		return
+	_validator.verify_reward(transaction_id, SaveService.billing_profile_id())
 
 func product_for_id(product_id: String) -> Dictionary:
 	for product in PRODUCTS:
@@ -186,7 +202,7 @@ func _on_product_details(response: Dictionary) -> void:
 					_product_details[product_id] = detail
 	_billing_ready = int(response.get("response_code", -1)) == 0 and not _product_details.is_empty()
 	if _billing_ready:
-		_billing_status = "%d pacotes disponíveis na Google Play" % _product_details.size()
+		_billing_status = "%d pacotes disponíveis na Google Play" % _product_details.size() if _validator != null and _validator.is_configured() else "Produtos carregados, mas o servidor de validação não está configurado."
 	else:
 		_billing_status = "Produtos não encontrados. Ative os quatro IDs na Play Console."
 		if int(response.get("response_code", -1)) != 0:
@@ -227,10 +243,33 @@ func _process_purchases(purchases: Array) -> void:
 		var token := String(purchase_record.get("purchase_token", ""))
 		for product_id in ids:
 			if not product_for_id(product_id).is_empty() and not token.is_empty():
-				if _grant_purchase(product_id, token):
+				if SaveService.has_processed_purchase_token(token):
 					_pending_consumptions[token] = product_id
 					_billing_client.call("consume_purchase", token)
+				elif not _verification_pending.has(token):
+					if _validator == null or not _validator.is_configured():
+						purchase_failed.emit("Compra confirmada pela Play, aguardando configuração do servidor de validação.")
+					else:
+						_verification_pending[token] = product_id
+						purchase_pending.emit("Pagamento confirmado. Validando a compra com o servidor...")
+						_validator.verify_purchase(product_id, token, SaveService.billing_profile_id())
 				break
+
+func _on_purchase_verified(product_id: String, purchase_token: String, verified: bool, coins: int, message: String) -> void:
+	_verification_pending.erase(purchase_token)
+	if not verified or not _grant_validated_purchase(product_id, purchase_token, coins):
+		purchase_failed.emit(message if not message.is_empty() else "O servidor recusou a compra.")
+		return
+	_pending_consumptions[purchase_token] = product_id
+	if _billing_client != null:
+		_billing_client.call("consume_purchase", purchase_token)
+
+func _on_reward_verified(event_id: String, verified: bool, coins: int, message: String) -> void:
+	if not verified or coins != REWARDED_COINS:
+		purchase_failed.emit(message if not message.is_empty() else "O servidor recusou a recompensa.")
+		return
+	if SaveService.grant_coins(coins, "rewarded_ad", "ad:%s" % event_id):
+		reward_completed.emit(coins)
 
 func _on_consume_response(response: Dictionary) -> void:
 	var token := String(response.get("token", response.get("purchase_token", "")))

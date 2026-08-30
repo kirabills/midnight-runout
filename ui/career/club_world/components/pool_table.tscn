@@ -1,0 +1,208 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://ui/career/club_world/club_facility_visual.gd" id="1_visual"]
+[ext_resource type="Script" path="res://ui/career/club_world/club_interactable.gd" id="2_interact"]
+
+[node name="PoolTable" type="Node2D"]
+script = ExtResource("1_visual")
+facility_id = "arena"
+
+[node name="SelectionGlow" type="Line2D" parent="."]
+visible = false
+z_index = -1
+points = PackedVector2Array(-7, -5, 154, -5, 195, 31, 191, 52, 38, 52, -7, 15, -7, -5)
+width = 6.0
+default_color = Color(0.36, 1, 0.78, 0.9)
+
+[node name="Shadow" type="Polygon2D" parent="."]
+position = Vector2(11, 14)
+polygon = PackedVector2Array(0, 0, 154, 0, 190, 31, 36, 31)
+color = Color(0.006, 0.012, 0.014, 0.5)
+
+[node name="CabinetFront" type="Polygon2D" parent="."]
+polygon = PackedVector2Array(34, 31, 190, 31, 188, 46, 40, 46)
+color = Color(0.18, 0.075, 0.035, 1)
+
+[node name="CabinetSide" type="Polygon2D" parent="."]
+polygon = PackedVector2Array(0, 0, 34, 31, 40, 46, 7, 16)
+color = Color(0.25, 0.105, 0.046, 1)
+
+[node name="Cabinet" type="Polygon2D" parent="."]
+polygon = PackedVector2Array(0, 0, 154, 0, 190, 31, 34, 31)
+color = Color(0.42, 0.19, 0.075, 1)
+
+[node name="RailInset" type="Polygon2D" parent="."]
+polygon = PackedVector2Array(8, 4, 151, 4, 181, 29, 38, 29)
+color = Color(0.68, 0.36, 0.13, 1)
+
+[node name="Cloth" type="Polygon2D" parent="."]
+polygon = PackedVector2Array(16, 8, 146, 8, 172, 26, 42, 26)
+color = Color(0.025, 0.39, 0.29, 1)
+
+[node name="ClothLight" type="Polygon2D" parent="."]
+polygon = PackedVector2Array(25, 10, 140, 10, 155, 19, 40, 19)
+color = Color(0.09, 0.57, 0.40, 0.34)
+
+[node name="RailHighlight" type="Line2D" parent="."]
+points = PackedVector2Array(8, 4, 151, 4, 181, 29)
+width = 2.0
+default_color = Color(0.89, 0.61, 0.26, 0.82)
+
+[node name="Pockets" type="Node2D" parent="."]
+
+[node name="PocketTL" type="Polygon2D" parent="Pockets"]
+position = Vector2(15, 8)
+polygon = PackedVector2Array(-5, 0, -3, -4, 2, -4, 5, -1, 4, 3, 0, 5, -4, 3)
+color = Color(0.008, 0.01, 0.012, 1)
+
+[node name="PocketTC" type="Polygon2D" parent="Pockets"]
+position = Vector2(81, 6)
+polygon = PackedVector2Array(-5, 0, -3, -4, 2, -4, 5, -1, 4, 3, 0, 5, -4, 3)
+color = Color(0.008, 0.01, 0.012, 1)
+
+[node name="PocketTR" type="Polygon2D" parent="Pockets"]
+position = Vector2(147, 7)
+polygon = PackedVector2Array(-5, 0, -3, -4, 2, -4, 5, -1, 4, 3, 0, 5, -4, 3)
+color = Color(0.008, 0.01, 0.012, 1)
+
+[node name="PocketBL" type="Polygon2D" parent="Pockets"]
+position = Vector2(40, 27)
+polygon = PackedVector2Array(-5, 0, -3, -4, 2, -4, 5, -1, 4, 3, 0, 5, -4, 3)
+color = Color(0.008, 0.01, 0.012, 1)
+
+[node name="PocketBC" type="Polygon2D" parent="Pockets"]
+position = Vector2(106, 28)
+polygon = PackedVector2Array(-5, 0, -3, -4, 2, -4, 5, -1, 4, 3, 0, 5, -4, 3)
+color = Color(0.008, 0.01, 0.012, 1)
+
+[node name="PocketBR" type="Polygon2D" parent="Pockets"]
+position = Vector2(172, 26)
+polygon = PackedVector2Array(-5, 0, -3, -4, 2, -4, 5, -1, 4, 3, 0, 5, -4, 3)
+color = Color(0.008, 0.01, 0.012, 1)
+
+[node name="Legs" type="Node2D" parent="."]
+
+[node name="FrontLeft" type="Polygon2D" parent="Legs"]
+polygon = PackedVector2Array(42, 45, 55, 45, 52, 62, 45, 65)
+color = Color(0.13, 0.055, 0.027, 1)
+
+[node name="FrontRight" type="Polygon2D" parent="Legs"]
+polygon = PackedVector2Array(170, 45, 183, 45, 180, 60, 173, 64)
+color = Color(0.13, 0.055, 0.027, 1)
+
+[node name="FootLeft" type="Polygon2D" parent="Legs"]
+polygon = PackedVector2Array(41, 62, 54, 62, 58, 66, 43, 66)
+color = Color(0.65, 0.48, 0.24, 1)
+
+[node name="FootRight" type="Polygon2D" parent="Legs"]
+polygon = PackedVector2Array(170, 61, 183, 61, 187, 65, 171, 65)
+color = Color(0.65, 0.48, 0.24, 1)
+
+[node name="Level2Details" type="Node2D" parent="."]
+visible = false
+
+[node name="Ball01" type="Polygon2D" parent="Level2Details"]
+position = Vector2(76, 17)
+polygon = PackedVector2Array(-4, 0, -3, -3, 0, -5, 4, -3, 5, 0, 3, 4, -1, 4, -4, 2)
+color = Color(0.94, 0.75, 0.08, 1)
+
+[node name="Ball02" type="Polygon2D" parent="Level2Details"]
+position = Vector2(85, 17)
+polygon = PackedVector2Array(-4, 0, -3, -3, 0, -5, 4, -3, 5, 0, 3, 4, -1, 4, -4, 2)
+color = Color(0.82, 0.11, 0.13, 1)
+
+[node name="CueBall" type="Polygon2D" parent="Level2Details"]
+position = Vector2(132, 17)
+polygon = PackedVector2Array(-4, 0, -3, -3, 0, -5, 4, -3, 5, 0, 3, 4, -1, 4, -4, 2)
+color = Color(0.96, 0.97, 0.91, 1)
+
+[node name="Level3Details" type="Node2D" parent="."]
+visible = false
+
+[node name="ScorePostLeft" type="Line2D" parent="Level3Details"]
+points = PackedVector2Array(24, -2, 24, -21)
+width = 2.0
+default_color = Color(0.31, 0.32, 0.34, 1)
+
+[node name="ScorePostRight" type="Line2D" parent="Level3Details"]
+points = PackedVector2Array(64, -2, 64, -21)
+width = 2.0
+default_color = Color(0.31, 0.32, 0.34, 1)
+
+[node name="ScoreBoard" type="Polygon2D" parent="Level3Details"]
+polygon = PackedVector2Array(17, -31, 68, -31, 73, -26, 68, -18, 18, -18, 13, -25)
+color = Color(0.035, 0.065, 0.075, 1)
+
+[node name="ScoreGlow" type="Polygon2D" parent="Level3Details"]
+polygon = PackedVector2Array(24, -28, 61, -28, 64, -25, 61, -21, 24, -21, 21, -24)
+color = Color(0.18, 0.81, 0.70, 0.72)
+
+[node name="Level4Details" type="Node2D" parent="."]
+visible = false
+
+[node name="BrassFront" type="Line2D" parent="Level4Details"]
+points = PackedVector2Array(42, 42, 185, 42)
+width = 3.0
+default_color = Color(0.91, 0.69, 0.30, 1)
+
+[node name="CueReturn" type="Polygon2D" parent="Level4Details"]
+polygon = PackedVector2Array(94, 35, 129, 35, 135, 40, 99, 40)
+color = Color(0.045, 0.055, 0.06, 1)
+
+[node name="Level5Details" type="Node2D" parent="."]
+visible = false
+
+[node name="ChampionMedallion" type="Polygon2D" parent="Level5Details"]
+position = Vector2(111, 49)
+polygon = PackedVector2Array(-9, 0, -6, -7, 1, -10, 8, -6, 10, 1, 6, 8, -1, 10, -8, 6)
+color = Color(0.94, 0.72, 0.25, 1)
+
+[node name="LampRig" type="Node2D" parent="."]
+
+[node name="CableLeft" type="Line2D" parent="LampRig"]
+points = PackedVector2Array(58, -52, 58, -30)
+width = 2.0
+default_color = Color(0.14, 0.15, 0.16, 1)
+
+[node name="CableRight" type="Line2D" parent="LampRig"]
+points = PackedVector2Array(127, -52, 127, -30)
+width = 2.0
+default_color = Color(0.14, 0.15, 0.16, 1)
+
+[node name="Fixture" type="Polygon2D" parent="LampRig"]
+polygon = PackedVector2Array(43, -32, 137, -32, 148, -23, 54, -23)
+color = Color(0.055, 0.14, 0.125, 1)
+
+[node name="FixtureTrim" type="Line2D" parent="LampRig"]
+points = PackedVector2Array(43, -32, 137, -32, 148, -23)
+width = 2.0
+default_color = Color(0.44, 0.37, 0.19, 1)
+
+[node name="Glow" type="Polygon2D" parent="LampRig"]
+polygon = PackedVector2Array(54, -23, 148, -23, 136, -15, 67, -15)
+color = Color(1, 0.76, 0.32, 0.5)
+
+[node name="Construction" type="Node2D" parent="."]
+visible = false
+z_index = 4
+
+[node name="Tarp" type="Polygon2D" parent="Construction"]
+polygon = PackedVector2Array(-3, -4, 156, -4, 191, 29, 35, 29)
+color = Color(0.18, 0.25, 0.28, 0.86)
+
+[node name="RailLeft" type="Line2D" parent="Construction"]
+points = PackedVector2Array(-12, -31, -12, 54, 28, 3)
+width = 4.0
+default_color = Color(0.94, 0.64, 0.16, 1)
+
+[node name="RailRight" type="Line2D" parent="Construction"]
+points = PackedVector2Array(201, -31, 201, 55, 159, 3)
+width = 4.0
+default_color = Color(0.94, 0.64, 0.16, 1)
+
+[node name="InteractionArea" type="Area2D" parent="."]
+script = ExtResource("2_interact")
+facility_id = "arena"
+
+[node name="Shape" type="CollisionPolygon2D" parent="InteractionArea"]
+polygon = PackedVector2Array(-16, -62, 170, -62, 207, 58, 25, 73)

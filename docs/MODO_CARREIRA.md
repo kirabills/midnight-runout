@@ -8,13 +8,15 @@ Partidas jogadas e assistidas reutilizam `PoolSimulation`, `PoolAI`, regras e f�
 
 ## Save e economias
 
-O save global está na versão 10 e possui a chave aditiva `career`. O estado interno da carreira está na versão 2. Saves anteriores recebem valores padrão e têm temporada, mercado e notícias enriquecidos sem remover progresso antigo.
+O save global está na versão 11 e possui a chave aditiva `career`. O estado interno da carreira está na versão 4. Saves anteriores recebem valores padrão e têm temporada, mercado, notícias e gestão comercial do clube enriquecidos sem remover progresso antigo.
 
 `career_credits` paga salários, instalações, viagens, scouting e contratações. Cosméticos e passe permanecem exclusivamente na Loja Oficial existente e no save global. A carreira usa a aparência do taco global equipado, sem inventário, saldo premium ou catálogo cosmético paralelo. Durante partidas e treinos da carreira, as capacidades do taco são normalizadas para o item gratuito inicial; só o visual equipado é preservado.
 
 ## Sistemas entregues
 
 - criação do clube, níveis de instalação e sala de troféus;
+- primeira ala física do clube construída com Nodes 2D: entrada, recepção, salão, duas mesas, bar e loja;
+- clientes agregados por perfil, preço livre, demanda, estoque, funcionários, custos diários, relatórios e eventos de gestão;
 - elenco, atributos, personalidade, forma, confiança, energia, fadiga e potencial;
 - mercado profissional com scouting, lista de observação, taxa, salário, agente, luvas, empréstimos, agentes livres, propostas de saída e renovação contratual;
 - temporadas com oito rodadas de liga e dois torneios, classificação de oito clubes, promoção, rebaixamento e pirâmide de seis níveis até o Campeonato Mundial;
@@ -36,8 +38,8 @@ O calendário usa cards com semana, competição, fase, adversário, mando, cida
 
 - contrapropostas com valores digitados e cláusulas individuais ainda usam a cotação recomendada pelo agente;
 - os dois torneios da temporada representam a fase decisiva em uma partida; chaves completas com várias rodadas permanecem como incremento futuro;
-- equipe técnica possui dados persistidos, porém a tela de contratação/evolução ainda não está exposta;
-- evolução visual do clube usa níveis e nomes de ambiente; arte exclusiva por nível pode ser adicionada sem tocar na física;
+- a comissão esportiva e os funcionários comerciais são sistemas separados; evolução individual avançada dos funcionários ainda pode ser ampliada;
+- treino, VIP, eventos, troféus, oficina, escritório, depósito, área dos jogadores, análise, recuperação e academia ainda precisam migrar para componentes físicos na Scene Tree;
 - objetivos e bônus de patrocinador são persistidos, mas a liquidação automática do bônus ao fim da temporada ainda é um incremento futuro;
 - o passe possui somente a estrutura global de save; compra e resgate na Loja Oficial ainda são um incremento futuro e devem continuar sem vantagem competitiva.
 

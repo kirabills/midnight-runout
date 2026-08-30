@@ -1,0 +1,15 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://ui/career/club_world/club_world_prototype.gd" id="1_runner"]
+[ext_resource type="PackedScene" path="res://ui/career/club_world/club_world.tscn" id="2_world"]
+
+[node name="ClubWorldPrototype" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_runner")
+
+[node name="ClubWorld" parent="." instance=ExtResource("2_world")]

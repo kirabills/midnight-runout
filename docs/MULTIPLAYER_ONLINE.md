@@ -37,13 +37,16 @@ product_id="..."
 sandbox_id="..."
 deployment_id="..."
 client_id="..."
-client_secret="..."
+client_secret=""
 ```
 
-Em desenvolvimento, os valores vazios também podem vir das variáveis
+Mantenha `client_secret` vazio no arquivo versionado. Em desenvolvimento e no
+pipeline de exportação, os valores vazios podem vir das variáveis
 `EOS_PRODUCT_ID`, `EOS_SANDBOX_ID`, `EOS_DEPLOYMENT_ID`, `EOS_CLIENT_ID`,
 `EOS_CLIENT_SECRET` e, opcionalmente, `EOS_ENCRYPTION_KEY`. Nunca registre esses
-valores em logs.
+valores em logs nem os inclua em commits. Se uma credencial tiver sido
+versionada anteriormente, revogue-a no Developer Portal e gere outra antes de
+publicar uma nova build.
 
 ## Fluxos disponíveis
 

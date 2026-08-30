@@ -8,7 +8,30 @@ const DEFAULT_CORNER_JAW_BEVEL := 15.0
 const DEFAULT_MIDDLE_JAW_BEVEL := 10.0
 const DEFAULT_JAW_FACE_THICKNESS := 1.8
 
+var last_peak_slice_ms := 0.0
+var last_yield_count := 0
+
 func simulate(candidate: AIShotCandidate, table: Dictionary, difficulty: AIDifficultyProfile, physics: Dictionary = {}) -> Dictionary:
+	var job := _create_simulation_job(candidate, table, difficulty, physics)
+	while not bool(job.done):
+		_advance_simulation_job(job, 32)
+	return Dictionary(job.result)
+
+func simulate_incremental(candidate: AIShotCandidate, table: Dictionary, difficulty: AIDifficultyProfile, physics: Dictionary, tree: SceneTree, slice_usec: int = 1800) -> Dictionary:
+	last_peak_slice_ms = 0.0
+	last_yield_count = 0
+	var job := _create_simulation_job(candidate, table, difficulty, physics)
+	while not bool(job.done):
+		var slice_started := Time.get_ticks_usec()
+		while not bool(job.done) and Time.get_ticks_usec() - slice_started < slice_usec:
+			_advance_simulation_job(job, 1)
+		last_peak_slice_ms = maxf(last_peak_slice_ms, float(Time.get_ticks_usec() - slice_started) / 1000.0)
+		if not bool(job.done):
+			last_yield_count += 1
+			await tree.process_frame
+	return Dictionary(job.result)
+
+func _create_simulation_job(candidate: AIShotCandidate, table: Dictionary, difficulty: AIDifficultyProfile, physics: Dictionary) -> Dictionary:
 	var states: Array[Dictionary] = []
 	for source_value: Variant in Array(table.get("balls", [])):
 		var source: Dictionary = source_value
@@ -23,7 +46,7 @@ func simulate(candidate: AIShotCandidate, table: Dictionary, difficulty: AIDiffi
 		})
 	var cue := _find(states, 0)
 	if cue.is_empty():
-		return {"valid": false, "reason": "cue_missing"}
+		return {"done": true, "result": {"valid": false, "reason": "cue_missing"}}
 	var maximum_speed := float(physics.get("maximum_speed", 1250.0))
 	var minimum_speed := float(physics.get("minimum_strike_speed", 145.0))
 	var power_curve := float(physics.get("power_curve_exponent", 1.3))
@@ -40,20 +63,59 @@ func simulate(candidate: AIShotCandidate, table: Dictionary, difficulty: AIDiffi
 	var launch_roll := clampf(0.12 + float(cue.spin.y) * 1.12, -0.72, 1.48)
 	cue.angular_velocity = Vector2(safe_direction.y, -safe_direction.x) * launch_speed / radius * launch_roll
 	cue.rolling_ratio = 0.0
+	return {
+		"candidate": candidate,
+		"states": states,
+		"cue": cue,
+		"physics": physics,
+		"maximum_speed": maximum_speed,
+		"radius": radius,
+		"table_size": table_size,
+		"pockets": pockets,
+		"cushion_segments": cushion_segments,
+		"first_hit": -1,
+		"collision_count": 0,
+		"pocketed_numbers": [] as Array[int],
+		"pocket_speeds": {},
+		"pocket_alignments": {},
+		"captured_pockets": {},
+		"dt": 1.0 / 120.0,
+		"sleep_speed": float(physics.get("sleep_speed", 2.6)),
+		"maximum_substeps": int(physics.get("maximum_substeps", 4)),
+		"intended_number": candidate.object_number if candidate.object_number >= 0 else candidate.target_number,
+		"intended_has_moved": false,
+		"target_capture_step": -1,
+		"step_index": 0,
+		"maximum_steps": maxi(difficulty.simulation_steps, 60),
+		"done": false,
+		"result": {},
+	}
 
-	var first_hit := -1
-	var collision_count := 0
-	var pocketed_numbers: Array[int] = []
-	var pocket_speeds: Dictionary = {}
-	var pocket_alignments: Dictionary = {}
-	var captured_pockets: Dictionary = {}
-	var dt := 1.0 / 120.0
-	var sleep_speed := float(physics.get("sleep_speed", 2.6))
-	var maximum_substeps := int(physics.get("maximum_substeps", 4))
-	var intended_number := candidate.object_number if candidate.object_number >= 0 else candidate.target_number
-	var intended_has_moved := false
-	var target_capture_step := -1
-	for step_index in range(maxi(difficulty.simulation_steps, 120)):
+func _advance_simulation_job(job: Dictionary, step_budget: int) -> void:
+	if bool(job.done):
+		return
+	var candidate: AIShotCandidate = job.candidate
+	var states: Array[Dictionary] = job.states
+	var physics: Dictionary = job.physics
+	var maximum_speed := float(job.maximum_speed)
+	var radius := float(job.radius)
+	var table_size := Vector2(job.table_size)
+	var pockets: Array = job.pockets
+	var cushion_segments: Array[PackedVector2Array] = job.cushion_segments
+	var pocketed_numbers: Array[int] = job.pocketed_numbers
+	var pocket_speeds: Dictionary = job.pocket_speeds
+	var pocket_alignments: Dictionary = job.pocket_alignments
+	var captured_pockets: Dictionary = job.captured_pockets
+	var dt := float(job.dt)
+	var sleep_speed := float(job.sleep_speed)
+	var maximum_substeps := int(job.maximum_substeps)
+	var intended_number := int(job.intended_number)
+	var steps_processed := 0
+	while steps_processed < step_budget and not bool(job.done):
+		var step_index := int(job.step_index)
+		if step_index >= int(job.maximum_steps):
+			_finish_simulation_job(job)
+			break
 		var moving := false
 		var maximum_velocity := 0.0
 		for ball in states:
@@ -64,6 +126,7 @@ func simulate(candidate: AIShotCandidate, table: Dictionary, difficulty: AIDiffi
 				moving = true
 				maximum_velocity = maxf(maximum_velocity, speed)
 		if not moving:
+			_finish_simulation_job(job)
 			break
 		var substeps := clampi(ceili(maximum_velocity * dt / (radius * 0.55)), 1, maximum_substeps)
 		var sub_delta := dt / float(substeps)
@@ -111,33 +174,50 @@ func simulate(candidate: AIShotCandidate, table: Dictionary, difficulty: AIDiffi
 						cue_state.spin = Vector2(Vector2(cue_state.spin).x, float(Vector2(cue_state.spin).y) * 0.46)
 					states[first].spin = Vector2(Vector2(states[first].spin).x * 0.82, Vector2(states[first].spin).y)
 					states[second].spin = Vector2(Vector2(states[second].spin).x * 0.82, Vector2(states[second].spin).y)
-					collision_count += 1
-					if first_hit < 0:
+					job.collision_count = int(job.collision_count) + 1
+					if int(job.first_hit) < 0:
 						if int(states[first].number) == 0:
-							first_hit = int(states[second].number)
+							job.first_hit = int(states[second].number)
 						elif int(states[second].number) == 0:
-							first_hit = int(states[first].number)
+							job.first_hit = int(states[first].number)
 		var intended_state := _find(states, intended_number)
 		if not intended_state.is_empty():
-			intended_has_moved = intended_has_moved or Vector2(intended_state.velocity).length() > sleep_speed
-			if bool(intended_state.pocketed) and target_capture_step < 0:
-				target_capture_step = step_index
-			if target_capture_step >= 0 and step_index - target_capture_step >= 90:
+			job.intended_has_moved = bool(job.intended_has_moved) or Vector2(intended_state.velocity).length() > sleep_speed
+			if bool(intended_state.pocketed) and int(job.target_capture_step) < 0:
+				job.target_capture_step = step_index
+			if int(job.target_capture_step) >= 0 and step_index - int(job.target_capture_step) >= 90:
+				_finish_simulation_job(job)
 				break
-			if candidate.shot_type in [&"direct", &"bank"] and intended_has_moved and not bool(intended_state.pocketed) and Vector2(intended_state.velocity).length() <= sleep_speed:
+			if candidate.shot_type in [&"direct", &"bank"] and bool(job.intended_has_moved) and not bool(intended_state.pocketed) and Vector2(intended_state.velocity).length() <= sleep_speed:
+				_finish_simulation_job(job)
 				break
+		job.step_index = step_index + 1
+		steps_processed += 1
+		if int(job.step_index) >= int(job.maximum_steps):
+			_finish_simulation_job(job)
 
+func _finish_simulation_job(job: Dictionary) -> void:
+	if bool(job.done):
+		return
+	var candidate: AIShotCandidate = job.candidate
+	var states: Array[Dictionary] = job.states
+	var cue: Dictionary = job.cue
+	var intended_number := int(job.intended_number)
+	var pocketed_numbers: Array[int] = job.pocketed_numbers
+	var pocket_speeds: Dictionary = job.pocket_speeds
+	var pocket_alignments: Dictionary = job.pocket_alignments
+	var captured_pockets: Dictionary = job.captured_pockets
 	var target_pocketed := pocketed_numbers.has(intended_number)
 	var cue_pocketed := pocketed_numbers.has(0)
-	var legal_first_hit := first_hit == candidate.target_number
+	var legal_first_hit := int(job.first_hit) == candidate.target_number
 	var final_cue := Vector2(cue.position)
 	var intended_ball := _find(states, intended_number)
 	var target_final := Vector2(intended_ball.get("position", candidate.pocket))
 	var actual_pocket := Vector2(captured_pockets.get(intended_number, Vector2(INF, INF)))
 	var intended_pocket_matched := target_pocketed and actual_pocket.distance_to(candidate.pocket) <= 1.0
-	return {
+	job.result = {
 		"valid": legal_first_hit and not cue_pocketed,
-		"first_hit": first_hit,
+		"first_hit": int(job.first_hit),
 		"target_pocketed": target_pocketed,
 		"intended_pocket_matched": intended_pocket_matched,
 		"cue_pocketed": cue_pocketed,
@@ -147,8 +227,9 @@ func simulate(candidate: AIShotCandidate, table: Dictionary, difficulty: AIDiffi
 		"target_pocket_distance": target_final.distance_to(candidate.pocket),
 		"target_pocket_speed": float(pocket_speeds.get(intended_number, 0.0)),
 		"target_pocket_alignment": float(pocket_alignments.get(intended_number, 0.0)),
-		"collisions": collision_count,
+		"collisions": int(job.collision_count),
 	}
+	job.done = true
 
 func _apply_motion_decay(ball: Dictionary, delta: float, radius: float, maximum_speed: float, physics: Dictionary) -> void:
 	var velocity := Vector2(ball.velocity)

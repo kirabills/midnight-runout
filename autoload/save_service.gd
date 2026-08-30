@@ -8,16 +8,59 @@ const TEMP_PATH := "user://midnight_runout_save.tmp"
 const BACKUP_PATH := "user://midnight_runout_save.backup.json"
 const LEGACY_SAVE_PATH := "user://neon_break_save.json"
 const LEGACY_BACKUP_PATH := "user://neon_break_save.backup.json"
-const CURRENT_VERSION := 10
+const CURRENT_VERSION := 11
 const STORY_SLOT_COUNT := 3
 
 var data: Dictionary = {}
+var _save_path: String = SAVE_PATH
+var _temp_path: String = TEMP_PATH
+var _backup_path: String = BACKUP_PATH
+var _storage_scope: String = ""
 
 func _ready() -> void:
+	_configure_storage_scope()
 	data = _load_or_default()
-	if not FileAccess.file_exists(SAVE_PATH):
+	if not FileAccess.file_exists(_save_path):
 		save_now()
 	get_tree().auto_accept_quit = false
+
+func _configure_storage_scope() -> void:
+	var launch_args: Array = OS.get_cmdline_args() + OS.get_cmdline_user_args()
+	var club_smoke: bool = launch_args.has("club-ui-smoke") or launch_args.has("--club-ui-smoke") \
+		or launch_args.has("club-reload-smoke") or launch_args.has("--club-reload-smoke")
+	var test_script := false
+	for argument_value: Variant in launch_args:
+		if String(argument_value).replace("\\", "/").begins_with("res://tests/"):
+			test_script = true
+			break
+	if club_smoke:
+		_storage_scope = "club_smoke"
+	elif test_script:
+		_storage_scope = "tests"
+	else:
+		for argument_value: Variant in launch_args:
+			var argument: String = String(argument_value).trim_prefix("--")
+			if argument.begins_with("visual-test-") or argument.begins_with("watch-") or argument.ends_with("-smoke"):
+				_storage_scope = "automation"
+				break
+	if _storage_scope.is_empty():
+		return
+	var stem := "user://midnight_runout_%s" % _storage_scope
+	_save_path = "%s_save.json" % stem
+	_temp_path = "%s_save.tmp" % stem
+	_backup_path = "%s_save.backup.json" % stem
+	if test_script or launch_args.has("club-ui-smoke") or launch_args.has("--club-ui-smoke"):
+		_remove_storage_file(_save_path)
+		_remove_storage_file(_temp_path)
+		_remove_storage_file(_backup_path)
+
+func _remove_storage_file(path: String) -> void:
+	if not FileAccess.file_exists(path):
+		return
+	var absolute_path := ProjectSettings.globalize_path(path)
+	var remove_error := DirAccess.remove_absolute(absolute_path)
+	if remove_error != OK:
+		push_error("Não foi possível limpar o perfil automatizado: %s" % path)
 
 func defaults() -> Dictionary:
 	return {
@@ -60,7 +103,9 @@ func defaults() -> Dictionary:
 			"ai_quality": "high",
 			"match_difficulty": "normal",
 			"left_handed": false,
-			"sensitivity": 1.0
+			"sensitivity": 1.0,
+			"text_scale": 1.0,
+			"high_contrast": false
 		}
 	}
 
@@ -77,7 +122,11 @@ func _load_or_default() -> Dictionary:
 	return defaults()
 
 func _save_candidates() -> Array[String]:
-	var candidates: Array[String] = [SAVE_PATH, BACKUP_PATH, LEGACY_SAVE_PATH, LEGACY_BACKUP_PATH]
+	var candidates: Array[String] = [_save_path, _backup_path]
+	if not _storage_scope.is_empty():
+		return candidates
+	candidates.append(LEGACY_SAVE_PATH)
+	candidates.append(LEGACY_BACKUP_PATH)
 	var current_user_dir := ProjectSettings.globalize_path("user://").trim_suffix("/").trim_suffix("\\")
 	var legacy_user_dir := current_user_dir.get_base_dir().path_join("Neon Break")
 	if legacy_user_dir != current_user_dir:
@@ -135,14 +184,14 @@ func _migrate(candidate: Dictionary) -> Dictionary:
 func save_now() -> bool:
 	_store_active_story_slot()
 	data.version = CURRENT_VERSION
-	var file := FileAccess.open(TEMP_PATH, FileAccess.WRITE)
+	var file := FileAccess.open(_temp_path, FileAccess.WRITE)
 	if file == null:
 		return false
 	file.store_string(JSON.stringify(data, "  "))
 	file.close()
-	if FileAccess.file_exists(SAVE_PATH):
-		DirAccess.copy_absolute(SAVE_PATH, BACKUP_PATH)
-	var result := DirAccess.rename_absolute(TEMP_PATH, SAVE_PATH)
+	if FileAccess.file_exists(_save_path):
+		DirAccess.copy_absolute(_save_path, _backup_path)
+	var result := DirAccess.rename_absolute(_temp_path, _save_path)
 	return result == OK
 
 func record_match(player_won: bool, pocketed: int, reward: int = 75) -> void:

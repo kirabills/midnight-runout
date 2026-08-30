@@ -55,6 +55,7 @@ func _init() -> void:
 	_test_cue_ball_click_does_not_open_spin()
 	_test_powerup_catalog_and_activation()
 	_test_android_interaction_contracts()
+	_test_secure_monetization_contract()
 	_test_editor_admin_unlock()
 	_test_direct_multiplayer_contract()
 	_test_modular_pool_ai()
@@ -66,7 +67,7 @@ func _init() -> void:
 	_test_tournament_knockout_outcomes()
 	_test_tournament_persistence_and_reset()
 	if failures.is_empty():
-		print("Midnight Runout tests: PASS (33 suites)")
+		print("Midnight Runout tests: PASS (34 suites)")
 		quit(0)
 	else:
 		for failure in failures:
@@ -1219,6 +1220,26 @@ func _test_editor_admin_unlock() -> void:
 	_expect(handler_start >= 0 and handler_source.find("_editor_story_unlock_all = true") >= 0, "The administrative unlock must use an in-memory session flag")
 	_expect(handler_source.find("SaveService") == -1 and handler_source.find("save_now") == -1, "The administrative unlock handler must never touch the persistent save service")
 	_expect(app_source.find("if editor_story_test:\n\t\tpass") >= 0, "Story match results must skip persistent progression during an editor test session")
+
+func _test_secure_monetization_contract() -> void:
+	var monetization_source := FileAccess.get_file_as_string("res://autoload/monetization_service.gd").replace("\r\n", "\n")
+	var validator_source := FileAccess.get_file_as_string("res://autoload/monetization_validator.gd")
+	var purchase_backend := FileAccess.get_file_as_string("res://backend/supabase/functions/verify-google-play-purchase/index.ts")
+	var reward_backend := FileAccess.get_file_as_string("res://backend/supabase/functions/verify-rewarded-ad/index.ts")
+	var database_source := FileAccess.get_file_as_string("res://backend/supabase/migrations/001_monetization.sql")
+	var project_source := FileAccess.get_file_as_string("res://project.godot")
+	var purchase_handler_start := monetization_source.find("func _process_purchases")
+	var purchase_handler_end := monetization_source.find("\nfunc ", purchase_handler_start + 1)
+	var purchase_handler := monetization_source.substr(purchase_handler_start, purchase_handler_end - purchase_handler_start)
+	_expect(purchase_handler_start >= 0 and purchase_handler.find("verify_purchase") >= 0 and purchase_handler.find("grant_google_play_coins") == -1, "A Play PURCHASED callback must request authoritative verification instead of granting coins locally")
+	_expect(monetization_source.find("func _on_purchase_verified") >= 0 and monetization_source.find("_grant_validated_purchase(product_id, purchase_token, coins)") >= 0, "Only the verified purchase callback may enter the coin grant path")
+	_expect(validator_source.find("validation_endpoint") >= 0 and validator_source.find("/verify-google-play-purchase") >= 0 and validator_source.find("/verify-rewarded-ad") >= 0, "The client validator must use the configured authoritative purchase and reward endpoints")
+	_expect(purchase_backend.find("androidpublisher.googleapis.com") >= 0 and purchase_backend.find("purchaseState") >= 0 and purchase_backend.find("consumptionState") >= 0 and purchase_backend.find("SHA-256") >= 0, "The backend must verify purchase eligibility with Google and store only a purchase-token digest")
+	_expect(database_source.find("token_hash text primary key") >= 0, "A Play token must be globally idempotent in the authoritative database")
+	_expect(reward_backend.find("claim_admob_reward") >= 0 and database_source.find("and claimed_at is null") >= 0, "Reward verification and claiming must be atomic to reject concurrent duplicate grants")
+	_expect(project_source.find("reward_ssv_enabled=false") >= 0, "Rewarded ads must remain fail-closed until the verified AdMob SSV receiver is deployed")
+	_expect(FileAccess.file_exists("res://ui/core/mobile_ui_policy.gd") and FileAccess.file_exists("res://ui/core/app_ui_factory.gd") and FileAccess.file_exists("res://ui/screens/coin_store_screen.gd"), "Shared mobile policy, UI factory and coin-store screen must remain separated from the app shell")
+	_expect(FileAccess.file_exists("res://gameplay/physics/pool_table_geometry.gd") and FileAccess.file_exists("res://gameplay/physics/pool_motion_kernel.gd"), "Table geometry and the motion kernel must remain separated from the simulation coordinator")
 
 func _test_mouse_cue_shot() -> void:
 	var simulation := PoolSimulation.new()

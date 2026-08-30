@@ -1,0 +1,54 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://ui/career/club_world/club_facility_marker.gd" id="1_marker"]
+
+[node name="FacilityMarker" type="Node2D"]
+z_index = 30
+script = ExtResource("1_marker")
+
+[node name="Connector" type="Line2D" parent="."]
+points = PackedVector2Array(0, 12, 0, 24)
+width = 2.0
+default_color = Color(0.72, 0.56, 0.25, 0.85)
+
+[node name="Shadow" type="Polygon2D" parent="."]
+position = Vector2(3, 4)
+polygon = PackedVector2Array(-61, -17, 61, -17, 66, -12, 66, 13, -61, 13)
+color = Color(0, 0, 0, 0.48)
+
+[node name="Plate" type="Polygon2D" parent="."]
+polygon = PackedVector2Array(-61, -17, 61, -17, 66, -12, 66, 13, -61, 13)
+color = Color(0.063, 0.173, 0.169, 0.96)
+
+[node name="Accent" type="Polygon2D" parent="."]
+polygon = PackedVector2Array(-61, -17, -54, -17, -49, -12, -49, 13, -61, 13)
+color = Color(0.227, 0.839, 0.675, 1)
+
+[node name="ConstructionStrip" type="Polygon2D" parent="."]
+visible = false
+polygon = PackedVector2Array(-49, 9, 66, 9, 66, 13, -49, 13)
+color = Color(0.949, 0.722, 0.294, 1)
+
+[node name="Title" type="Label" parent="."]
+offset_left = -43.0
+offset_top = -15.0
+offset_right = 59.0
+offset_bottom = 0.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.95, 0.96, 0.93, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.85)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 1
+theme_override_font_sizes/font_size = 10
+text = "SALÃO"
+
+[node name="Level" type="Label" parent="."]
+offset_left = -43.0
+offset_top = -1.0
+offset_right = 61.0
+offset_bottom = 12.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.71, 0.8, 0.77, 1)
+theme_override_font_sizes/font_size = 8
+text = "NÍVEL 1  •  OPERANDO"
+text_overrun_behavior = 3

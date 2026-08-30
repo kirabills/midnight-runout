@@ -1,6 +1,8 @@
 class_name AIShotPlanner
 extends RefCounted
 
+const INCREMENTAL_SLICE_USEC: int = 1800
+
 var analyzer := AITableAnalyzer.new()
 var target_selector := AITargetSelector.new()
 var pocket_selector := AIPocketSelector.new()
@@ -82,9 +84,7 @@ func plan_incremental(table: Dictionary, profile: AIDifficultyProfile, personali
 		last_candidates.append(result.selected)
 		return _finish(result, started)
 
-	var slice_started := Time.get_ticks_usec()
-	var targets := _generate_candidates(cue, table, profile, personality, physics)
-	_record_slice(slice_started)
+	var targets: Array[int] = await _generate_candidates_incremental(cue, table, profile, personality, physics, tree)
 	result.candidates_considered = last_candidates.size() + last_rejections.size()
 	result.candidates_rejected = last_rejections.size()
 	if last_candidates.is_empty():
@@ -136,6 +136,96 @@ func _complete_plan(result: AIShotResult, table: Dictionary, profile: AIDifficul
 
 func _record_slice(started_usec: int) -> void:
 	last_peak_slice_ms = maxf(last_peak_slice_ms, float(Time.get_ticks_usec() - started_usec) / 1000.0)
+
+func _incremental_checkpoint(tree: SceneTree, slice_started: int, force: bool = false) -> int:
+	if not force and Time.get_ticks_usec() - slice_started < INCREMENTAL_SLICE_USEC:
+		return slice_started
+	_record_slice(slice_started)
+	last_yield_count += 1
+	await tree.process_frame
+	return Time.get_ticks_usec()
+
+func _generate_candidates_incremental(cue: Dictionary, table: Dictionary, profile: AIDifficultyProfile, personality: AIPersonalityProfile, physics: Dictionary, tree: SceneTree) -> Array[int]:
+	var slice_started := Time.get_ticks_usec()
+	var target_limit := maxi(1, Array(table.get("legal_numbers", [])).size())
+	var targets: Array[int] = target_selector.select_targets(table, analyzer, target_limit, profile)
+	slice_started = await _incremental_checkpoint(tree, slice_started)
+	var pockets: Array = table.get("pockets", [])
+	for target_number: int in targets:
+		if _budget_used() >= profile.maximum_candidates:
+			break
+		var target := analyzer.find_ball(table, target_number)
+		var pocket_indexes := pocket_selector.select_pockets(Vector2(cue.position), Vector2(target.position), table, 6)
+		if not pocket_indexes.is_empty():
+			var best_pocket_index: int = int(pocket_indexes[0])
+			var direct := predictor.direct_candidate(cue, target, Vector2(pockets[best_pocket_index]), best_pocket_index, table, analyzer, profile)
+			_add_candidate(direct, table, profile, personality, physics)
+		slice_started = await _incremental_checkpoint(tree, slice_started)
+	for target_number: int in targets:
+		if _budget_used() >= profile.maximum_candidates:
+			break
+		var target := analyzer.find_ball(table, target_number)
+		var pocket_indexes := pocket_selector.select_pockets(Vector2(cue.position), Vector2(target.position), table, 6)
+		for pocket_offset in range(1, pocket_indexes.size()):
+			var pocket_index: int = int(pocket_indexes[pocket_offset])
+			var direct := predictor.direct_candidate(cue, target, Vector2(pockets[pocket_index]), pocket_index, table, analyzer, profile)
+			_add_candidate(direct, table, profile, personality, physics)
+			slice_started = await _incremental_checkpoint(tree, slice_started)
+			if _budget_used() >= profile.maximum_candidates:
+				break
+	if _budget_used() < profile.maximum_candidates and profile.planning_depth >= 1 and personality.bank_preference * profile.bank_frequency >= 0.08:
+		var bank_limit := mini(profile.maximum_candidates, _budget_used() + maxi(4, floori(float(profile.maximum_candidates) / 6.0)))
+		for target_number: int in targets:
+			var target := analyzer.find_ball(table, target_number)
+			for pocket_index: int in pocket_selector.select_pockets(Vector2(cue.position), Vector2(target.position), table, 3):
+				var pocket := Vector2(pockets[pocket_index])
+				for bank_candidate: AIShotCandidate in predictor.bank_candidates(cue, target, pocket, pocket_index, table, analyzer, profile):
+					_add_candidate(bank_candidate, table, profile, personality, physics)
+					slice_started = await _incremental_checkpoint(tree, slice_started)
+					if _budget_used() >= bank_limit:
+						break
+				if _budget_used() >= bank_limit:
+					break
+			if _budget_used() >= bank_limit:
+				break
+	if _budget_used() < profile.maximum_candidates and profile.planning_depth >= 2 and profile.combination_frequency >= 0.06:
+		var combination_limit := mini(profile.maximum_candidates, _budget_used() + maxi(5, floori(float(profile.maximum_candidates) / 5.0)))
+		for target_number: int in targets:
+			var first := analyzer.find_ball(table, target_number)
+			for second_value: Variant in Array(table.balls):
+				var second: Dictionary = second_value
+				if bool(second.pocketed) or int(second.number) in [0, target_number]:
+					continue
+				if StringName(table.mode) == &"eight_ball" and not Array(table.legal_numbers).has(int(second.number)):
+					continue
+				for pocket_index: int in pocket_selector.select_pockets(Vector2(first.position), Vector2(second.position), table, 2):
+					var combination_candidate := predictor.combination_candidate(cue, first, second, Vector2(pockets[pocket_index]), pocket_index, table, analyzer, profile)
+					_add_candidate(combination_candidate, table, profile, personality, physics)
+					slice_started = await _incremental_checkpoint(tree, slice_started)
+					if _budget_used() >= combination_limit:
+						break
+				if _budget_used() >= combination_limit:
+					break
+			if _budget_used() >= combination_limit:
+				break
+	if _budget_used() < profile.maximum_candidates and profile.planning_depth >= 1 and not analyzer.legal_contact_available(table, table.get("legal_numbers", []), profile.corridor_margin):
+		for target_number: int in targets:
+			var target := analyzer.find_ball(table, target_number)
+			for kick_candidate: AIShotCandidate in predictor.kick_candidates(cue, target, table, analyzer, profile):
+				_add_candidate(kick_candidate, table, profile, personality, physics)
+				slice_started = await _incremental_checkpoint(tree, slice_started)
+				if _budget_used() >= profile.maximum_candidates:
+					break
+			if _budget_used() >= profile.maximum_candidates:
+				break
+	if _budget_used() < profile.maximum_candidates and profile.planning_depth >= 1:
+		for safety_candidate: AIShotCandidate in safety_planner.generate(table, analyzer, profile, personality):
+			_add_candidate(safety_candidate, table, profile, personality, physics)
+			slice_started = await _incremental_checkpoint(tree, slice_started)
+			if _budget_used() >= profile.maximum_candidates:
+				break
+	_record_slice(slice_started)
+	return targets
 
 func _generate_candidates(cue: Dictionary, table: Dictionary, profile: AIDifficultyProfile, personality: AIPersonalityProfile, physics: Dictionary) -> Array[int]:
 	# A primeira passada garante a melhor caçapa de cada bola antes de gastar o
@@ -476,13 +566,61 @@ func _simulate_with_power_search(candidate: AIShotCandidate, table: Dictionary, 
 func _simulate_with_power_search_incremental(candidate: AIShotCandidate, table: Dictionary, profile: AIDifficultyProfile, physics: Dictionary, tree: SceneTree) -> Dictionary:
 	var job := _create_power_search_job(candidate, table, profile, physics)
 	while not bool(job.done):
-		var slice_started := Time.get_ticks_usec()
-		_advance_power_search(job)
-		_record_slice(slice_started)
+		await _advance_power_search_incremental(job, tree)
 		if not bool(job.done):
 			last_yield_count += 1
 			await tree.process_frame
 	return Dictionary(job.result)
+
+func _advance_power_search_incremental(job: Dictionary, tree: SceneTree) -> void:
+	if bool(job.done):
+		return
+	var candidate: AIShotCandidate = job.candidate
+	var table: Dictionary = job.table
+	var profile: AIDifficultyProfile = job.profile
+	var physics: Dictionary = job.physics
+	match StringName(job.phase):
+		&"single":
+			var single_trial := await _simulate_trial_incremental(candidate, table, profile, physics, tree)
+			job.attempts = 1
+			job.result = {"simulation": single_trial, "attempts": 1}
+			job.done = true
+		&"power":
+			var power_index := int(job.index)
+			var trials: Array = job.trials
+			var trial_power := float(trials[power_index])
+			candidate.power = trial_power
+			var trial := await _simulate_trial_incremental(candidate, table, profile, physics, tree)
+			job.attempts = int(job.attempts) + 1
+			if _record_power_trial(job, trial, trial_power, candidate.direction, 0.0):
+				return
+			power_index += 1
+			job.index = power_index
+			if power_index >= trials.size():
+				job.phase = &"correction"
+				job.index = 0
+		&"correction":
+			var correction_index := int(job.index)
+			var corrections: Array = job.corrections
+			var correction := float(corrections[correction_index])
+			var original_direction := Vector2(job.original_direction)
+			var correction_power := float(job.correction_power)
+			candidate.direction = original_direction.rotated(correction).normalized()
+			candidate.power = correction_power
+			var corrected_trial := await _simulate_trial_incremental(candidate, table, profile, physics, tree)
+			job.attempts = int(job.attempts) + 1
+			if _record_power_trial(job, corrected_trial, correction_power, candidate.direction, correction):
+				return
+			correction_index += 1
+			job.index = correction_index
+			if correction_index >= corrections.size():
+				_finalize_power_search(job)
+
+func _simulate_trial_incremental(candidate: AIShotCandidate, table: Dictionary, profile: AIDifficultyProfile, physics: Dictionary, tree: SceneTree) -> Dictionary:
+	var trial: Dictionary = await simulator.simulate_incremental(candidate, table, profile, physics, tree, INCREMENTAL_SLICE_USEC)
+	last_peak_slice_ms = maxf(last_peak_slice_ms, simulator.last_peak_slice_ms)
+	last_yield_count += simulator.last_yield_count
+	return trial
 
 func _select_candidate(profile: AIDifficultyProfile, personality: AIPersonalityProfile) -> AIShotCandidate:
 	var best := last_candidates[0]

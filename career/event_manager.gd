@@ -37,10 +37,10 @@ static func bootstrap_news(state: Dictionary) -> void:
 	var club_name := String(Dictionary(state.get("club", {})).get("name", "Novo clube"))
 	var season := Dictionary(state.get("season", {}))
 	var competition := String(season.get("competition", "Circuito Regional"))
-	add_news(state, "Calendário oficial confirmado", "%s conheceu as dez datas da temporada, com oito rodadas de liga e dois torneios eliminatórios." % club_name, "competition", {"priority":2, "kicker":"GUIA DA TEMPORADA"})
-	add_news(state, "Janela de transferências aberta", "Olheiros apresentaram nove perfis. A direção busca equilíbrio entre taxa, salário, potencial e interesse no projeto.", "market", {"priority":2, "kicker":"BASTIDORES"})
+	add_news(state, "Calendário oficial confirmado", "%s disputará 22 rodadas em turno e returno, além da Copa Nacional e das datas do Mundial de Clubes." % club_name, "competition", {"priority":2, "kicker":"GUIA DA TEMPORADA"})
+	add_news(state, "Janela de transferências aberta", "Olheiros monitoram atletas do mundo persistente. Clube vendedor, agente, concorrentes e jogador participam de cada negociação.", "market", {"priority":2, "kicker":"BASTIDORES"})
 	add_news(state, "%s inicia preparação" % club_name, "A comissão definiu evolução gradual, controle financeiro e desenvolvimento de atletas como pilares do primeiro ano.", "club", {"kicker":"PROJETO ESPORTIVO"})
-	add_news(state, "Especial: o caminho até o Mundial", "A promoção em %s depende da classificação da liga. Copas paralelas oferecem prestígio, receita e troféus." % competition, "competition", {"priority":3, "source":"Midnight Sports", "kicker":"ANÁLISE"})
+	add_news(state, "Especial: o caminho até o Mundial", "Em %s, os três primeiros sobem diretamente, do quarto ao sétimo disputam playoff e os quatro últimos caem. A elite define os classificados mundiais." % competition, "competition", {"priority":3, "source":"Midnight Sports", "kicker":"ANÁLISE"})
 
 static func match_news(state: Dictionary, athlete: Dictionary, opponent: Dictionary, won: bool, match_data: Dictionary = {}) -> void:
 	var event_name := String(match_data.get("competition", Dictionary(state.get("season", {})).get("competition", "circuito")))
