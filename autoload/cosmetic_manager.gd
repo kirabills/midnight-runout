@@ -48,7 +48,7 @@ func can_unlock(item_data: Dictionary) -> bool:
 	var requirement_type := String(requirement.get("type", ""))
 	match requirement_type:
 		"", "default": return requirement_type == "default"
-		"xp": return int(SaveService.data.get("xp", 0)) >= int(requirement.get("value", 0))
+		"xp": return int(Dictionary(SaveService.data.get("progression", {})).get("total_xp", SaveService.data.get("xp", 0))) >= int(requirement.get("value", 0))
 		"wins": return int(SaveService.data.get("wins", 0)) >= int(requirement.get("value", 0))
 		"balls": return int(SaveService.data.get("balls_pocketed", 0)) >= int(requirement.get("value", 0))
 		"career_rank": return int(Dictionary(Dictionary(SaveService.data.get("career", {})).get("ranking", {})).get("position", 999)) <= int(requirement.get("value", 1))
@@ -88,6 +88,16 @@ func purchase(item_id: String) -> Dictionary:
 	_update_completed_sets(state)
 	_persist_changed()
 	return {"ok":true, "price":price, "item":item_data}
+
+func grant(item_id: String, persist: bool = true) -> bool:
+	if item_id.is_empty() or CosmeticData.item(item_id).is_empty():
+		return false
+	if not is_owned(item_id):
+		state.owned.append(item_id)
+		_update_completed_sets(state)
+		if persist:
+			_persist_changed()
+	return true
 
 func equip(item_id: String) -> bool:
 	if not is_owned(item_id):

@@ -2,14 +2,17 @@ extends Node
 
 const STORY_STATE := preload("res://data/story_state.gd")
 const COSMETIC_DATA := preload("res://data/cosmetic_data.gd")
+const PROGRESSION_CONFIG := preload("res://data/player_progression_config.gd")
 
 const SAVE_PATH := "user://midnight_runout_save.json"
 const TEMP_PATH := "user://midnight_runout_save.tmp"
 const BACKUP_PATH := "user://midnight_runout_save.backup.json"
 const LEGACY_SAVE_PATH := "user://neon_break_save.json"
 const LEGACY_BACKUP_PATH := "user://neon_break_save.backup.json"
-const CURRENT_VERSION := 11
+const CURRENT_VERSION := 14
 const STORY_SLOT_COUNT := 3
+const PLAYER_NAME_MAX_LENGTH := 18
+const PLAYER_AVATAR_COUNT := 60
 
 var data: Dictionary = {}
 var _save_path: String = SAVE_PATH
@@ -26,16 +29,12 @@ func _ready() -> void:
 
 func _configure_storage_scope() -> void:
 	var launch_args: Array = OS.get_cmdline_args() + OS.get_cmdline_user_args()
-	var club_smoke: bool = launch_args.has("club-ui-smoke") or launch_args.has("--club-ui-smoke") \
-		or launch_args.has("club-reload-smoke") or launch_args.has("--club-reload-smoke")
 	var test_script := false
 	for argument_value: Variant in launch_args:
 		if String(argument_value).replace("\\", "/").begins_with("res://tests/"):
 			test_script = true
 			break
-	if club_smoke:
-		_storage_scope = "club_smoke"
-	elif test_script:
+	if test_script:
 		_storage_scope = "tests"
 	else:
 		for argument_value: Variant in launch_args:
@@ -49,7 +48,7 @@ func _configure_storage_scope() -> void:
 	_save_path = "%s_save.json" % stem
 	_temp_path = "%s_save.tmp" % stem
 	_backup_path = "%s_save.backup.json" % stem
-	if test_script or launch_args.has("club-ui-smoke") or launch_args.has("--club-ui-smoke"):
+	if test_script:
 		_remove_storage_file(_save_path)
 		_remove_storage_file(_temp_path)
 		_remove_storage_file(_backup_path)
@@ -68,6 +67,8 @@ func defaults() -> Dictionary:
 		"credits": EconomyBalance.STARTING_COINS,
 		"coins": EconomyBalance.STARTING_COINS,
 		"xp": 0,
+		"progression": PROGRESSION_CONFIG.default_state(),
+		"player_profile": {"name":"Jogador", "avatar":0},
 		"wins": 0,
 		"losses": 0,
 		"challenge_wins": 0,
@@ -151,6 +152,12 @@ func _migrate(candidate: Dictionary) -> Dictionary:
 	merged.version = CURRENT_VERSION
 	if not candidate.has("coins"):
 		merged.coins = int(candidate.get("credits", EconomyBalance.STARTING_COINS))
+	merged.progression = PROGRESSION_CONFIG.normalize(candidate.get("progression", {}), int(candidate.get("xp", 0)))
+	merged.xp = int(Dictionary(merged.progression).get("total_xp", 0))
+	var legacy_profile_name := "Jogador"
+	if candidate.get("career", null) is Dictionary:
+		legacy_profile_name = String(Dictionary(candidate.career).get("player_name", legacy_profile_name))
+	merged.player_profile = _normalize_player_profile(candidate.get("player_profile", {"name":legacy_profile_name, "avatar":0}))
 	for transaction_value: Variant in merged.processed_transactions:
 		var transaction_id := String(transaction_value)
 		if transaction_id.begins_with("play:"):
@@ -181,6 +188,28 @@ func _migrate(candidate: Dictionary) -> Dictionary:
 		merged.story_slots[0] = _story_slot_from_data(merged, true)
 	return merged
 
+func player_profile() -> Dictionary:
+	var normalized: Dictionary = _normalize_player_profile(data.get("player_profile", {}))
+	data["player_profile"] = normalized
+	return normalized.duplicate(true)
+
+func update_player_profile(player_name: String, avatar_index: int, persist: bool = true) -> bool:
+	data["player_profile"] = _normalize_player_profile({"name":player_name, "avatar":avatar_index})
+	return save_now() if persist else true
+
+func _normalize_player_profile(value: Variant) -> Dictionary:
+	var source: Dictionary = value if value is Dictionary else {}
+	var player_name: String = String(source.get("name", "Jogador"))
+	player_name = player_name.replace("\n", " ").replace("\r", " ").replace("\t", " ").strip_edges()
+	while player_name.contains("  "):
+		player_name = player_name.replace("  ", " ")
+	if player_name.is_empty():
+		player_name = "Jogador"
+	return {
+		"name":player_name.left(PLAYER_NAME_MAX_LENGTH),
+		"avatar":clampi(int(source.get("avatar", 0)), 0, PLAYER_AVATAR_COUNT - 1),
+	}
+
 func save_now() -> bool:
 	_store_active_story_slot()
 	data.version = CURRENT_VERSION
@@ -194,27 +223,26 @@ func save_now() -> bool:
 	var result := DirAccess.rename_absolute(_temp_path, _save_path)
 	return result == OK
 
-func record_match(player_won: bool, pocketed: int, reward: int = 75) -> void:
+func record_match(player_won: bool, pocketed: int, reward: int = 75, persist: bool = true) -> void:
 	data.balls_pocketed = int(data.balls_pocketed) + pocketed
 	if player_won:
 		data.wins = int(data.wins) + 1
-		data.xp = int(data.xp) + 100
 		data.coins = int(data.coins) + EconomyBalance.earned_coins(true, pocketed, reward)
 	else:
 		data.losses = int(data.losses) + 1
-		data.xp = int(data.xp) + 25
 		data.coins = int(data.coins) + EconomyBalance.earned_coins(false, pocketed, 0)
-	save_now()
+	if persist:
+		save_now()
 
-func record_challenge(success: bool, pocketed: int, reward: int) -> void:
+func record_challenge(success: bool, pocketed: int, reward: int, persist: bool = true) -> void:
 	data.balls_pocketed = int(data.balls_pocketed) + pocketed
-	data.xp = int(data.xp) + (60 if success else 15)
 	if success:
 		data.challenge_wins = int(data.challenge_wins) + 1
 		data.coins = int(data.coins) + EconomyBalance.earned_coins(true, pocketed, reward)
 	else:
 		data.coins = int(data.coins) + EconomyBalance.earned_coins(false, pocketed, 0)
-	save_now()
+	if persist:
+		save_now()
 
 func spend_coins(amount: int) -> bool:
 	if amount < 0 or int(data.coins) < amount:

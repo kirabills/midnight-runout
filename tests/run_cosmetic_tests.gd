@@ -106,9 +106,7 @@ func _test_network_id() -> void:
 
 func _test_official_store_integration() -> void:
 	var app_source := FileAccess.get_file_as_string("res://ui/app.gd")
-	var career_source := FileAccess.get_file_as_string("res://ui/app.gd")
 	_expect(app_source.contains("LOJA OFICIAL • TACOS") and app_source.contains("LOJA OFICIAL • VISUAIS"), "Tacos atuais e demais visuais devem existir na Loja Oficial")
-	_expect(career_source.contains("show_shop(\"\", true)"), "Carreira deve reutilizar os tacos atuais da Loja Oficial global")
 	_expect(app_source.contains("game.configure_cosmetics(CosmeticManager.match_loadout()"), "Partidas devem usar o loadout global")
 
 func _expect(condition: bool, message: String) -> void:

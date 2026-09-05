@@ -9,21 +9,15 @@ const SHOW_DELAY_MS: int = 90
 const DEFAULT_BACKDROP_PATH: String = "res://assets/environments/night_lounge.png"
 const CONTEXT_BACKDROP_PATHS: Dictionary = {
 	&"default":DEFAULT_BACKDROP_PATH,
-	&"club":DEFAULT_BACKDROP_PATH,
-	&"shop":"res://assets/environments/club/club_room_shop.png",
-	&"bar":"res://assets/environments/club/club_room_bar.png",
+	&"shop":DEFAULT_BACKDROP_PATH,
 	&"competition":DEFAULT_BACKDROP_PATH,
 	&"story":DEFAULT_BACKDROP_PATH,
-	&"training":"res://assets/environments/club/club_room_training.png",
 }
 const CONTEXT_DATA: Dictionary = {
 	&"default":{"message":"Preparando a mesa...", "tip":"Planeje posição e força antes de cada tacada."},
-	&"club":{"message":"Preparando o clube...", "tip":"Clientes fiéis toleram pequenas variações de preço."},
-	&"shop":{"message":"Abrindo a loja...", "tip":"Estoque parado prende capital e reduz espaço para novidades."},
-	&"bar":{"message":"Preparando o bar...", "tip":"Preço, equipe e variedade influenciam a satisfação do público."},
-	&"competition":{"message":"Organizando a competição...", "tip":"Mesas melhores elevam capacidade, prestígio e manutenção."},
+	&"shop":{"message":"Abrindo a loja...", "tip":"Compare os atributos antes de escolher seu taco."},
+	&"competition":{"message":"Organizando a competição...", "tip":"Regularidade é decisiva em ligas e torneios."},
 	&"story":{"message":"Abrindo um novo capítulo...", "tip":"Suas escolhas alteram relações e oportunidades."},
-	&"training":{"message":"Montando o treinamento...", "tip":"Recuperação reduz o impacto de sessões intensas."},
 }
 
 @onready var blocker: Control = $Blocker

@@ -121,7 +121,6 @@ var ten_rules := TEN_BALL_RULES.new()
 var odd_even_rules := ODD_EVEN_RULES.new()
 var point_rules := PointRaceRules.new()
 var ai := PoolAI.new()
-var local_ai := PoolAI.new()
 @export_group("Modo 61")
 @export_range(1, 999, 1) var mode_61_winning_score: int = 61
 @export var mode_61_continue_turn_after_pot: bool = true
@@ -151,7 +150,6 @@ var cue_control_multiplier: float = 1.0
 var cue_design_index: int = 0
 var cue_content_id: String = "aurora"
 var ai_difficulty: StringName = &"normal"
-var local_ai_difficulty: StringName = &"normal"
 var ai_personality: Variant = &"strategic"
 var ai_quality: StringName = &"high"
 var graphics_quality: StringName = &"auto"
@@ -167,7 +165,6 @@ var legendary_trajectory: bool = false
 var ball_in_hand: bool = false
 var _powerup_trajectory_shots: int = 0
 var _powerup_control_shots: int = 0
-var career_watch_mode: bool = false
 var cosmetic_loadout: Dictionary = {}
 var cosmetic_effect_quality: StringName = &"off"
 var cosmetic_cue_content_id: String = "cue_equipment"
@@ -396,45 +393,6 @@ func configure_rival(opponent_name: String, difficulty: StringName, personality_
 		&"arcade": rival_target = 1500
 	_duel_rng.seed = hash("%s:%s" % [opponent_name, game_mode])
 
-func configure_career_duel(local_context: Dictionary, rival_context: Dictionary, watch_mode: bool) -> void:
-	# Os Resources recebidos são cópias específicas desta partida. Nenhum perfil
-	# global da IA é alterado e a instância inteira é descartada ao sair da mesa.
-	career_watch_mode = watch_mode
-	var local_profile: AIDifficultyProfile = local_context.get("profile")
-	var local_personality: AIPersonalityProfile = local_context.get("personality")
-	var rival_profile: AIDifficultyProfile = rival_context.get("profile")
-	var rival_personality: AIPersonalityProfile = rival_context.get("personality")
-	if local_profile != null and local_personality != null:
-		local_ai.profile = local_profile.duplicate() as AIDifficultyProfile
-		local_ai.personality = local_personality.duplicate() as AIPersonalityProfile
-		local_ai_difficulty = local_ai.profile.id
-	if rival_profile != null and rival_personality != null:
-		ai.profile = rival_profile.duplicate() as AIDifficultyProfile
-		ai.personality = rival_personality.duplicate() as AIPersonalityProfile
-		ai_difficulty = ai.profile.id
-
-func configure_career_cosmetic_physics(neutral_cue: Dictionary) -> void:
-	# Preserva sprite, cores e ID do taco oficial equipado, mas normaliza toda a
-	# capacidade física na carreira para impedir vantagem comprada.
-	cue_power_multiplier = float(neutral_cue.get("power", 0.90))
-	cue_spin_multiplier = float(neutral_cue.get("spin", 0.82))
-	cue_aim_multiplier = float(neutral_cue.get("aim", 0.92))
-	cue_control_multiplier = float(neutral_cue.get("control", 0.94))
-
-func assume_local_control() -> bool:
-	if not career_watch_mode or rules.is_finished or _mode_finished:
-		return false
-	career_watch_mode = false
-	if _get_current_player() == 0 and not _shot_active:
-		_ai_analysis_token += 1
-		_reset_ai_cue_visual()
-		controls_locked = false
-		if _ai_has_ball_in_hand:
-			_ai_has_ball_in_hand = false
-			_begin_ball_in_hand(_rack_shot_number > 0)
-		status_changed.emit("VOCÊ ASSUMIU • prepare a tacada")
-	return true
-
 func new_match() -> void:
 	_ai_analysis_token += 1
 	_reset_ai_cue_visual()
@@ -588,13 +546,8 @@ func _activate_opening_turn(expected_token: int) -> void:
 		_begin_ball_in_hand(false)
 		controls_locked = not _is_local_turn()
 	elif opening_player == 0:
-		if career_watch_mode:
-			_ai_has_ball_in_hand = true
-			controls_locked = true
-			_start_ai_turn.call_deferred(0)
-		else:
-			_begin_ball_in_hand(false)
-			controls_locked = false
+		_begin_ball_in_hand(false)
+		controls_locked = false
 	else:
 		_ai_has_ball_in_hand = true
 		controls_locked = true
@@ -1184,8 +1137,6 @@ func _finish_shot() -> void:
 	var outcome := rules.evaluate_shot(_first_hit, _pocketed_this_shot, scratch, balls, _rail_after_contact, is_break, _rail_balls.size())
 	if shooter == 1:
 		ai.metrics.record_outcome(bool(outcome.foul), scratch, _pocketed_this_shot.any(func(number: int) -> bool: return number != 0))
-	elif career_watch_mode:
-		local_ai.metrics.record_outcome(bool(outcome.foul), scratch, _pocketed_this_shot.any(func(number: int) -> bool: return number != 0))
 	_rack_shot_number += 1
 	if bool(outcome.get("spot_eight", false)):
 		_respot_object_ball(8)
@@ -1216,18 +1167,9 @@ func _finish_shot() -> void:
 		_emit_network_state_now()
 		return
 	if _get_current_player() == 0:
-		if career_watch_mode:
-			_set_ball_in_hand(false)
-			if outcome.foul:
-				if not opening_no_contact:
-					_respot_cue()
-				_ai_has_ball_in_hand = true
-			controls_locked = true
-			_start_ai_turn(0)
-		else:
-			controls_locked = false
-			if outcome.foul:
-				_begin_ball_in_hand(false)
+		controls_locked = false
+		if outcome.foul:
+			_begin_ball_in_hand(false)
 	else:
 		_set_ball_in_hand(false)
 		if outcome.foul:
@@ -2081,10 +2023,10 @@ func _reset_ai_ball_in_hand_visual() -> void:
 	_ai_ball_in_hand_visual_progress = 0.0
 	queue_redraw()
 
-func _start_ai_turn(player_index: int = 1) -> void:
+func _start_ai_turn() -> void:
 	if not is_inside_tree():
 		return
-	var active_ai: PoolAIController = local_ai if player_index == 0 else ai
+	var active_ai: PoolAIController = ai
 	_ai_analysis_token += 1
 	var analysis_token := _ai_analysis_token
 	_set_ai_preparation_state(AI_THINKING)
@@ -2095,7 +2037,7 @@ func _start_ai_turn(player_index: int = 1) -> void:
 		if not is_inside_tree():
 			return
 		await get_tree().process_frame
-	if not is_inside_tree() or rules.is_finished or _get_current_player() != player_index or analysis_token != _ai_analysis_token:
+	if not is_inside_tree() or rules.is_finished or _get_current_player() != 1 or analysis_token != _ai_analysis_token:
 		return
 	if _ai_has_ball_in_hand:
 		var cue_for_hand := _ball_by_number(0)
@@ -2124,17 +2066,14 @@ func _start_ai_turn(player_index: int = 1) -> void:
 				_bih_wrapper2.result = await _bih_wrapper2.ai.choose_ball_in_hand_position_incremental(_bih_balls_clone2, rules.legal_targets(balls).duplicate(), BALL_RADIUS, _ai_context().duplicate(true), get_tree())
 			if is_inside_tree():
 				active_ai = _bih_wrapper2.ai
-				if player_index == 0:
-					local_ai = active_ai
-				else:
-					ai = active_ai
+				ai = active_ai
 				var safe_target := _safe_ai_ball_in_hand_target(_bih_wrapper2.result, cue_for_hand)
 				var placement_completed := await _animate_ai_ball_in_hand_placement(cue_for_hand, safe_target, analysis_token)
 				if not placement_completed:
 					return
 		_ai_has_ball_in_hand = false
 		queue_redraw()
-	status_changed.emit(("%s: escolhendo a jogada..." % rival_name) if player_index == 1 else "Seu atleta: analisando a mesa...")
+	status_changed.emit("%s: escolhendo a jogada..." % rival_name)
 	var balls_clone: Array[BallState] = []
 	for b in balls:
 		if b == null:
@@ -2163,13 +2102,10 @@ func _start_ai_turn(player_index: int = 1) -> void:
 		if not is_inside_tree() or analysis_token != _ai_analysis_token:
 			return
 		wrapper.result = await wrapper.ai.choose_shot_incremental(balls_clone, legal_numbers_clone, BALL_RADIUS, context_clone, get_tree())
-	if not is_inside_tree() or analysis_token != _ai_analysis_token or rules.is_finished or _get_current_player() != player_index:
+	if not is_inside_tree() or analysis_token != _ai_analysis_token or rules.is_finished or _get_current_player() != 1:
 		return
 	active_ai = wrapper.ai
-	if player_index == 0:
-		local_ai = active_ai
-	else:
-		ai = active_ai
+	ai = active_ai
 	var shot: Dictionary = wrapper.result
 	_update_ai_debug()
 	var shot_direction: Vector2 = shot.direction
@@ -2177,9 +2113,8 @@ func _start_ai_turn(player_index: int = 1) -> void:
 	aim_angle = shot_direction.angle()
 	shot_power = shot.power
 	selected_spin = shot_spin
-	var active_difficulty := local_ai_difficulty if player_index == 0 else ai_difficulty
-	var visual_completed := await _animate_ai_cue(shot_direction, shot_power, active_difficulty, _ai_shot_visual_complexity(shot))
-	if not is_inside_tree() or analysis_token != _ai_analysis_token or rules.is_finished or _get_current_player() != player_index:
+	var visual_completed := await _animate_ai_cue(shot_direction, shot_power, ai_difficulty, _ai_shot_visual_complexity(shot))
+	if not is_inside_tree() or analysis_token != _ai_analysis_token or rules.is_finished or _get_current_player() != 1:
 		_reset_ai_cue_visual()
 		return
 	if not visual_completed:

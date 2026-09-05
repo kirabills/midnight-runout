@@ -1,11 +1,9 @@
 class_name CareerConfig
 extends RefCounted
 
-const STATE_VERSION := 4
+const STATE_VERSION := 6
 const DIVISION_COUNT := 6
-const CLUBS_PER_DIVISION := 12
-const SQUAD_SIZE := 4
-const FREE_AGENT_COUNT := 24
+const PLAYERS_PER_DIVISION := 12
 const DIRECT_PROMOTION_COUNT := 3
 const PLAYOFF_FIRST_POSITION := 4
 const PLAYOFF_LAST_POSITION := 7
@@ -14,136 +12,38 @@ const LEAGUE_WIN_POINTS := 3
 const LEAGUE_LOSS_POINTS := 0
 const MAX_RECENT_FORM := 5
 const MAX_HISTORY_SEASONS := 30
-const MAX_TRANSACTIONS := 120
-const MAX_MATCH_HISTORY := 240
-const MAX_NEWS := 60
+const DUPLICATE_COSMETIC_COINS := 350
 
 const LEAGUE_RULES := {
 	"id":"league", "label":"Liga", "best_of":7, "frames_to_win":4,
 	"importance":1.0, "win_points":LEAGUE_WIN_POINTS, "loss_points":LEAGUE_LOSS_POINTS,
 }
 
-const CUP_STAGE_RULES := {
-	"round_of_32":{"label":"Primeira fase", "best_of":5, "frames_to_win":3, "importance":1.08, "prize":9000},
-	"round_of_16":{"label":"Oitavas de final", "best_of":7, "frames_to_win":4, "importance":1.16, "prize":16000},
-	"quarterfinal":{"label":"Quartas de final", "best_of":7, "frames_to_win":4, "importance":1.24, "prize":28000},
-	"semifinal":{"label":"Semifinal", "best_of":9, "frames_to_win":5, "importance":1.36, "prize":52000},
-	"final":{"label":"Final", "best_of":11, "frames_to_win":6, "importance":1.52, "prize":110000, "runner_prize":42000},
-}
-
-const WORLD_STAGE_RULES := {
-	"round_of_16":{"label":"Oitavas de final", "best_of":7, "frames_to_win":4, "importance":1.48, "prize":36000},
-	"groups":{"label":"Fase de grupos", "best_of":7, "frames_to_win":4, "importance":1.42, "prize":24000},
-	"quarterfinal":{"label":"Quartas de final", "best_of":9, "frames_to_win":5, "importance":1.55, "prize":70000},
-	"semifinal":{"label":"Semifinal", "best_of":11, "frames_to_win":6, "importance":1.70, "prize":150000},
-	"final":{"label":"Final mundial", "best_of":13, "frames_to_win":7, "importance":1.90, "prize":420000, "runner_prize":175000},
-}
-
-const ECONOMY := {
-	"base_ticket_price":34,
-	"base_attendance":160,
-	"league_win_prize":12500,
-	"league_loss_prize":2600,
-	"travel_base":1800,
-	"maintenance_per_level":1450,
-	"merchandise_factor":0.18,
-	"membership_factor":0.10,
-	"season_entry_base":6500,
-	"salary_round_divisor":22,
-}
-
-const UNDERGROUND := {
-	"minimum_bet":1200,
-	"maximum_bet":9000,
-	"reputation_limit_bonus":175,
-	"base_return_multiplier":1.82,
-	"risk_chance":0.18,
-	"fatigue_min":5,
-	"fatigue_max":13,
-}
-
-const TRANSFERS := {
-	"max_rounds":4,
-	"first_window_days":56,
-	"second_window_days":35,
-	"max_history_entries":24,
-	"max_notifications":30,
-}
-
-const CLUB_IDENTITIES: Array[Dictionary] = [
-	{"name":"Aurora Cue Club", "short":"AUR", "city":"São Paulo", "profile":"youth"},
-	{"name":"Veludo da Lapa", "short":"VLP", "city":"São Paulo", "profile":"traditional"},
-	{"name":"Estrela do Recôncavo", "short":"ERC", "city":"Salvador", "profile":"emerging"},
-	{"name":"Mesa Brava Recife", "short":"MBR", "city":"Recife", "profile":"neighborhood"},
-	{"name":"Cerrado Snooker União", "short":"CSU", "city":"Goiânia", "profile":"small"},
-	{"name":"Porto Alegre Baize", "short":"PAB", "city":"Porto Alegre", "profile":"veterans"},
-	{"name":"Manaus Tacada Livre", "short":"MTL", "city":"Manaus", "profile":"youth"},
-	{"name":"Diamante Mineiro", "short":"DMI", "city":"Belo Horizonte", "profile":"historical"},
-	{"name":"Fortaleza Breakers", "short":"FBR", "city":"Fortaleza", "profile":"modern"},
-	{"name":"Curitiba Sete Tabelas", "short":"CST", "city":"Curitiba", "profile":"defensive"},
-	{"name":"Pantanal Precision", "short":"PPR", "city":"Cuiabá", "profile":"small"},
-	{"name":"Ilha Verde Academy", "short":"IVA", "city":"Florianópolis", "profile":"academy"},
-	{"name":"Círculo Paulista", "short":"CPA", "city":"São Paulo", "profile":"traditional"},
-	{"name":"Royal Guanabara", "short":"RGU", "city":"Rio de Janeiro", "profile":"rich"},
-	{"name":"Minas Carom Society", "short":"MCS", "city":"Belo Horizonte", "profile":"historical"},
-	{"name":"Nordeste Golden Cue", "short":"NGC", "city":"Natal", "profile":"emerging"},
-	{"name":"Brasília Capital Break", "short":"BCB", "city":"Brasília", "profile":"modern"},
-	{"name":"Belém Amazon Masters", "short":"BAM", "city":"Belém", "profile":"veterans"},
-	{"name":"Santos Porto Oito", "short":"SPO", "city":"Santos", "profile":"traditional"},
-	{"name":"Campinas Técnica", "short":"CTE", "city":"Campinas", "profile":"academy"},
-	{"name":"Vitória Black Rail", "short":"VBR", "city":"Vitória", "profile":"defensive"},
-	{"name":"Maceió Atlântico", "short":"MAT", "city":"Maceió", "profile":"small"},
-	{"name":"Londrina Linha Fina", "short":"LLF", "city":"Londrina", "profile":"youth"},
-	{"name":"Serra Gaúcha Elite", "short":"SGE", "city":"Caxias do Sul", "profile":"rich"},
-	{"name":"Buenos Aires Ocho", "short":"BAO", "city":"Buenos Aires", "profile":"traditional"},
-	{"name":"Santiago Andes Cue", "short":"SAC", "city":"Santiago", "profile":"modern"},
-	{"name":"Montevideo Centenario", "short":"MCE", "city":"Montevidéu", "profile":"historical"},
-	{"name":"Lima Pacific Break", "short":"LPB", "city":"Lima", "profile":"emerging"},
-	{"name":"Bogotá Altura", "short":"BAL", "city":"Bogotá", "profile":"defensive"},
-	{"name":"Caracas Diamante", "short":"CDI", "city":"Caracas", "profile":"veterans"},
-	{"name":"Quito Condor Club", "short":"QCC", "city":"Quito", "profile":"youth"},
-	{"name":"Asunción Guaraní", "short":"AGU", "city":"Assunção", "profile":"small"},
-	{"name":"La Paz Altiplano", "short":"LPA", "city":"La Paz", "profile":"gritty"},
-	{"name":"Rosario Crimson Felt", "short":"RCF", "city":"Rosário", "profile":"modern"},
-	{"name":"Córdoba Tactical", "short":"CTA", "city":"Córdoba", "profile":"academy"},
-	{"name":"Medellín Break House", "short":"MBH", "city":"Medellín", "profile":"rich"},
-	{"name":"Lisbon Masters", "short":"LMA", "city":"Lisboa", "profile":"traditional"},
-	{"name":"Madrid Breakers", "short":"MDB", "city":"Madri", "profile":"rich"},
-	{"name":"Paris Élite", "short":"PEL", "city":"Paris", "profile":"stars"},
-	{"name":"Berlin Cue Club", "short":"BCC", "city":"Berlim", "profile":"modern"},
-	{"name":"Roma Tavolo Nero", "short":"RTN", "city":"Roma", "profile":"historical"},
-	{"name":"Amsterdam Oranje Baize", "short":"AOB", "city":"Amsterdã", "profile":"academy"},
-	{"name":"Prague Velvet Union", "short":"PVU", "city":"Praga", "profile":"defensive"},
-	{"name":"Vienna Imperial Break", "short":"VIB", "city":"Viena", "profile":"traditional"},
-	{"name":"Athens Marble Cue", "short":"AMC", "city":"Atenas", "profile":"veterans"},
-	{"name":"Dublin Clover Snooker", "short":"DCS", "city":"Dublin", "profile":"gritty"},
-	{"name":"Oslo Northern Lights", "short":"ONL", "city":"Oslo", "profile":"youth"},
-	{"name":"Warsaw Steel Rail", "short":"WSR", "city":"Varsóvia", "profile":"emerging"},
-	{"name":"Royal London", "short":"RLO", "city":"Londres", "profile":"dominant"},
-	{"name":"Manchester Red Baize", "short":"MRB", "city":"Manchester", "profile":"traditional"},
-	{"name":"Glasgow Granite Cue", "short":"GGC", "city":"Glasgow", "profile":"gritty"},
-	{"name":"Cardiff Dragon Break", "short":"CDB", "city":"Cardiff", "profile":"historical"},
-	{"name":"Stockholm Nordic Precision", "short":"SNP", "city":"Estocolmo", "profile":"academy"},
-	{"name":"Copenhagen Crown Club", "short":"CCC", "city":"Copenhague", "profile":"rich"},
-	{"name":"Helsinki Ice Table", "short":"HIT", "city":"Helsinque", "profile":"defensive"},
-	{"name":"Belgrade Black Ball", "short":"BBB", "city":"Belgrado", "profile":"veterans"},
-	{"name":"Istanbul Bosphorus Cue", "short":"IBC", "city":"Istambul", "profile":"modern"},
-	{"name":"Moscow Red Triangle", "short":"MRT", "city":"Moscou", "profile":"dominant"},
-	{"name":"Zurich Alpine Masters", "short":"ZAM", "city":"Zurique", "profile":"stars"},
-	{"name":"Brussels Continental", "short":"BCO", "city":"Bruxelas", "profile":"emerging"},
-	{"name":"Tokyo Precision", "short":"TPR", "city":"Tóquio", "profile":"dominant"},
-	{"name":"Dragões de Xangai", "short":"DXA", "city":"Xangai", "profile":"stars"},
-	{"name":"Seoul Phoenix", "short":"SPH", "city":"Seul", "profile":"academy"},
-	{"name":"Dubai Golden Cue", "short":"DGC", "city":"Dubai", "profile":"rich"},
-	{"name":"Singapore Lion Break", "short":"SLB", "city":"Singapura", "profile":"modern"},
-	{"name":"Sydney Harbour Eight", "short":"SHE", "city":"Sydney", "profile":"traditional"},
-	{"name":"Toronto Break Club", "short":"TBC", "city":"Toronto", "profile":"veterans"},
-	{"name":"New York Skyline Cue", "short":"NYC", "city":"Nova York", "profile":"stars"},
-	{"name":"Los Angeles Neon Felt", "short":"LAN", "city":"Los Angeles", "profile":"modern"},
-	{"name":"Cape Town Protea", "short":"CTP", "city":"Cidade do Cabo", "profile":"emerging"},
-	{"name":"Cairo Nile Masters", "short":"CNM", "city":"Cairo", "profile":"historical"},
-	{"name":"Mumbai Monsoon Break", "short":"MMB", "city":"Mumbai", "profile":"youth"},
+const DIVISION_NAMES: Array[String] = [
+	"Circuito Regional", "Circuito Estadual", "Circuito Nacional",
+	"Circuito Continental", "Circuito Mundial", "Elite Mundial",
 ]
+
+const DIVISION_REWARDS: Array[Dictionary] = [
+	{"completion_coins":200, "promotion_coins":350, "champion_coins":550, "champion_cosmetic":"cloth_green", "cosmetic_label":"Tecido Verde Clássico", "tournament_circuit":"Circuito Aberto"},
+	{"completion_coins":300, "promotion_coins":500, "champion_coins":750, "champion_cosmetic":"cloth_blue", "cosmetic_label":"Tecido Azul Profissional", "tournament_circuit":"Circuito Estadual"},
+	{"completion_coins":450, "promotion_coins":700, "champion_coins":1000, "champion_cosmetic":"table_modern", "cosmetic_label":"Mesa Moderna", "tournament_circuit":"Circuito Nacional"},
+	{"completion_coins":600, "promotion_coins":950, "champion_coins":1400, "champion_cosmetic":"trajectory_gold", "cosmetic_label":"Contorno Dourado", "tournament_circuit":"Masters Continental"},
+	{"completion_coins":800, "promotion_coins":1250, "champion_coins":1800, "champion_cosmetic":"cloth_purple", "cosmetic_label":"Tecido Roxo Imperial", "tournament_circuit":"Masters Mundial"},
+	{"completion_coins":1100, "promotion_coins":0, "champion_coins":2500, "champion_cosmetic":"table_gold", "cosmetic_label":"Mesa Dourada", "tournament_circuit":"Elite Mundial"},
+]
+
+const PERSONALITY_LABELS := {
+	"strategic":"ESTRATEGISTA", "aggressive":"AGRESSIVO",
+	"defensive":"DEFENSIVO", "unpredictable":"IMPREVISÍVEL",
+}
+
+const PERSONALITY_SUMMARIES := {
+	"strategic":"Planeja sequências e equilibra ataque com segurança.",
+	"aggressive":"Aceita riscos maiores e procura encerrar frames cedo.",
+	"defensive":"Protege posições e força erros antes de atacar.",
+	"unpredictable":"Alterna ritmo, efeitos e escolhas de risco.",
+}
 
 const FIRST_NAMES: Array[String] = [
 	"Lucas", "Mateo", "Gabriel", "Rafael", "Caio", "Miguel", "Bruno", "Enzo", "Davi", "Tomás",
@@ -172,3 +72,50 @@ static func match_rules(best_of: int, importance: float = 1.0, label: String = "
 		"frames_to_win":floori(float(normalized_best_of) / 2.0) + 1, "importance":importance,
 		"win_points":LEAGUE_WIN_POINTS, "loss_points":LEAGUE_LOSS_POINTS,
 	}
+
+static func division_reward(tier: int) -> Dictionary:
+	return DIVISION_REWARDS[clampi(tier, 0, DIVISION_REWARDS.size() - 1)].duplicate(true)
+
+static func tournament_circuit(tier: int) -> String:
+	return String(division_reward(tier).get("tournament_circuit", "Circuito Aberto"))
+
+static func season_rewards(tier: int, outcome: Dictionary, season_number: int) -> Array[Dictionary]:
+	var definition: Dictionary = division_reward(tier)
+	var prefix := "league_s%03d" % maxi(1, season_number)
+	var rewards: Array[Dictionary] = [{
+		"id":"%s_completion" % prefix, "type":"coins",
+		"amount":int(definition.get("completion_coins", 0)), "label":"Temporada concluída",
+	}]
+	if bool(outcome.get("promoted", false)):
+		rewards.append({
+			"id":"%s_promotion" % prefix, "type":"coins",
+			"amount":int(definition.get("promotion_coins", 0)), "label":"Bônus de promoção",
+		})
+	if bool(outcome.get("champion", false)):
+		rewards.append({
+			"id":"%s_champion" % prefix, "type":"coins",
+			"amount":int(definition.get("champion_coins", 0)), "label":"Bônus de campeão",
+		})
+		rewards.append({
+			"id":"%s_cosmetic" % prefix, "type":"cosmetic",
+			"item_id":String(definition.get("champion_cosmetic", "")),
+			"label":String(definition.get("cosmetic_label", "Recompensa visual")),
+		})
+	return rewards
+
+static func personality_label(personality: Variant) -> String:
+	return String(PERSONALITY_LABELS.get(String(personality), "ESTRATEGISTA"))
+
+static func personality_summary(personality: Variant) -> String:
+	return String(PERSONALITY_SUMMARIES.get(String(personality), PERSONALITY_SUMMARIES.strategic))
+
+static func zone_legend(tier: int, competitor_count: int = PLAYERS_PER_DIVISION) -> String:
+	var parts: Array[String] = []
+	if tier < DIVISION_COUNT - 1:
+		parts.append("1–%d promoção direta" % DIRECT_PROMOTION_COUNT)
+		parts.append("%d–%d playoffs" % [PLAYOFF_FIRST_POSITION, PLAYOFF_LAST_POSITION])
+	else:
+		parts.append("1º lugar campeão da Elite")
+	if tier > 0:
+		parts.append("%d–%d rebaixamento" % [competitor_count - RELEGATION_COUNT + 1, competitor_count])
+	return "  •  ".join(parts)
