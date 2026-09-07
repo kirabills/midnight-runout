@@ -116,7 +116,13 @@ var _modal_layout_revision: int = 0
 var status_label: Label
 var turn_label: Label
 var group_label: Label
-var turn_clock_label: Label
+var _player_turn_ring: Control
+var _rival_turn_ring: Control
+var _match_clock_seconds: int = -1
+var _match_clock_limit: int = 20
+var _match_clock_player: int = -1
+var _ring_progress: float = 0.0
+var _ring_tween: Tween
 var modal: Control
 var current_mode: StringName = &"quick_match"
 var current_region: Dictionary = GameContent.REGIONS[0]
@@ -1242,7 +1248,11 @@ func _clear_screen() -> void:
 	game = null
 	modal = null
 	pull_label = null
-	turn_clock_label = null
+	_player_turn_ring = null
+	_rival_turn_ring = null
+	if _ring_tween != null and _ring_tween.is_valid():
+		_ring_tween.kill()
+	_ring_tween = null
 	spin_button = null
 	powerup_button = null
 	aim_left_button = null
@@ -4418,6 +4428,24 @@ func show_match() -> void:
 	top.custom_minimum_size.y = 68 if current_mode == &"mode_61" else (52 if compact else 60)
 	top.add_theme_constant_override("separation", 8 if compact else 15)
 	overlay.add_child(top)
+	var player_profile: Dictionary = SaveService.data.get("player_profile", {})
+	var player_avatar_idx: int = int(player_profile.get("avatar", 0))
+	var player_portrait := _portrait(player_avatar_idx, Vector2(52, 52))
+	var circle_shader := ShaderMaterial.new()
+	var shader := Shader.new()
+	shader.code = "shader_type canvas_item;\nvarying vec2 local_pos;\nvoid vertex() {\n\tlocal_pos = VERTEX;\n}\nvoid fragment() {\n\tvec2 center = vec2(26.0, 26.0);\n\tfloat d = length(local_pos - center);\n\tvec4 tex = texture(TEXTURE, UV);\n\ttex.a *= 1.0 - smoothstep(23.0, 24.0, d);\n\tCOLOR = tex;\n}"
+	circle_shader.shader = shader
+	player_portrait.material = circle_shader
+	var player_avatar_container := Control.new()
+	player_avatar_container.custom_minimum_size = Vector2(52, 52)
+	player_avatar_container.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	player_avatar_container.visible = not compact
+	player_avatar_container.add_child(player_portrait)
+	_player_turn_ring = Control.new()
+	_player_turn_ring.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_player_turn_ring.draw.connect(_draw_avatar_ring.bind(_player_turn_ring, true))
+	player_avatar_container.add_child(_player_turn_ring)
+	top.add_child(player_avatar_container)
 	var player_panel := _panel()
 	player_panel.custom_minimum_size.x = 148 if compact else 220
 	top.add_child(player_panel)
@@ -4427,8 +4455,7 @@ func show_match() -> void:
 	var player_box := HBoxContainer.new()
 	player_box.add_theme_constant_override("separation", 10)
 	player_stack.add_child(player_box)
-	turn_label = _label(String(CareerManager.state.get("player_name", tr(&"player_you"))) if career_match_active else tr(&"player_you"), 20, COLOR_CYAN)
-	turn_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	turn_label = _label(tr(&"player_you"), 20, COLOR_CYAN)
 	player_box.add_child(turn_label)
 	group_label = _label(tr(&"group_open"), 16, COLOR_MUTED)
 	group_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -4444,19 +4471,32 @@ func show_match() -> void:
 	level_hud_bar = _xp_progress_bar(int(hud_progression.get("current_xp", 0)), int(hud_progression.get("xp_required", 0)), 6)
 	level_row.add_child(level_hud_bar)
 	var rival_portrait := _portrait(int(current_npc.portrait), Vector2(52, 52))
-	rival_portrait.visible = not compact
-	top.add_child(rival_portrait)
+	var shader2 := Shader.new()
+	shader2.code = "shader_type canvas_item;\nvarying vec2 local_pos;\nvoid vertex() {\n\tlocal_pos = VERTEX;\n}\nvoid fragment() {\n\tvec2 center = vec2(26.0, 26.0);\n\tfloat d = length(local_pos - center);\n\tvec4 tex = texture(TEXTURE, UV);\n\ttex.a *= 1.0 - smoothstep(23.0, 24.0, d);\n\tCOLOR = tex;\n}"
+	var circle_shader2 := ShaderMaterial.new()
+	circle_shader2.shader = shader2
+	rival_portrait.material = circle_shader2
+	var rival_avatar_container := Control.new()
+	rival_avatar_container.custom_minimum_size = Vector2(52, 52)
+	rival_avatar_container.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	rival_avatar_container.visible = not compact
+	rival_avatar_container.add_child(rival_portrait)
+	_rival_turn_ring = Control.new()
+	_rival_turn_ring.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_rival_turn_ring.draw.connect(_draw_avatar_ring.bind(_rival_turn_ring, false))
+	rival_avatar_container.add_child(_rival_turn_ring)
 	var rival_info := VBoxContainer.new()
 	rival_info.custom_minimum_size.x = 118 if compact else 170
-	top.add_child(rival_info)
 	var opponent_name := ("CONVIDADO" if MultiplayerManager.is_host else "ANFITRIÃO") if current_mode == &"lan_versus" else String(current_npc.name)
 	var opponent_name_label := _label(opponent_name, 17, COLOR_GOLD)
 	opponent_name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	opponent_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	rival_info.add_child(opponent_name_label)
 	var active_difficulty_label := _match_difficulty_label(game.ai_difficulty).to_upper()
 	var opponent_subtitle := "LIGA • PARTIDA OFICIAL" if career_match_active else ("TORNEIO • %s • IA %s" % [TournamentManager.stage_label(String(TournamentManager.state.get("current_stage", "groups"))), active_difficulty_label] if tournament_match_active else ("MULTIJOGADOR ONLINE" if current_mode == &"lan_versus" else (("%s • %s • IA %s" % [String(current_npc.match_context), String(current_npc.mode_label).to_upper(), active_difficulty_label]) if story_match_active else (("%s • IA %s" % [_current_mode_name(), active_difficulty_label]) if _is_special_mode() else (("PARTIDA RÁPIDA • IA %s" % active_difficulty_label) if _selected_difficulty_active else String(current_region.difficulty_label))))))
 	var opponent_subtitle_label := _label(opponent_subtitle, 12, COLOR_MUTED)
 	opponent_subtitle_label.visible = not compact
+	opponent_subtitle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	rival_info.add_child(opponent_subtitle_label)
 	var match_center := VBoxContainer.new()
 	match_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4466,6 +4506,8 @@ func show_match() -> void:
 		overlay.add_child(match_center)
 	else:
 		top.add_child(match_center)
+	top.add_child(rival_info)
+	top.add_child(rival_avatar_container)
 	status_label = _label(tr(&"status_your_turn"), 18, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	status_label.autowrap_mode = TextServer.AUTOWRAP_OFF if controls_on_side else TextServer.AUTOWRAP_WORD_SMART
 	status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -4483,15 +4525,6 @@ func show_match() -> void:
 		mode_61_hud = Mode61HUD.new()
 		mode_61_hud.configure("JOGADOR", opponent_name.to_upper(), game.point_rules.target_score)
 		match_center.add_child(mode_61_hud)
-	turn_clock_label = _label("TACADA —", 16, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
-	turn_clock_label.name = "TurnClockLabel"
-	turn_clock_label.custom_minimum_size = Vector2(104 if compact else 122, 66)
-	turn_clock_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	turn_clock_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	turn_clock_label.visible = current_mode not in [&"practice", &"challenge", &"lan_versus"]
-	turn_clock_label.tooltip_text = "Cada tacada recebe de 20 a 30 segundos. Ao zerar, a vez passa."
-	turn_clock_label.accessibility_name = "Tempo restante da tacada"
-	top.add_child(turn_clock_label)
 	var clock_snapshot := game.get_turn_clock_snapshot()
 	_on_turn_clock_changed(int(clock_snapshot.seconds), int(clock_snapshot.limit), int(clock_snapshot.player))
 	var pause_button := _button("Ⅱ", show_pause, false, 68)
@@ -4746,16 +4779,52 @@ func _on_turn_changed(player: int, group_key: StringName) -> void:
 	_sync_match_input_state.call_deferred()
 
 func _on_turn_clock_changed(seconds_remaining: int, time_limit: int, player: int) -> void:
-	if turn_clock_label == null or not is_instance_valid(turn_clock_label):
-		return
+	_match_clock_seconds = seconds_remaining
+	_match_clock_limit = time_limit
+	if _match_clock_player != player:
+		_match_clock_player = player
+		_ring_progress = float(seconds_remaining) / float(time_limit) if time_limit > 0 else 0.0
+		if _ring_tween != null and _ring_tween.is_valid():
+			_ring_tween.kill()
 	if seconds_remaining < 0:
-		turn_clock_label.text = "TACADA —"
-		turn_clock_label.modulate = COLOR_MUTED
-		return
-	turn_clock_label.text = "TACADA %02ds" % seconds_remaining
-	turn_clock_label.modulate = Color("#ff6f76") if seconds_remaining <= 5 else (COLOR_GOLD if seconds_remaining <= 10 else COLOR_CYAN)
+		_ring_progress = 0.0
+		if _ring_tween != null and _ring_tween.is_valid():
+			_ring_tween.kill()
+	else:
+		if _ring_tween != null and _ring_tween.is_valid():
+			_ring_tween.kill()
+		_ring_tween = create_tween()
+		var target_progress := float(seconds_remaining - 1) / float(time_limit) if seconds_remaining > 0 and time_limit > 0 else 0.0
+		_ring_tween.tween_method(_update_ring_progress, float(seconds_remaining) / float(time_limit) if time_limit > 0 else 0.0, target_progress, 1.0)
 	var owner_name := "sua tacada" if player == 0 else "tacada de %s" % String(current_npc.name)
-	turn_clock_label.tooltip_text = "%s • limite sorteado: %d segundos" % [owner_name, time_limit]
+	if _player_turn_ring != null and is_instance_valid(_player_turn_ring):
+		_player_turn_ring.tooltip_text = "%s • limite: %d s" % [owner_name, time_limit] if player == 0 else ""
+	if _rival_turn_ring != null and is_instance_valid(_rival_turn_ring):
+		_rival_turn_ring.tooltip_text = "%s • limite: %d s" % [owner_name, time_limit] if player != 0 else ""
+
+func _update_ring_progress(val: float) -> void:
+	_ring_progress = val
+	if _player_turn_ring != null and is_instance_valid(_player_turn_ring):
+		_player_turn_ring.queue_redraw()
+	if _rival_turn_ring != null and is_instance_valid(_rival_turn_ring):
+		_rival_turn_ring.queue_redraw()
+
+func _draw_avatar_ring(ring: Control, is_player_ring: bool) -> void:
+	if current_mode in [&"practice", &"challenge", &"lan_versus"]:
+		return
+	if _match_clock_seconds < 0:
+		return
+	if is_player_ring and _match_clock_player != 0:
+		return
+	if not is_player_ring and _match_clock_player == 0:
+		return
+	var center := ring.size / 2.0
+	var radius := minf(ring.size.x, ring.size.y) / 2.0 - 1.0
+	ring.draw_arc(center, radius, 0, TAU, 32, Color(0, 0, 0, 0.4), 3.0, true)
+	if _ring_progress > 0.0:
+		var end_angle := -PI/2.0 + (TAU * _ring_progress)
+		var color := Color("#ff6f76") if _match_clock_seconds <= 5 else (COLOR_GOLD if _match_clock_seconds <= 10 else COLOR_CYAN)
+		ring.draw_arc(center, radius, -PI/2.0, end_angle, 32, color, 3.0, true)
 
 func _on_group_assigned(player: int, group_key: StringName) -> void:
 	var local_index: int = game.local_player if current_mode == &"lan_versus" and game != null else 0

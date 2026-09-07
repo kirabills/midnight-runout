@@ -188,14 +188,14 @@ func _run() -> void:
 	var match_game: PoolSimulation = app.get("game")
 	var left_arrow: Button = app.get("aim_left_button")
 	var right_arrow: Button = app.get("aim_right_button")
-	var turn_clock: Label = app.get("turn_clock_label")
+	var player_ring: Control = app.get("_player_turn_ring")
+	var rival_ring: Control = app.get("_rival_turn_ring")
 	_expect(match_game != null and left_arrow != null and right_arrow != null, "A real match must create both aim arrows")
-	_expect(turn_clock != null and turn_clock.visible, "A competitive match must show its shot clock in the top HUD")
-	if match_game != null and turn_clock != null:
+	_expect(player_ring != null and rival_ring != null, "A competitive match must show its shot clock rings on the avatars")
+	if match_game != null and player_ring != null:
 		match_game.turn_clock_changed.emit(5, 24, 0)
 		await process_frame
-		_expect(turn_clock.text == "TACADA 05s", "The shot clock HUD must show whole remaining seconds")
-		_expect(turn_clock.modulate == Color("#ff6f76"), "The final five seconds must use the urgent HUD color")
+		_expect(app.get("_match_clock_seconds") == 5, "The shot clock HUD must sync remaining seconds")
 		match_game._lag_active = false
 		match_game._opening_draw_visible = false
 		match_game._shot_active = false
@@ -203,7 +203,7 @@ func _run() -> void:
 		match_game._start_turn_clock(0, 20)
 		match_game._process_turn_clock(20.1)
 		_expect(match_game.rules.current_player == 1 and match_game.controls_locked, "A real match timeout must immediately pass control from the player to the rival")
-		_expect(turn_clock.text == "TACADA 00s", "The HUD must visibly reach zero when a shot expires")
+		_expect(app.get("_match_clock_seconds") == 0, "The HUD must visibly reach zero when a shot expires")
 		match_game._ai_analysis_token += 1
 	if match_game != null and left_arrow != null and right_arrow != null:
 		app.call(&"_close_modal")
