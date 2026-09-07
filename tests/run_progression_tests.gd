@@ -42,8 +42,11 @@ func _run() -> void:
 	_finish()
 
 func _test_curve() -> void:
-	_expect(PlayerProgressionConfig.xp_for_next_level(1) == 100, "O nível 1 deve começar com uma meta rápida de 100 XP")
-	_expect(PlayerProgressionConfig.xp_for_next_level(2) == 130, "A curva configurável perdeu o crescimento inicial")
+	_expect(PlayerProgressionConfig.MAX_LEVEL == 200, "A progressão deve alcançar o nível 200")
+	_expect(PlayerProgressionConfig.xp_for_next_level(1) == 150, "O nível 1 deve começar com a nova meta de 150 XP")
+	_expect(PlayerProgressionConfig.xp_for_next_level(2) == 194, "A curva configurável perdeu o crescimento inicial")
+	_expect(PlayerProgressionConfig.xp_for_next_level(50) == 4507, "A curva intermediária ficou abaixo do balanceamento esperado")
+	_expect(PlayerProgressionConfig.xp_for_next_level(199) == 26188, "A curva final ficou abaixo do balanceamento esperado")
 	var previous := 0
 	for level in range(1, PlayerProgressionConfig.MAX_LEVEL):
 		var required := PlayerProgressionConfig.xp_for_next_level(level)
@@ -68,8 +71,19 @@ func _test_legacy_migration(save_service: Node) -> void:
 	var migrated: Dictionary = save_service._migrate({"version":12, "settings":{}, "xp":240, "coins":725})
 	var progression: Dictionary = migrated.get("progression", {})
 	_expect(int(migrated.get("version", 0)) == SaveService.CURRENT_VERSION, "A versão do save não avançou")
-	_expect(int(progression.get("level", 0)) == 3 and int(progression.get("current_xp", -1)) == 10, "O XP legado não migrou para nível e excedente corretos")
+	_expect(int(progression.get("level", 0)) == 2 and int(progression.get("current_xp", -1)) == 90, "O XP legado não migrou para a nova curva corretamente")
 	_expect(int(migrated.get("coins", 0)) == 725, "A migração alterou a carteira existente")
+	var previous_curve_state: Dictionary = {
+		"version":1,
+		"level":50,
+		"current_xp":1354,
+		"total_xp":69257,
+		"overflow_xp":0,
+	}
+	var converted: Dictionary = PlayerProgressionConfig.normalize(previous_curve_state)
+	_expect(int(converted.get("version", 0)) == PlayerProgressionConfig.STATE_VERSION, "A versão interna da progressão não foi atualizada")
+	_expect(int(converted.get("level", 0)) == 50, "A troca de curva rebaixou o nível já conquistado")
+	_expect(absf(float(converted.get("current_xp", 0)) / float(PlayerProgressionConfig.xp_for_next_level(50)) - 0.5) < 0.01, "A troca de curva não preservou o progresso dentro do nível")
 
 func _test_profile_migration(save_service: Node) -> void:
 	var migrated: Dictionary = save_service._migrate({"version":13, "settings":{}, "career":{"player_name":"Alex"}})
@@ -80,10 +94,11 @@ func _test_profile_migration(save_service: Node) -> void:
 	_expect(String(safe_profile.get("name", "")) == "Jogador" and int(safe_profile.get("avatar", -1)) == SaveService.PLAYER_AVATAR_COUNT - 1, "O perfil inválido não foi normalizado com segurança")
 
 func _test_single_level_and_excess(progression_manager: Node) -> void:
-	progression_manager.reset_for_tests(95)
+	progression_manager.reset_for_tests(145)
 	var result: Dictionary = progression_manager.award_activity("quick_match", _context(true, 1), "test:single-level", false)
 	_expect(Array(result.get("levels_gained", [])).size() == 1 and int(result.get("new_level", 0)) == 2, "Um ganho comum não detectou o level up único")
-	_expect(int(result.get("new_current_xp", -1)) == 98, "O XP excedente do level up único não foi preservado")
+	_expect(int(result.get("xp_awarded", 0)) == 62, "Uma vitória rápida comum deve conceder apenas 62 XP")
+	_expect(int(result.get("new_current_xp", -1)) == 57, "O XP excedente do level up único não foi preservado")
 
 func _test_awards_and_anti_exploit(progression_manager: Node, cosmetic_manager: Node, save_service: Node) -> void:
 	progression_manager.reset_for_tests()

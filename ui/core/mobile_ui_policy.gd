@@ -1,9 +1,10 @@
 class_name MobileUIPolicy
 extends RefCounted
 
-const MINIMUM_TOUCH_TARGET := 48.0
+const MINIMUM_TOUCH_TARGET := 52.0
 const COMPACT_WIDTH := 1100.0
 const COMPACT_HEIGHT := 680.0
+const VISUAL_SCALE := 1.06
 
 static func is_compact(viewport_size: Vector2) -> bool:
 	return viewport_size.x < COMPACT_WIDTH or viewport_size.y < COMPACT_HEIGHT
@@ -24,7 +25,7 @@ static func display_safe_margins(viewport_size: Vector2, window_size: Vector2, s
 
 static func font_size(base_size: int, settings: Dictionary) -> int:
 	var scale := clampf(float(settings.get("text_scale", 1.0)), 0.9, 1.2)
-	return maxi(10, roundi(float(base_size) * scale))
+	return maxi(10, roundi(float(base_size) * scale * VISUAL_SCALE))
 
 static func text_color(requested: Color, muted_color: Color, settings: Dictionary) -> Color:
 	if bool(settings.get("high_contrast", false)) and requested.is_equal_approx(muted_color):

@@ -111,12 +111,12 @@ func _currency_chip() -> PanelContainer:
 func _panel() -> PanelContainer:
 	return UI_FACTORY.panel(COLOR_PANEL, bool(SaveService.data.settings.get("high_contrast", false)))
 
-func _label(text_value: String, base_size: int, color: Color, alignment: HorizontalAlignment) -> Label:
+func _label(text_value: String, base_size: int, color: Color, text_alignment: HorizontalAlignment) -> Label:
 	return UI_FACTORY.label(
 		text_value,
 		UI_POLICY.font_size(base_size, SaveService.data.settings),
 		UI_POLICY.text_color(color, COLOR_MUTED, SaveService.data.settings),
-		alignment
+		text_alignment
 	)
 
 func _button(text_value: String, action: Callable, primary: bool, minimum_width: float) -> Button:

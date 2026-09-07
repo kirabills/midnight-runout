@@ -16,8 +16,8 @@ func _ready() -> void:
 	if persistence_enabled and (original != state or not migration_rewards.is_empty()):
 		SaveService.save_now()
 
-func reset_for_tests(total_xp: int = 0) -> void:
-	state = PlayerProgressionConfig.state_from_total_xp(total_xp)
+func reset_for_tests(initial_total_xp: int = 0) -> void:
+	state = PlayerProgressionConfig.state_from_total_xp(initial_total_xp)
 	SaveService.data["progression"] = state
 	SaveService.data["xp"] = int(state.total_xp)
 
@@ -82,6 +82,31 @@ func award_activity(activity_id: String, context: Dictionary, event_id: String, 
 	result["activity_id"] = activity_id
 	result["source"] = String(definition.get("label", activity_id))
 	result["bonuses"] = bonuses
+	result["event_id"] = event_id
+	_record_history(result)
+	_sync_save_data()
+	if persist and persistence_enabled:
+		SaveService.save_now()
+	xp_awarded.emit(result.duplicate(true))
+	progression_changed.emit(snapshot())
+	return result
+
+func award_bonus_xp(source: String, amount: int, event_id: String, persist: bool = true) -> Dictionary:
+	if event_id.is_empty():
+		return {"ok":false, "reason":"missing_event_id", "xp_awarded":0}
+	var processed_events: Array = state.get("processed_events", [])
+	if processed_events.has(event_id):
+		return {"ok":false, "reason":"duplicate_event", "xp_awarded":0}
+	var safe_amount: int = clampi(amount, 1, PlayerProgressionConfig.MAX_XP_PER_EVENT)
+	processed_events.append(event_id)
+	if processed_events.size() > PlayerProgressionConfig.PROCESSED_EVENT_LIMIT:
+		processed_events.pop_front()
+	state["processed_events"] = processed_events
+	var result: Dictionary = _add_xp(safe_amount)
+	result["ok"] = true
+	result["activity_id"] = "challenge_mode"
+	result["source"] = source.left(48) if not source.is_empty() else "Desafio infinito"
+	result["bonuses"] = []
 	result["event_id"] = event_id
 	_record_history(result)
 	_sync_save_data()

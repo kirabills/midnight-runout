@@ -356,7 +356,7 @@ static func _create_rounds(ids_value: Array[String], division_id: String) -> Arr
 	var first_half: Array[Dictionary] = []
 	for round_index in range(rotation.size() - 1):
 		var matches: Array[Dictionary] = []
-		for pair_index in range(rotation.size() / 2):
+		for pair_index in range(floori(float(rotation.size()) / 2.0)):
 			var player_a_id: String = rotation[pair_index]
 			var player_b_id: String = rotation[rotation.size() - 1 - pair_index]
 			if round_index % 2 == 1:

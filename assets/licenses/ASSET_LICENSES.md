@@ -14,6 +14,16 @@
 
 Os visuais restantes são procedurais e definidos no código. As gravações externas abaixo foram selecionadas com licença comercial compatível.
 
+## Lucide interface icons
+
+- Autor: Lucide Icons and Contributors.
+- Origem: [Lucide](https://lucide.dev/) e [repositório oficial](https://github.com/lucide-icons/lucide).
+- Data de acesso: 2026-09-06.
+- Arquivos: `assets/ui/icons/*.svg`.
+- Uso: navegação, menus, ações e controles de partida.
+- Licença: ISC; alguns ícones derivados do Feather mantêm MIT, conforme a cópia integral em `assets/ui/icons/LUCIDE_LICENSE.txt`.
+- Alteração: `stroke="currentColor"` foi substituído por `stroke="#ffffff"` para permitir modulação consistente na Godot.
+
 ## Real pool audio
 
 - `assets/audio/ball_collision_real.mp3` — “billiard ball clack”, Za-Games, [Freesound 539854](https://freesound.org/people/Za-Games/sounds/539854/), CC0 1.0.
@@ -25,6 +35,21 @@ Os visuais restantes são procedurais e definidos no código. As gravações ext
 - `assets/audio/ball_pocket_cc0_routenote.mp3` — “Pool Ball Rolling in Pool Table”, Synchedin SFX, [RouteNote Licensing](https://licensing.routenote.com/sound-effect/pool-ball-rolling-in-pool-table), CC0. Usado ao encaçapar.
 
 Os MP3 são previews oficiais integrais das gravações. As atribuições de KVV Audio e jtroan devem acompanhar a distribuição.
+
+## Background music
+
+- `assets/audio/jazzy_blues_lushogames_cc0.mp3` — “Jazzy blues”, LushoGames, [OpenGameArt](https://opengameart.org/content/jazzy-blues), CC0 1.0 / domínio público. Gravada em 2009 e publicada em 2 de março de 2013. Arquivo original `blues_0.mp3`; SHA-256 `9E410244BA3BF767B57A97564A3886FADA87661EC51346329F0C2B3435FE9858`. Uso: parte da música ambiente aleatória nos menus e partidas, com volume inicial de 35% e controle para desligar.
+- `assets/audio/jazz_pop_prosensory_cc0.mp3` — “Jazz / Pop”, Alex McCulloch / Pro Sensory, [OpenGameArt](https://opengameart.org/content/jazz-pop), CC0 1.0; SHA-256 `3F6510E51C5DDEFFFDB11C89FA418B6E979B373B936BECCED44DA5ED63CA20C4`.
+- `assets/audio/empty_stretch_zane_little_cc0.mp3` — “Empty Stretch”, Zane Little Music, [OpenGameArt](https://opengameart.org/content/empty-stretch), CC0 1.0; SHA-256 `EC9A3B660A412CC6A8AEC43031F26B633320DE95217769B0261093036B441238`.
+- `assets/audio/bossa_nova_joth_cc0.mp3` — “Bossa Nova”, Joth, [OpenGameArt](https://opengameart.org/content/bossa-nova), CC0 1.0; SHA-256 `0EE835FD279AC5FA15F9346744CBAFC2BA800C1C0671B78CA9ABE2B4353402F7`.
+- `assets/audio/catchy_swing_doge_cc0.mp3` — “Catchy Swing”, Doge, [OpenGameArt](https://opengameart.org/content/catchy-swing), CC0 1.0; SHA-256 `EAD05DA23BAE002F3FF6751C1D19B35DC5F1986BE558E044F49B1323A7390731`.
+- `assets/audio/chromatic_jazz_prosensory_cc0.mp3` — “Electronic Jazz (Chromatic)”, Alex McCulloch / Pro Sensory, [OpenGameArt](https://opengameart.org/content/electronic-jazz-chromatic), CC0 1.0; SHA-256 `2D38F01370FFF4884D62CB42F6B5B4E50469557C4556D1CA30AA42474F4B7F5E`.
+- `assets/audio/wild_jazz_prosensory_cc0.mp3` — “Wild Jazz”, Alex McCulloch / Pro Sensory, [OpenGameArt](https://opengameart.org/content/wild-jazz), CC0 1.0; SHA-256 `67E1BA88D5314D6A492E9C967521187E4DEB5A6E2004CE320CA2E19152AA182A`.
+- `assets/audio/jazz_snippet_prosensory_cc0.mp3` — “Jazz Snippet”, Alex McCulloch / Pro Sensory, [OpenGameArt](https://opengameart.org/content/jazz-snippet), CC0 1.0; SHA-256 `55C9D680DFF0BA3F715E27CFE9442D4F10344F27BBB04F06051067D7FCF4CA5D`.
+- `assets/audio/moil_ruskerdax_cc0.mp3` — “Moil”, Ruskerdax, [OpenGameArt](https://opengameart.org/content/moil), CC0 1.0; SHA-256 `D496EDAFBCA02A2A84AE1150E11B2E4D46B8A15E2EE081A676D1AE3CE996DC25`.
+- `assets/audio/the_chime_prosensory_cc0.mp3` — “The Chime”, Alex McCulloch / Pro Sensory, [OpenGameArt](https://opengameart.org/content/the-chime), CC0 1.0; SHA-256 `909C8BAFF85EA59828E91849316291A2A83FEF7BFF2B222A5E753C5F9541BDE9`.
+
+As dez músicas são instrumentais, CC0 e compatíveis com uso comercial. A playlist embaralha todas as faixas antes de repetir e mantém somente uma música carregada durante a reprodução. Os nomes dos autores permanecem nos créditos do jogo por reconhecimento, mesmo quando a licença não exige atribuição.
 
 ## NPC portrait sheet
 

@@ -218,9 +218,14 @@ static func npcs() -> Array[Dictionary]:
 		var profile := StoryContent.profile(index)
 		var match_mode: StringName = StoryContent.mode_for(district_index, slot)
 		var challenge: String = StoryContent.challenge(index)
+		# Cada rival usa um taco estável e exclusivo. A distribuição acompanha os
+		# distritos, sem depender do taco que o jogador equipou.
+		var rival_cue_index := district_index * 10 + slot + 5
+		var rival_cue_id := "cue_%02d" % rival_cue_index
 		_npc_cache.append({
 			"id":"n%02d" % index, "name":npc_name, "portrait":index,
 			"region_id":region_data.id, "personality":personality,
+			"cue_id":rival_cue_id,
 			"role":profile.role, "presentation":profile.presentation, "relations":profile.relations,
 			"clue_id":profile.clue_id, "secret_level":profile.secret_level,
 			"match_context":profile.match_context, "match_objective":profile.match_objective,

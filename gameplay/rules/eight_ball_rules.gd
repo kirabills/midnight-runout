@@ -9,6 +9,8 @@ const TARGET_FINAL: StringName = &"FINAL_BALL"
 const TARGET_NOT_AVAILABLE: StringName = &"NOT_AVAILABLE"
 const TARGET_SPECIAL: StringName = &"SPECIAL_STATE"
 
+var reference_break_rules := false
+
 var groups: Array[int] = [Group.OPEN, Group.OPEN]
 var current_player: int = 0
 var winner: int = -1
@@ -75,6 +77,9 @@ func evaluate_shot(first_hit: int, pocketed: Array[int], cue_scratch: bool, ball
 			pocketed_object = true
 			break
 	if is_break:
+		if reference_break_rules and (pocketed.has(8) or first_hit < 0 or (not pocketed_object and break_rail_count < 4)):
+			current_player = 1 - current_player
+			return {"legal":false, "continue_turn":false, "foul":not pocketed.has(8) or cue_scratch, "reason":&"illegal_break", "winner":-1, "spot_eight":false, "rerack":true}
 		if not pocketed_object and break_rail_count < 4:
 			legal = false
 			reason = &"illegal_break"

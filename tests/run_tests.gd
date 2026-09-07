@@ -42,6 +42,7 @@ func _init() -> void:
 	_test_story_save_slots()
 	_test_simulation_settles()
 	_test_content_progression()
+	_test_rival_cue_identity()
 	_test_economy_balance()
 	_test_cue_attribute_physics()
 	_test_touch_cue_shot()
@@ -66,8 +67,9 @@ func _init() -> void:
 	_test_tournament_creation_and_groups()
 	_test_tournament_knockout_outcomes()
 	_test_tournament_persistence_and_reset()
+	_test_challenge_generation_contract()
 	if failures.is_empty():
-		print("Midnight Runout tests: PASS (34 suites)")
+		print("Midnight Runout tests: PASS (36 suites)")
 		quit(0)
 	else:
 		for failure in failures:
@@ -77,6 +79,17 @@ func _init() -> void:
 func _expect(condition: bool, message: String) -> void:
 	if not condition:
 		failures.append(message)
+
+func _test_challenge_generation_contract() -> void:
+	var signatures: Dictionary = {}
+	for index in range(100):
+		var challenge: Dictionary = ProceduralChallengeGenerator.generate(81000 + index, 1 + floori(float(index) / 12.0), posmod(index, 7), "boss" if posmod(index, 7) == 6 else "challenge")
+		var validation: Dictionary = ChallengeValidator.validate(challenge)
+		_expect(bool(validation.get("valid", false)), "Procedural challenge generation must never expose an invalid layout")
+		signatures[String(challenge.get("signature", ""))] = true
+	_expect(signatures.size() >= 20, "Procedural challenge generation must provide meaningful variety")
+	var map_data: Dictionary = ChallengeMapGenerator.generate(81777, 4)
+	_expect(bool(ChallengeMapGenerator.validate(map_data).valid), "The challenge sector map must have valid nodes and edges")
 
 func _new_tournament_manager() -> Variant:
 	var tournament_script: Script = load("res://autoload/tournament_manager.gd")
@@ -303,7 +316,7 @@ func _test_opening_draw_and_free_ball() -> void:
 	missed_player_break.balls[0].position = Vector2(400, 180)
 	missed_player_break._finish_shot()
 	_expect(missed_player_break.rules.current_player == 1 and missed_player_break._ai_has_ball_in_hand, "Missing every ball on the first shot must pass the turn and hand opening placement to the AI")
-	_expect(missed_player_break._rack_shot_number == 1 and not bool(missed_player_break._ai_context().is_break), "A no-contact opening foul must count as the first shot and never repeat break logic")
+	_expect(missed_player_break._rack_shot_number == 0 and bool(missed_player_break._ai_context().is_break), "An offline no-contact opening must rerack and give the opponent a new break")
 	_expect(missed_player_break._opening_placement_active and missed_player_break.balls[0].position.distance_to(Vector2(230, 250)) < 0.01, "A no-contact opening foul must return the cue ball to its initial point and preserve kitchen placement")
 	var inherited_opening_position := missed_player_break.ai.choose_ball_in_hand_position(missed_player_break.balls, missed_player_break.rules.legal_targets(missed_player_break.balls), PoolSimulation.BALL_RADIUS, missed_player_break._ai_context())
 	_expect(inherited_opening_position.x <= PoolSimulation.HEAD_STRING_X, "The incoming AI must remain restricted to the initial free-placement area after an opening miss")
@@ -318,7 +331,7 @@ func _test_opening_draw_and_free_ball() -> void:
 	missed_rival_break._rail_balls.clear()
 	missed_rival_break._finish_shot()
 	_expect(missed_rival_break.rules.current_player == 0 and missed_rival_break.ball_in_hand and not missed_rival_break.controls_locked, "When the AI misses every ball on the opening shot, the player must receive the same initial ball-in-hand area")
-	_expect(missed_rival_break._opening_placement_active and missed_rival_break._rack_shot_number == 1, "An AI opening miss must restore the cue ball without treating the next player shot as another break")
+	_expect(missed_rival_break._opening_placement_active and missed_rival_break._rack_shot_number == 0, "An offline AI opening miss must rerack and give the player a new break")
 	missed_rival_break.free()
 	var practice := PoolSimulation.new()
 	practice.configure_mode(&"practice")
@@ -764,6 +777,8 @@ func _test_profiles() -> void:
 	var save_script: Script = load("res://autoload/save_service.gd")
 	var fresh_service: Node = save_script.new()
 	_expect(String(fresh_service.defaults().settings.match_difficulty) == "normal", "New saves must persist a default difficulty for quick and special matches")
+	_expect(bool(fresh_service.defaults().settings.music_enabled), "New saves must enable background music by default")
+	_expect(is_equal_approx(float(fresh_service.defaults().settings.music_volume), 0.35), "New saves must use the restrained default music volume")
 	fresh_service.free()
 
 func _test_spherical_ball_physics() -> void:
@@ -955,6 +970,28 @@ func _test_content_progression() -> void:
 	for mode_data in StoryContent.STORY_MODE_WEIGHTS:
 		total_story_weight += float(mode_data.weight)
 	_expect(is_equal_approx(total_story_weight, 100.0), "Story mode probabilities must total exactly 100 percent")
+
+func _test_rival_cue_identity() -> void:
+	var available_cues: Dictionary = {}
+	for cue_data: Dictionary in GameContent.cues():
+		available_cues[String(cue_data.id)] = true
+	var assigned_cues: Dictionary = {}
+	for npc_data: Dictionary in GameContent.npcs():
+		var cue_id := String(npc_data.get("cue_id", ""))
+		_expect(available_cues.has(cue_id), "Every NPC cue must exist in the visual catalog")
+		_expect(not assigned_cues.has(cue_id), "Every NPC must keep a distinct personal cue")
+		assigned_cues[cue_id] = true
+	var simulation := PoolSimulation.new()
+	simulation.configure_content(GameContent.cue("aurora"), GameContent.REGIONS[0])
+	var npc_data := GameContent.npc("n00")
+	var npc_cue := GameContent.cue(String(npc_data.cue_id))
+	simulation.configure_rival(String(npc_data.name), &"beginner", npc_data.personality, npc_cue)
+	var rival_cue_id := simulation.rival_cue_content_id
+	var rival_design := simulation.rival_cue_design_index
+	simulation.configure_content(GameContent.cue("cue_64"), GameContent.REGIONS[0])
+	_expect(simulation.rival_cue_content_id == rival_cue_id and simulation.rival_cue_design_index == rival_design, "Changing player equipment must not mirror onto the NPC")
+	_expect(simulation.cue_content_id == "cue_64", "Player equipment must remain independent from the NPC cue")
+	simulation.free()
 
 func _test_economy_balance() -> void:
 	_expect(EconomyBalance.STARTING_COINS == 100, "A new player should start well below every premium item")
@@ -1407,6 +1444,21 @@ func _test_edge_cue_and_ball_drawer() -> void:
 	_expect(float(audio_service.CUE_MAX_DURATION) <= 0.5, "The cue recording should be trimmed to a short impact")
 	_expect(audio_service.has_method(&"stop_cue"), "The long cue recording should stop when table motion ends")
 	_expect(audio_service._pocket_stream.get_length() > 1.0, "The pocket recording should include the ball return roll")
+	_expect(audio_service.music_track_count() == 10, "The background playlist should package ten tracks")
+	var unique_music_paths: Dictionary = {}
+	for music_path: String in audio_service.MUSIC_PATHS:
+		unique_music_paths[music_path] = true
+		_expect(FileAccess.file_exists(music_path), "Every playlist track should exist as an imported project asset")
+		var music_stream := load(music_path) as AudioStreamMP3
+		_expect(music_stream != null and music_stream.get_length() > 0.5, "Every playlist track should decode as audible MP3 audio")
+	_expect(unique_music_paths.size() == audio_service.MUSIC_PATHS.size(), "The playlist should not contain duplicate tracks")
+	audio_service._music_rng.seed = 24680
+	audio_service._refill_music_order()
+	var first_order: Array[int] = audio_service._music_order.duplicate()
+	_expect(first_order.size() == 10, "A shuffle bag should contain every music track")
+	audio_service._music_last_index = first_order[0]
+	audio_service._refill_music_order()
+	_expect(audio_service._music_order[0] != audio_service._music_last_index, "A new shuffle bag should not repeat the previous track immediately")
 	audio_service.free()
 	_expect(PoolSimulation.POCKET_RADIUS < 24.0, "Competition pockets should be narrower than the old arcade mouths")
 	_expect(PoolSimulation.CORNER_POCKET_RADIUS > PoolSimulation.POCKET_RADIUS, "Corner pockets should be slightly more forgiving than the unchanged middle pockets")

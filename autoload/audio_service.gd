@@ -4,12 +4,26 @@ const SAMPLE_RATE := 44100
 const PLAYER_COUNT := 14
 const CUE_MAX_DURATION := 0.50
 const CUE_FADE_DURATION := 0.08
+const MUSIC_DEFAULT_VOLUME := 0.35
+const MUSIC_BASE_VOLUME_DB := -8.0
 
-# Caminhos dos streams — carregados de forma assíncrona no _ready()
+# Efeitos frequentes ficam prontos; a playlist carrega uma faixa por vez.
 const _PATH_CUE     := "res://assets/audio/cue_strike_zoom_h5.mp3"
 const _PATH_BALL    := "res://assets/audio/ball_collision_real.mp3"
 const _PATH_CUSHION := "res://assets/audio/cushion_real.mp3"
 const _PATH_POCKET  := "res://assets/audio/ball_pocket_cc0_routenote.mp3"
+const MUSIC_PATHS := [
+	"res://assets/audio/jazzy_blues_lushogames_cc0.mp3",
+	"res://assets/audio/jazz_pop_prosensory_cc0.mp3",
+	"res://assets/audio/empty_stretch_zane_little_cc0.mp3",
+	"res://assets/audio/bossa_nova_joth_cc0.mp3",
+	"res://assets/audio/catchy_swing_doge_cc0.mp3",
+	"res://assets/audio/chromatic_jazz_prosensory_cc0.mp3",
+	"res://assets/audio/wild_jazz_prosensory_cc0.mp3",
+	"res://assets/audio/jazz_snippet_prosensory_cc0.mp3",
+	"res://assets/audio/moil_ruskerdax_cc0.mp3",
+	"res://assets/audio/the_chime_prosensory_cc0.mp3",
+]
 
 var _players: Array[AudioStreamPlayer] = []
 var _cursor: int = 0
@@ -17,17 +31,33 @@ var _cue_stream: AudioStream = preload(_PATH_CUE)
 var _ball_stream: AudioStream = preload(_PATH_BALL)
 var _cushion_stream: AudioStream = preload(_PATH_CUSHION)
 var _pocket_stream: AudioStream = preload(_PATH_POCKET)
+var _music_stream: AudioStream
 var _foul_stream: AudioStreamWAV
 var _ui_stream: AudioStreamWAV
 var _cue_player: AudioStreamPlayer
+var _music_player: AudioStreamPlayer
 var _cue_time_remaining: float = 0.0
 var _cue_base_volume: float = -6.0
+var _configured_music_volume: float = MUSIC_DEFAULT_VOLUME
+var _music_playback_allowed: bool = true
+var _music_enabled: bool = true
+var _music_rng := RandomNumberGenerator.new()
+var _music_order: Array[int] = []
+var _music_order_cursor: int = 0
+var _music_last_index: int = -1
+var _music_pending_index: int = -1
+var _music_pending_path: String = ""
 
 func _ready() -> void:
 	_cue_player = AudioStreamPlayer.new()
 	_cue_player.name = "CueStrike"
 	_cue_player.stream = _cue_stream
 	add_child(_cue_player)
+	_music_player = AudioStreamPlayer.new()
+	_music_player.name = "BackgroundMusic"
+	_music_player.finished.connect(_on_music_finished)
+	add_child(_music_player)
+	_music_rng.randomize()
 	for index in range(PLAYER_COUNT):
 		var player := AudioStreamPlayer.new()
 		player.name = "PoolSound%d" % index
@@ -36,6 +66,70 @@ func _ready() -> void:
 	# Sons sintetizados gerados proceduralmente (leves, sem I/O de arquivo)
 	_foul_stream = _make_impact(0.34, 310.0, 116.0, 0.08, 5.5, 0.16)
 	_ui_stream = _make_impact(0.045, 980.0, 490.0, 0.04, 48.0, 0.04)
+	_music_playback_allowed = DisplayServer.get_name() != "headless"
+	var initial_settings: Dictionary = {}
+	var save_service: Node = get_node_or_null("/root/SaveService") if is_inside_tree() else null
+	if save_service != null:
+		var save_data: Variant = save_service.get("data")
+		if save_data is Dictionary:
+			initial_settings = Dictionary(Dictionary(save_data).get("settings", {}))
+	apply_music_settings(initial_settings)
+
+func apply_music_settings(settings: Dictionary) -> void:
+	_music_enabled = bool(settings.get("music_enabled", true))
+	_configured_music_volume = clampf(float(settings.get("music_volume", MUSIC_DEFAULT_VOLUME)), 0.0, 1.0)
+	if _music_player == null:
+		return
+	if not _music_playback_allowed or not _music_enabled or _configured_music_volume <= 0.0:
+		_stop_music_playback()
+		return
+	_music_player.volume_db = linear_to_db(_configured_music_volume) + MUSIC_BASE_VOLUME_DB
+	if not _music_player.playing and _music_pending_path.is_empty():
+		_request_next_music()
+
+func music_is_playing() -> bool:
+	return _music_player != null and _music_player.playing
+
+func music_volume_value() -> float:
+	return _configured_music_volume
+
+func music_should_play() -> bool:
+	return _music_enabled and _configured_music_volume > 0.0
+
+func music_playback_allowed() -> bool:
+	return _music_playback_allowed
+
+func music_loops() -> bool:
+	# A playlist inteira é contínua; as faixas individuais não repetem em loop.
+	return MUSIC_PATHS.size() > 1
+
+func music_track_count() -> int:
+	return MUSIC_PATHS.size()
+
+func music_current_path() -> String:
+	return MUSIC_PATHS[_music_last_index] if _music_last_index >= 0 else _music_pending_path
+
+func shutdown_music() -> void:
+	_stop_music_playback()
+	_clear_pending_music()
+
+func shutdown_music_for_quit() -> void:
+	if _music_player == null:
+		return
+	_clear_pending_music()
+	var player: AudioStreamPlayer = _music_player
+	player.stop()
+	await get_tree().create_timer(0.12).timeout
+	player.stream = null
+	player.queue_free()
+	_music_player = null
+	_music_stream = null
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+func _exit_tree() -> void:
+	shutdown_music()
+	_music_stream = null
 
 func play_cue(intensity: float = 1.0) -> void:
 	var amount := clampf(intensity, 0.0, 1.0)
@@ -49,6 +143,7 @@ func play_cue(intensity: float = 1.0) -> void:
 	_cue_time_remaining = lerpf(0.34, CUE_MAX_DURATION, amount)
 
 func _process(delta: float) -> void:
+	_poll_music_load()
 	if _cue_player == null or not _cue_player.playing or _cue_time_remaining <= 0.0:
 		return
 	_cue_time_remaining = maxf(0.0, _cue_time_remaining - delta)
@@ -57,6 +152,83 @@ func _process(delta: float) -> void:
 	elif _cue_time_remaining < CUE_FADE_DURATION:
 		var fade := _cue_time_remaining / CUE_FADE_DURATION
 		_cue_player.volume_db = lerpf(-42.0, _cue_base_volume, fade)
+
+func _request_next_music() -> void:
+	if MUSIC_PATHS.is_empty() or not _music_playback_allowed or not _music_enabled or _configured_music_volume <= 0.0:
+		return
+	if _music_order_cursor >= _music_order.size():
+		_refill_music_order()
+	_music_pending_index = _music_order[_music_order_cursor]
+	_music_order_cursor += 1
+	_music_pending_path = MUSIC_PATHS[_music_pending_index]
+	var request_error := ResourceLoader.load_threaded_request(_music_pending_path, "AudioStream")
+	if request_error != OK:
+		push_error("Falha ao iniciar carregamento da música: %s" % _music_pending_path)
+		_music_pending_index = -1
+		_music_pending_path = ""
+
+func _refill_music_order() -> void:
+	_music_order.clear()
+	for index in range(MUSIC_PATHS.size()):
+		_music_order.append(index)
+	for index in range(_music_order.size() - 1, 0, -1):
+		var swap_index := _music_rng.randi_range(0, index)
+		var held := _music_order[index]
+		_music_order[index] = _music_order[swap_index]
+		_music_order[swap_index] = held
+	if _music_order.size() > 1 and _music_order[0] == _music_last_index:
+		var held := _music_order[0]
+		_music_order[0] = _music_order[1]
+		_music_order[1] = held
+	_music_order_cursor = 0
+
+func _poll_music_load() -> void:
+	if _music_pending_path.is_empty():
+		return
+	var load_status := ResourceLoader.load_threaded_get_status(_music_pending_path)
+	if load_status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		return
+	var loaded_path := _music_pending_path
+	var loaded_index := _music_pending_index
+	_music_pending_path = ""
+	_music_pending_index = -1
+	if load_status != ResourceLoader.THREAD_LOAD_LOADED:
+		push_error("Falha ao carregar música: %s" % loaded_path)
+		return
+	var loaded_resource := ResourceLoader.load_threaded_get(loaded_path)
+	if not loaded_resource is AudioStream:
+		push_error("Arquivo de música inválido: %s" % loaded_path)
+		return
+	if not _music_enabled or _configured_music_volume <= 0.0 or not _music_playback_allowed:
+		return
+	if _music_player == null:
+		return
+	_music_stream = loaded_resource as AudioStream
+	if _music_stream is AudioStreamMP3:
+		(_music_stream as AudioStreamMP3).loop = false
+	_music_last_index = loaded_index
+	_music_player.stream = _music_stream
+	_music_player.volume_db = linear_to_db(_configured_music_volume) + MUSIC_BASE_VOLUME_DB
+	_music_player.play()
+
+func _on_music_finished() -> void:
+	if _music_player == null:
+		return
+	_music_player.stream = null
+	_music_stream = null
+	_request_next_music()
+
+func _stop_music_playback() -> void:
+	if _music_player != null:
+		_music_player.stop()
+		_music_player.stream = null
+	_music_stream = null
+
+func _clear_pending_music() -> void:
+	# ResourceLoader não cancela uma leitura já iniciada, mas remover a referência
+	# impede que o resultado toque ou acesse um player durante o encerramento.
+	_music_pending_index = -1
+	_music_pending_path = ""
 
 func stop_cue(_intensity: float = 0.0) -> void:
 	_cue_time_remaining = 0.0

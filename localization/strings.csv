@@ -57,6 +57,6 @@ mode_career,Story Mode,Modo Historia,Modo História
 mode_tournament,Tournament,Torneo,Torneio
 mode_challenge,Challenge,Desafío,Desafio
 close,Close,Cerrar,Fechar
-credits_body,"An original game built with Godot Engine. Visual identity generated specifically for Midnight Runout. No third-party game content is used.","Un juego original creado con Godot Engine. Identidad visual generada especialmente para Midnight Runout. No se usa contenido de otros juegos.","Um jogo original criado com Godot Engine. Identidade visual gerada especialmente para Midnight Runout. Nenhum conteúdo de outros jogos foi utilizado."
+credits_body,"An original game built with Godot Engine. Visual identity generated specifically for Midnight Runout. Interface icons by Lucide Contributors (ISC). CC0 music by LushoGames, Alex McCulloch, Zane Little Music, Joth, Doge, and Ruskerdax.","Un juego original creado con Godot Engine. Identidad visual generada especialmente para Midnight Runout. Iconos de interfaz de Lucide Contributors (ISC). Música CC0 de LushoGames, Alex McCulloch, Zane Little Music, Joth, Doge y Ruskerdax.","Um jogo original criado com Godot Engine. Identidade visual gerada para Midnight Runout. Ícones de interface por Lucide Contributors (ISC). Músicas CC0 de LushoGames, Alex McCulloch, Zane Little Music, Joth, Doge e Ruskerdax."
 quit_confirm,Quit Midnight Runout?,¿Salir de Midnight Runout?,Sair do Midnight Runout?
 cancel,Cancel,Cancelar,Cancelar

@@ -3,13 +3,14 @@ extends Node
 const STORY_STATE := preload("res://data/story_state.gd")
 const COSMETIC_DATA := preload("res://data/cosmetic_data.gd")
 const PROGRESSION_CONFIG := preload("res://data/player_progression_config.gd")
+const CHALLENGE_SAVE_DATA := preload("res://challenge/challenge_save_data.gd")
 
 const SAVE_PATH := "user://midnight_runout_save.json"
 const TEMP_PATH := "user://midnight_runout_save.tmp"
 const BACKUP_PATH := "user://midnight_runout_save.backup.json"
 const LEGACY_SAVE_PATH := "user://neon_break_save.json"
 const LEGACY_BACKUP_PATH := "user://neon_break_save.backup.json"
-const CURRENT_VERSION := 14
+const CURRENT_VERSION := 15
 const STORY_SLOT_COUNT := 3
 const PLAYER_NAME_MAX_LENGTH := 18
 const PLAYER_AVATAR_COUNT := 60
@@ -19,6 +20,7 @@ var _save_path: String = SAVE_PATH
 var _temp_path: String = TEMP_PATH
 var _backup_path: String = BACKUP_PATH
 var _storage_scope: String = ""
+var _quit_requested: bool = false
 
 func _ready() -> void:
 	_configure_storage_scope()
@@ -93,6 +95,7 @@ func defaults() -> Dictionary:
 		"rewarded_ads_claimed": 0,
 		"tournament": {},
 		"career": {},
+		"challenge_mode": CHALLENGE_SAVE_DATA.defaults(),
 		"cosmetics": COSMETIC_DATA.defaults(),
 		"season_pass": {"season": 1, "xp": 0, "free_claimed": [], "premium_claimed": [], "premium_owned": false},
 		"settings": {
@@ -105,6 +108,8 @@ func defaults() -> Dictionary:
 			"match_difficulty": "normal",
 			"left_handed": false,
 			"sensitivity": 1.0,
+			"music_enabled": true,
+			"music_volume": 0.35,
 			"text_scale": 1.0,
 			"high_contrast": false
 		}
@@ -154,6 +159,7 @@ func _migrate(candidate: Dictionary) -> Dictionary:
 		merged.coins = int(candidate.get("credits", EconomyBalance.STARTING_COINS))
 	merged.progression = PROGRESSION_CONFIG.normalize(candidate.get("progression", {}), int(candidate.get("xp", 0)))
 	merged.xp = int(Dictionary(merged.progression).get("total_xp", 0))
+	merged.challenge_mode = CHALLENGE_SAVE_DATA.normalize(candidate.get("challenge_mode", {}))
 	var legacy_profile_name := "Jogador"
 	if candidate.get("career", null) is Dictionary:
 		legacy_profile_name = String(Dictionary(candidate.career).get("player_name", legacy_profile_name))
@@ -482,5 +488,12 @@ func _chapter_for_defeated(defeated_npcs: Array) -> int:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
 		save_now()
-	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		get_tree().quit()
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and not _quit_requested:
+		_quit_requested = true
+		_finish_close_request.call_deferred()
+
+func _finish_close_request() -> void:
+	var audio_service: Node = get_node_or_null("/root/AudioService")
+	if audio_service != null and audio_service.has_method("shutdown_music_for_quit"):
+		await audio_service.call("shutdown_music_for_quit")
+	get_tree().quit()

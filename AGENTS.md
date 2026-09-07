@@ -26,6 +26,7 @@ Prefira cache, reutilização de dados, sleeping, processamento somente quando n
 ## Regras por sistema
 
 - **Touch e mira:** resposta imediata, áreas de toque preservadas e somente os cálculos indispensáveis durante o movimento do dedo.
+- **Entrada de texto no Android:** todo `LineEdit` ou `TextEdit` deve abrir explicitamente o teclado virtual ao receber foco ou toque. Novos campos devem usar o construtor centralizado do projeto e preservar foco, cursor, tipo de teclado e limite de caracteres.
 - **UI:** não recalcular layout continuamente; atualizar apenas em eventos ou quando os dados mudarem.
 - **Física:** manter precisão e consistência. Otimizar com sleeping, cache e eliminação de cálculos redundantes, nunca reduzindo a qualidade física.
 - **IA:** nunca congelar a thread principal. Trabalho pesado deve usar threads seguras, processamento assíncrono ou execução incremental entre frames.

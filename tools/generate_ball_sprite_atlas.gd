@@ -68,7 +68,7 @@ func _generate_drawer_atlas() -> Error:
 	var atlas := Image.create(DRAWER_ATLAS_SIZE, DRAWER_ATLAS_SIZE, false, Image.FORMAT_RGBA8)
 	atlas.fill(Color.TRANSPARENT)
 	for number in range(16):
-		var frame_origin := Vector2i(number % DRAWER_COLUMNS, number / DRAWER_COLUMNS) * DRAWER_FRAME_SIZE
+		var frame_origin := Vector2i(number % DRAWER_COLUMNS, floori(float(number) / float(DRAWER_COLUMNS))) * DRAWER_FRAME_SIZE
 		for pixel_y in range(DRAWER_FRAME_SIZE):
 			for pixel_x in range(DRAWER_FRAME_SIZE):
 				var accumulated := Color.TRANSPARENT
@@ -86,7 +86,7 @@ func _generate_drawer_atlas() -> Error:
 func _generate_surface_atlas() -> Error:
 	var atlas := Image.create(SURFACE_ATLAS_SIZE.x, SURFACE_ATLAS_SIZE.y, false, Image.FORMAT_RGB8)
 	for number in range(16):
-		var origin := Vector2i(number % SURFACE_COLUMNS, number / SURFACE_COLUMNS) * SURFACE_CELL_SIZE
+		var origin := Vector2i(number % SURFACE_COLUMNS, floori(float(number) / float(SURFACE_COLUMNS))) * SURFACE_CELL_SIZE
 		for pixel_y in range(SURFACE_CELL_SIZE.y):
 			for pixel_x in range(SURFACE_CELL_SIZE.x):
 				var accumulated := Color.BLACK
@@ -110,8 +110,8 @@ func _generate_surface_atlas() -> Error:
 	return error
 
 func _render_frame(atlas: Image, number: int, frame: int) -> void:
-	var ball_origin := Vector2i((number % BALL_COLUMNS) * BALL_SHEET_SIZE, (number / BALL_COLUMNS) * BALL_SHEET_SIZE)
-	var frame_origin := ball_origin + Vector2i((frame % FRAME_COLUMNS) * FRAME_SIZE, (frame / FRAME_COLUMNS) * FRAME_SIZE)
+	var ball_origin := Vector2i((number % BALL_COLUMNS) * BALL_SHEET_SIZE, floori(float(number) / float(BALL_COLUMNS)) * BALL_SHEET_SIZE)
+	var frame_origin := ball_origin + Vector2i((frame % FRAME_COLUMNS) * FRAME_SIZE, floori(float(frame) / float(FRAME_COLUMNS)) * FRAME_SIZE)
 	var phase := float(frame) * TAU / float(FRAME_COUNT)
 	for pixel_y in range(FRAME_SIZE):
 		for pixel_x in range(FRAME_SIZE):
@@ -199,7 +199,7 @@ func _digit_ink(number: int, point: Vector2) -> bool:
 	var digit_point := Vector2(point.x, -point.y)
 	if number < 10:
 		return _single_digit_ink(number, digit_point / Vector2(0.66, 0.84))
-	var tens := number / 10
+	var tens := floori(float(number) / 10.0)
 	var units := number % 10
 	return _single_digit_ink(tens, (digit_point - Vector2(-0.29, 0.0)) / Vector2(0.48, 0.75)) or _single_digit_ink(units, (digit_point - Vector2(0.29, 0.0)) / Vector2(0.48, 0.75))
 

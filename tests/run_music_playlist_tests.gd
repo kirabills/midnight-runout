@@ -1,0 +1,43 @@
+extends SceneTree
+
+var failures: Array[String] = []
+
+func _init() -> void:
+	call_deferred(&"_run")
+
+func _run() -> void:
+	var audio_service: Node = root.get_node("AudioService")
+	_expect(audio_service.music_track_count() == 10, "A playlist deve conter dez músicas")
+	audio_service._music_playback_allowed = true
+	audio_service._music_enabled = true
+	audio_service._configured_music_volume = 0.35
+	audio_service._music_rng.seed = 13579
+	audio_service._music_order.clear()
+	audio_service._music_order_cursor = 0
+	audio_service._music_last_index = -1
+	audio_service._request_next_music()
+	await _wait_for_music(audio_service)
+	var first_index: int = audio_service._music_last_index
+	_expect(first_index >= 0 and audio_service.music_is_playing(), "A primeira música aleatória deve carregar e tocar")
+	audio_service._on_music_finished()
+	await _wait_for_music(audio_service)
+	var second_index: int = audio_service._music_last_index
+	_expect(second_index >= 0 and second_index != first_index, "A troca automática não deve repetir a mesma música")
+	_expect(audio_service.music_is_playing(), "A playlist deve continuar tocando após a troca")
+	audio_service.shutdown_music()
+	if failures.is_empty():
+		print("MUSIC PLAYLIST TESTS: PASS • 10 faixas, carregamento assíncrono, ordem aleatória e sem repetição imediata")
+		quit()
+	else:
+		for failure: String in failures:
+			push_error(failure)
+		quit(1)
+
+func _wait_for_music(audio_service: Node) -> void:
+	var deadline: int = Time.get_ticks_msec() + 10000
+	while Time.get_ticks_msec() < deadline and not audio_service.music_is_playing():
+		await process_frame
+
+func _expect(condition: bool, message: String) -> void:
+	if not condition:
+		failures.append(message)

@@ -29,6 +29,7 @@ static func label(text_value: String, font_size: int, color: Color, alignment: H
 static func button(text_value: String, action: Callable, primary: bool, minimum_width: float, text_color: Color, cyan: Color, gold: Color) -> Button:
 	var result := Button.new()
 	result.text = text_value
+	result.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	result.custom_minimum_size = Vector2(minimum_width, 54)
 	result.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	result.focus_mode = Control.FOCUS_ALL

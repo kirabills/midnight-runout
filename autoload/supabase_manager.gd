@@ -25,11 +25,11 @@ func configure(url: String, anon_key: String) -> void:
 func is_configured() -> bool:
 	return not _url.is_empty() and not _anon_key.is_empty()
 
-func login_with_eos_token(eos_puid: String, eos_id_token: String) -> void:
+func login_with_eos_token(_eos_puid: String, _eos_id_token: String) -> void:
 	# Integração customizada para trocar o token EOS por uma sessão Supabase, 
 	# ou simplesmente registrar o UUID via Edge Function segura.
 	# A ser implementado na Fase 4 (Login/Identidade).
-	pass
+	auth_completed.emit(false, "")
 
 func save_match_result(player_won: bool, pocketed_count: int, reward: int) -> void:
 	if not is_configured() or _user_id.is_empty():
@@ -52,9 +52,9 @@ func save_match_result(player_won: bool, pocketed_count: int, reward: int) -> vo
 	
 	_http.request(_url + "/rest/v1/match_history", headers, HTTPClient.METHOD_POST, payload)
 
-func _on_request_completed(result: int, response_code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
+func _on_request_completed(result: int, response_code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
 	# Tratar repostas de forma enxuta sem lockar a Main Thread
-	if response_code >= 200 and response_code < 300:
+	if result == HTTPRequest.RESULT_SUCCESS and response_code >= 200 and response_code < 300:
 		data_saved.emit(true)
 	else:
 		data_saved.emit(false)

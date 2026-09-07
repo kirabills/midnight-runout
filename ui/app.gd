@@ -3,8 +3,10 @@ extends Control
 const STORY_STATE := preload("res://data/story_state.gd")
 const COSMETIC_PREVIEW := preload("res://ui/cosmetic_preview.gd")
 const MOBILE_UI_POLICY := preload("res://ui/core/mobile_ui_policy.gd")
+const APP_ICON_LIBRARY := preload("res://ui/core/app_icon_library.gd")
 const APP_UI_FACTORY := preload("res://ui/core/app_ui_factory.gd")
 const COIN_STORE_SCREEN := preload("res://ui/screens/coin_store_screen.gd")
+const CHALLENGE_MAP_VIEW := preload("res://ui/challenge_map_view.gd")
 
 var PoolSimulationScene: Script:
 	get:
@@ -110,9 +112,11 @@ var safe_root: MarginContainer
 var _screen_transition_overlay: ColorRect
 var _screen_transition_tween: Tween
 var _screen_transition_revision: int = 0
+var _modal_layout_revision: int = 0
 var status_label: Label
 var turn_label: Label
 var group_label: Label
+var turn_clock_label: Label
 var modal: Control
 var current_mode: StringName = &"quick_match"
 var current_region: Dictionary = GameContent.REGIONS[0]
@@ -151,13 +155,16 @@ var _group_notice: Control
 var _lan_status_label: Label
 var _lan_address_input: LineEdit
 var _lan_address_text: String = ""
-var _lan_keyboard_request_pending: bool = false
 var _lan_room_code_label: Label
 var selected_match_difficulty: StringName = &"normal"
 var _selected_difficulty_active := false
 var story_match_active := false
 var tournament_match_active := false
 var career_match_active := false
+var challenge_match_active := false
+var challenge_training_active := false
+var challenge_training_config: Dictionary = {}
+var challenge_training_failures := 0
 var _tournament_automated_test := false
 var _editor_story_unlock_all := false
 var _progression_match_event_id := ""
@@ -248,6 +255,34 @@ func _ready() -> void:
 		show_progression()
 		await _capture_visual_if_requested(launch_args)
 		return
+	if launch_args.has("visual-test-challenge") or launch_args.has("--visual-test-challenge"):
+		ChallengeModeManager.start_run(424242, 1)
+		show_challenge_map()
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-challenge-details"):
+		ChallengeModeManager.start_run(424242, 1)
+		show_challenge_map()
+		_on_challenge_node_selected(ChallengeModeManager.available_node_ids()[0])
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-challenge-match") or launch_args.has("--visual-test-challenge-match"):
+		ChallengeModeManager.start_run(606060, 1)
+		var visual_nodes: Array[String] = ChallengeModeManager.available_node_ids()
+		if not visual_nodes.is_empty():
+			ChallengeModeManager.select_node(visual_nodes[0])
+			_start_selected_challenge()
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("reference-opening-smoke"):
+		await _run_reference_opening_smoke(launch_args.has("capture-ui") or launch_args.has("--capture-ui"))
+		return
+	if launch_args.has("challenge-integration-smoke") or launch_args.has("--challenge-integration-smoke"):
+		await _run_challenge_integration_smoke()
+		return
+	if launch_args.has("challenge-reload-smoke") or launch_args.has("--challenge-reload-smoke"):
+		await _run_challenge_reload_smoke()
+		return
 	if launch_args.has("visual-test-profile-editor") or launch_args.has("--visual-test-profile-editor"):
 		show_profile_editor()
 		await _capture_visual_if_requested(launch_args)
@@ -259,7 +294,7 @@ func _ready() -> void:
 		CosmeticManager.state = CosmeticManager.normalize(CosmeticData.defaults())
 		SaveService.data["cosmetics"] = CosmeticManager.state
 		ProgressionManager.persistence_enabled = false
-		ProgressionManager.reset_for_tests(95)
+		ProgressionManager.reset_for_tests(145)
 		current_mode = &"quick_match"
 		story_match_active = false
 		tournament_match_active = false
@@ -281,6 +316,12 @@ func _ready() -> void:
 		return
 	if launch_args.has("profile-reload-smoke") or launch_args.has("--profile-reload-smoke"):
 		await _run_profile_reload_smoke()
+		return
+	if launch_args.has("music-integration-smoke") or launch_args.has("--music-integration-smoke"):
+		await _run_music_integration_smoke()
+		return
+	if launch_args.has("music-reload-smoke") or launch_args.has("--music-reload-smoke"):
+		await _run_music_reload_smoke()
 		return
 	if launch_args.has("career-integration-smoke") or launch_args.has("--career-integration-smoke"):
 		await _run_career_integration_smoke()
@@ -362,6 +403,20 @@ func _ready() -> void:
 		return
 	if launch_args.has("visual-test-match") or launch_args.has("--visual-test-match"):
 		show_match()
+		await _capture_visual_if_requested(launch_args)
+		return
+	if launch_args.has("visual-test-rival-cue") or launch_args.has("--visual-test-rival-cue"):
+		show_match()
+		_prepare_static_visual_match_turn()
+		game.rules.current_player = 1
+		game.controls_locked = true
+		game._ai_cue_visible = true
+		game.aim_angle = -0.28
+		game.cue_pull = 0.34
+		_on_turn_changed(1, &"group_open")
+		_on_status_changed("%s PREPARA A TACADA" % String(current_npc.name).to_upper())
+		game.queue_redraw()
+		screen = &"rival_cue"
 		await _capture_visual_if_requested(launch_args)
 		return
 	if launch_args.has("visual-test-ball-in-hand") or launch_args.has("--visual-test-ball-in-hand"):
@@ -480,6 +535,9 @@ func _ready() -> void:
 		show_modes()
 		await _capture_visual_if_requested(launch_args)
 		return
+	if launch_args.has("special-modes-scroll-smoke") or launch_args.has("--special-modes-scroll-smoke"):
+		await _run_special_modes_scroll_smoke_test()
+		return
 	if launch_args.has("visual-test-online") or launch_args.has("--visual-test-online"):
 		show_lan_lobby()
 		await _capture_visual_if_requested(launch_args)
@@ -509,6 +567,7 @@ func _start_global_preload() -> void:
 
 func _prepare_static_visual_match_turn() -> void:
 	game._ai_analysis_token += 1
+	game._lag_active = false
 	game._opening_draw_visible = false
 	game._opening_draw_result_revealed = true
 	game._opening_placement_active = false
@@ -534,7 +593,12 @@ func _capture_visual_if_requested(launch_args: Array) -> void:
 		push_error("Captura visual não produziu uma imagem")
 		get_tree().quit(1)
 		return
-	image.save_png("res://.tooling/capture-%s.png" % String(screen))
+	var capture_directory_error := DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://.tooling"))
+	var capture_error := image.save_png("res://.tooling/capture-%s.png" % String(screen)) if capture_directory_error == OK else capture_directory_error
+	if capture_error != OK:
+		push_error("Não foi possível salvar a captura visual: erro %d" % capture_error)
+		get_tree().quit(1)
+		return
 	get_tree().quit()
 
 func _prepare_career_visual_state() -> void:
@@ -1026,6 +1090,73 @@ func _finish_pc_smoke(exit_code: int) -> void:
 	tree.create_timer(0.06).timeout.connect(tree.quit.bind(exit_code))
 	queue_free()
 
+func _run_special_modes_scroll_smoke_test() -> void:
+	show_modes()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var scroll: ScrollContainer = null
+	for candidate: Node in safe_root.find_children("*", "ScrollContainer", true, false):
+		if candidate is ScrollContainer:
+			scroll = candidate as ScrollContainer
+			break
+	if scroll == null:
+		push_error("SPECIAL_MODES_SCROLL_SMOKE: lista rolável ausente")
+		get_tree().quit(1)
+		return
+	var maximum_scroll: int = roundi(scroll.get_v_scroll_bar().max_value - scroll.get_v_scroll_bar().page)
+	var scroll_rect: Rect2 = scroll.get_global_rect()
+	var center: Vector2 = scroll_rect.position + Vector2(scroll_rect.size.x * 0.5, minf(110.0, scroll_rect.size.y * 0.3))
+	var wheel := InputEventMouseButton.new()
+	wheel.position = center
+	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel.pressed = true
+	get_viewport().push_input(wheel, true)
+	await get_tree().process_frame
+	var wheel_ok: bool = scroll.scroll_vertical > 0
+	scroll.scroll_vertical = 0
+	var mouse_down := InputEventMouseButton.new()
+	mouse_down.position = center
+	mouse_down.button_index = MOUSE_BUTTON_LEFT
+	mouse_down.pressed = true
+	get_viewport().push_input(mouse_down, true)
+	var mouse_drag := InputEventMouseMotion.new()
+	mouse_drag.position = center + Vector2(0, -120)
+	mouse_drag.relative = Vector2(0, -120)
+	get_viewport().push_input(mouse_drag, true)
+	await get_tree().process_frame
+	var mouse_up := InputEventMouseButton.new()
+	mouse_up.position = mouse_drag.position
+	mouse_up.button_index = MOUSE_BUTTON_LEFT
+	mouse_up.pressed = false
+	get_viewport().push_input(mouse_up, true)
+	await get_tree().process_frame
+	var mouse_drag_ok: bool = scroll.scroll_vertical > 0
+	scroll.scroll_vertical = 0
+	var touch_down := InputEventScreenTouch.new()
+	touch_down.index = 0
+	touch_down.position = center
+	touch_down.pressed = true
+	get_viewport().push_input(touch_down, true)
+	var drag := InputEventScreenDrag.new()
+	drag.index = 0
+	drag.position = center + Vector2(0, -120)
+	drag.relative = Vector2(0, -120)
+	get_viewport().push_input(drag, true)
+	await get_tree().process_frame
+	var touch_up := InputEventScreenTouch.new()
+	touch_up.index = 0
+	touch_up.position = drag.position
+	touch_up.pressed = false
+	get_viewport().push_input(touch_up, true)
+	await get_tree().process_frame
+	var touch_ok: bool = scroll.scroll_vertical > 0
+	if maximum_scroll > 0 and wheel_ok and mouse_drag_ok and touch_ok:
+		print("SPECIAL_MODES_SCROLL_SMOKE: PASS • roda, arrasto do mouse e toque Android em toda a tela")
+		get_tree().quit(0)
+		return
+	push_error("SPECIAL_MODES_SCROLL_SMOKE: FAIL • max=%d roda=%s mouse=%s toque=%s" % [maximum_scroll, str(wheel_ok), str(mouse_drag_ok), str(touch_ok)])
+	get_tree().quit(1)
+
 func _run_special_rival_smoke_test() -> void:
 	var opening_wait := 0.0
 	while opening_wait < 3.2 and game._opening_draw_visible:
@@ -1087,6 +1218,10 @@ func _on_viewport_size_changed() -> void:
 	# Com stretch expand, proporcoes como 18:9, 19.5:9 e 20:9 ganham area
 	# logica extra em vez de barras pretas. Reaplica as margens sem esticar o HUD.
 	_apply_safe_margins()
+	if safe_root != null and is_instance_valid(safe_root):
+		safe_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if modal != null:
+		_schedule_modal_layout()
 	if screen == &"match":
 		_match_layout_revision += 1
 		_settle_match_layout.call_deferred(_match_layout_revision)
@@ -1107,6 +1242,7 @@ func _clear_screen() -> void:
 	game = null
 	modal = null
 	pull_label = null
+	turn_clock_label = null
 	spin_button = null
 	powerup_button = null
 	aim_left_button = null
@@ -1125,7 +1261,6 @@ func _clear_screen() -> void:
 	level_hud_bar = null
 	_lan_status_label = null
 	_lan_address_input = null
-	_lan_keyboard_request_pending = false
 	_profile_name_input = null
 	_profile_avatar_preview = null
 	_profile_avatar_buttons.clear()
@@ -1156,9 +1291,11 @@ func _clear_screen() -> void:
 	add_child(glow_right)
 	safe_root = MarginContainer.new()
 	safe_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	safe_root.clip_contents = true
 	# A simulação possui sprites filhos com z local positivo. Reservar uma camada
 	# explícita para o HUD impede que bolas ou tacos atravessem qualquer controle.
 	safe_root.z_index = 10
+	safe_root.child_entered_tree.connect(_configure_screen_content_root)
 	_apply_safe_margins()
 	add_child(safe_root)
 	_screen_transition_revision += 1
@@ -1179,7 +1316,9 @@ func _animate_screen_in(revision: int) -> void:
 		return
 	var quality: StringName = _screen_transition_quality()
 	var duration: float = 0.16 if quality == &"low" else (0.22 if quality == &"medium" else 0.26)
-	var travel: float = 6.0 if quality == &"low" else (11.0 if quality == &"medium" else 15.0)
+	# A mesa e desenhada fora de safe_root. Mover o HUD durante a entrada criava
+	# por alguns frames duas coordenadas diferentes para a mesma area de jogo.
+	var travel: float = 0.0 if screen == &"match" else (6.0 if quality == &"low" else (11.0 if quality == &"medium" else 15.0))
 	safe_root.modulate = Color(1.0, 1.0, 1.0, 0.0)
 	safe_root.position.y = travel
 	_screen_transition_tween = create_tween().set_parallel(true)
@@ -1192,6 +1331,12 @@ func _animate_screen_in(revision: int) -> void:
 func _finish_screen_transition(revision: int, transition_overlay: ColorRect) -> void:
 	if revision != _screen_transition_revision:
 		return
+	# Wrapped labels can briefly request a tall minimum before containers settle.
+	# Clear offsets left by the position tween after that first layout pass.
+	safe_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if screen == &"match":
+		_match_layout_revision += 1
+		_settle_match_layout.call_deferred(_match_layout_revision)
 	if transition_overlay != null and is_instance_valid(transition_overlay):
 		transition_overlay.queue_free()
 	if _screen_transition_overlay == transition_overlay:
@@ -1219,11 +1364,31 @@ func _display_safe_margins(viewport_size: Vector2) -> Vector4:
 	var safe_area := Rect2(DisplayServer.get_display_safe_area())
 	return MOBILE_UI_POLICY.display_safe_margins(viewport_size, window_size, safe_area, DisplayServer.get_name() == "headless")
 
+func _configure_screen_content_root(node: Node) -> void:
+	if screen == &"match":
+		return
+	if node is VBoxContainer:
+		_center_vertical_menu(node as VBoxContainer)
+	elif node is ScrollContainer:
+		var scroll: ScrollContainer = node as ScrollContainer
+		if not scroll.child_entered_tree.is_connected(_configure_screen_scroll_content):
+			scroll.child_entered_tree.connect(_configure_screen_scroll_content)
+		for child: Node in scroll.get_children():
+			_configure_screen_scroll_content(child)
+
+func _configure_screen_scroll_content(node: Node) -> void:
+	if node is VBoxContainer:
+		_center_vertical_menu(node as VBoxContainer)
+
+func _center_vertical_menu(box: VBoxContainer) -> void:
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+
 func _is_compact_layout() -> bool:
 	return MOBILE_UI_POLICY.is_compact(get_viewport_rect().size)
 
 func _responsive_menu_columns() -> int:
-	return MOBILE_UI_POLICY.menu_columns(DisplayServer.window_get_size())
+	return MOBILE_UI_POLICY.menu_columns(Vector2i(get_viewport_rect().size))
 
 func show_splash() -> void:
 	screen = &"splash"
@@ -1247,6 +1412,8 @@ func show_splash() -> void:
 func show_main_menu() -> void:
 	screen = &"menu"
 	tournament_match_active = false
+	challenge_match_active = false
+	challenge_training_active = false
 	_selected_difficulty_active = false
 	_clear_screen()
 	current_cue = GameContent.cue(String(SaveService.data.selected_cue))
@@ -1257,6 +1424,8 @@ func show_main_menu() -> void:
 	current_npc = GameContent.npcs_for_region(String(current_region.id))[0]
 	var compact_layout := _is_compact_layout()
 	var menu_scroll: ScrollContainer = TouchScrollContainerScene.new()
+	menu_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	menu_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	menu_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	menu_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	safe_root.add_child(menu_scroll)
@@ -1265,6 +1434,7 @@ func show_main_menu() -> void:
 	root_box.add_theme_constant_override("separation", 8)
 	menu_scroll.add_child(root_box)
 	var top_bar := HBoxContainer.new()
+	top_bar.name = "MainMenuTopBar"
 	top_bar.custom_minimum_size.y = 58
 	top_bar.add_theme_constant_override("separation", 12)
 	root_box.add_child(top_bar)
@@ -1277,20 +1447,27 @@ func show_main_menu() -> void:
 	var title_box := VBoxContainer.new()
 	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_bar.add_child(title_box)
-	title_box.add_child(_label(GAME_TITLE, 24 if compact_layout else 30, COLOR_TEXT))
-	title_box.add_child(_label("NIGHT CIRCUIT  /  TEMPORADA 01", 11, COLOR_CYAN))
+	var game_title_label := _label(GAME_TITLE, 24 if compact_layout else 30, COLOR_TEXT)
+	game_title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	title_box.add_child(game_title_label)
+	var season_label := _label("CIRCUITO NOTURNO  •  TEMPORADA 1", 11, COLOR_CYAN)
+	season_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	title_box.add_child(season_label)
 	top_bar.add_child(_level_chip(compact_layout))
 	top_bar.add_child(_currency_chip())
-	top_bar.add_child(_button("OFICINA", show_shop, false, 132))
+	top_bar.add_child(_button("EQUIPAR", show_shop, false, 132))
 	top_bar.add_child(_button("AJUSTES", show_settings, false, 132))
 
 	var district_progress := GameContent.region_progress(current_region, SaveService.data.defeated_npcs)
 	var menu_heading := HBoxContainer.new()
 	root_box.add_child(menu_heading)
-	var play_title := _label("JOGAR AGORA", 26, COLOR_TEXT)
+	var play_title := _label("ESCOLHA COMO JOGAR", 26, COLOR_TEXT)
+	play_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	play_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	menu_heading.add_child(play_title)
-	menu_heading.add_child(_label("Escolha uma experiência", 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_RIGHT))
+	var menu_subtitle := _label("Treino, competição, história e multiplayer", 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
+	menu_subtitle.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	menu_heading.add_child(menu_subtitle)
 	var menu_grid := GridContainer.new()
 	menu_grid.name = "MainMenuGrid"
 	menu_grid.columns = _responsive_menu_columns()
@@ -1300,14 +1477,15 @@ func show_main_menu() -> void:
 	menu_grid.add_theme_constant_override("v_separation", 12)
 	root_box.add_child(menu_grid)
 	var menu_actions: Array = [
-		["MODO HISTÓRIA  ›\n%s  •  %d/10 RIVAIS" % [String(current_region.name).to_upper(), district_progress], show_story_entry, true],
+		["HISTÓRIA  ›\nA Última Tacada  •  %s  •  %d/10 RIVAIS" % [String(current_region.name).to_upper(), district_progress], show_story_entry, true],
 		["PARTIDA RÁPIDA  ›\n%s  •  %s" % [String(current_region.room), String(current_npc.name)], show_quick_match_setup, false],
-		["PRÁTICA LIVRE  ›\nMira, força, efeito e controle", func() -> void: _start_region_match(current_region, true), false],
-		["MODOS ESPECIAIS  ›\nOito desafios competitivos", show_modes, false],
+		["TREINO LIVRE  ›\nMira, força, efeito e controle", func() -> void: _start_region_match(current_region, true), false],
+		["MODOS COMPETITIVOS  ›\nOito variações de regras", show_modes, false],
+		["CIRCUITO INFINITO  ›\nMapa procedural, riscos e estrelas", show_challenge_map, true],
 		["TORNEIO  ›\nGrupos, mata-mata e final", show_tournament, true],
-		["LIGAS  ›\nDivisões, classificação e temporadas", show_career_hub, true],
-		["PROGRESSÃO  ›\nNível, XP e recompensas", show_progression, true],
-		["VERSUS ONLINE  ›\nMatchmaking e salas EOS", show_lan_lobby, true],
+		["LIGA COMPETITIVA  ›\nDivisões, classificação e temporadas", show_career_hub, true],
+		["PERFIL E PROGRESSÃO  ›\nNível, XP e recompensas", show_progression, true],
+		["MULTIJOGADOR ONLINE  ›\nMatchmaking e salas EOS", show_lan_lobby, true],
 	]
 	for menu_action in menu_actions:
 		var action: Callable = menu_action[1]
@@ -1317,11 +1495,258 @@ func show_main_menu() -> void:
 		menu_button.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		menu_grid.add_child(menu_button)
 	var bottom := HBoxContainer.new()
+	bottom.name = "MainMenuFooter"
 	bottom.add_theme_constant_override("separation", 12)
 	bottom.alignment = BoxContainer.ALIGNMENT_END
 	root_box.add_child(bottom)
 	bottom.add_child(_button("CRÉDITOS", show_credits, false, 150))
 	bottom.add_child(_button("SAIR", show_quit_confirmation, false, 150))
+
+func show_challenge_map() -> void:
+	screen = &"challenge_map"
+	challenge_match_active = false
+	challenge_training_active = false
+	_clear_screen()
+	var run: Dictionary = ChallengeModeManager.resume_or_start()
+	var map_data: Dictionary = run.get("map", {})
+	var compact: bool = _is_compact_layout()
+	var root_box := VBoxContainer.new()
+	root_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_box.add_theme_constant_override("separation", 8)
+	safe_root.add_child(root_box)
+	var top := HBoxContainer.new()
+	top.custom_minimum_size.y = 56
+	top.add_theme_constant_override("separation", 8)
+	root_box.add_child(top)
+	var menu_button := _button("‹  MENU", show_main_menu, false, 130)
+	menu_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	top.add_child(menu_button)
+	var heading_box := VBoxContainer.new()
+	heading_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(heading_box)
+	var theme_data: Dictionary = map_data.get("theme", {})
+	var map_title := _label("CIRCUITO INFINITO", 20 if compact else 28, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	map_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	heading_box.add_child(map_title)
+	var sector_label := _label("SETOR %d  •  %s" % [int(run.get("sector", 1)), String(theme_data.get("name", "Circuito procedural")).to_upper()], 11, Color(String(theme_data.get("color", "#36d8e8"))), HORIZONTAL_ALIGNMENT_CENTER)
+	sector_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	heading_box.add_child(sector_label)
+	var meta: Dictionary = Dictionary(ChallengeModeManager.state.get("meta", {}))
+	var run_stats := _label("★ %d   •   %d PTS\nRECORDE %d" % [int(run.get("stars", 0)), int(run.get("score", 0)), int(meta.get("best_score", 0))], 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_RIGHT)
+	run_stats.custom_minimum_size.x = 130
+	root_box.add_child(run_stats)
+	var map_view: ChallengeMapView = CHALLENGE_MAP_VIEW.new()
+	map_view.name = "ChallengeMapView"
+	map_view.custom_minimum_size = Vector2(240.0, 160.0)
+	map_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	map_view.configure(map_data, run.get("completed", []), ChallengeModeManager.available_node_ids())
+	map_view.node_selected.connect(_on_challenge_node_selected)
+	root_box.add_child(map_view)
+	var bottom := HFlowContainer.new()
+	bottom.alignment = FlowContainer.ALIGNMENT_CENTER
+	bottom.add_theme_constant_override("h_separation", 8)
+	bottom.add_theme_constant_override("v_separation", 8)
+	root_box.add_child(bottom)
+	bottom.add_child(_button("−", map_view.zoom_out, false, 58))
+	bottom.add_child(_button("CENTRALIZAR", map_view.center_map, false, 210))
+	bottom.add_child(_button("+", map_view.zoom_in, false, 58))
+	bottom.add_child(_button("NOVA RUN", _confirm_new_challenge_run, false, 180))
+	if OS.is_debug_build():
+		bottom.add_child(_button("DEBUG", _show_challenge_debug, false, 140))
+	for child: Control in bottom.get_children():
+		child.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+
+func _on_challenge_node_selected(node_id: String) -> void:
+	var node: Dictionary = {}
+	var run: Dictionary = ChallengeModeManager.current_run()
+	for node_value: Variant in Dictionary(run.get("map", {})).get("nodes", []):
+		if node_value is Dictionary and String(Dictionary(node_value).get("id", "")) == node_id:
+			node = Dictionary(node_value)
+			break
+	if node.is_empty():
+		return
+	if String(node.get("kind", "")) == "reward":
+		var reward_result: Dictionary = ChallengeModeManager.collect_reward_node(node_id)
+		show_challenge_map()
+		_show_challenge_reward_notice(reward_result)
+		return
+	var challenge: Dictionary = ChallengeModeManager.select_node(node_id)
+	if challenge.is_empty():
+		return
+	var dialog := _modal_panel(Vector2(560, 590))
+	var scroll: ScrollContainer = TouchScrollContainerScene.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	dialog.add_child(scroll)
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 12)
+	scroll.add_child(box)
+	box.add_child(_label("%s  %s" % [String(challenge.get("icon", "◆")), String(challenge.get("name", "DESAFIO")).to_upper()], 28, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("%s  •  DIFICULDADE %.2f" % [String(challenge.get("category", "Precisão")).to_upper(), float(challenge.get("rating", 1.0))], 12, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	var objective := _label(String(challenge.get("objective", "Conclua o objetivo.")), 17, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	objective.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(objective)
+	var hint_label := _label(String(challenge.get("hint", ChallengeContent.hint(String(challenge.get("type", "precision"))))), 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(hint_label)
+	var limits := "TACADAS %d" % int(challenge.get("shot_limit", 0))
+	if int(challenge.get("time_limit", 0)) > 0:
+		limits += "  •  TEMPO %ds" % int(challenge.time_limit)
+	box.add_child(_label(limits, 15, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var target_text := _number_list_text(challenge.get("target_numbers", []))
+	var blocker_text := _number_list_text(challenge.get("blocker_numbers", []))
+	box.add_child(_label("ALVOS: %s%s" % [target_text, "  •  BLOQUEADORES: %s" % blocker_text if not blocker_text.is_empty() else ""], 14, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	var modifiers: Array = challenge.get("modifiers", [])
+	if modifiers.is_empty():
+		box.add_child(_label("SEM MODIFICADORES", 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	else:
+		for modifier_value: Variant in modifiers:
+			var modifier: Dictionary = ChallengeContent.modifier_data(String(modifier_value))
+			box.add_child(_label("• %s — %s" % [String(modifier.get("name", modifier_value)), String(modifier.get("description", ""))], 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	var reward: Dictionary = challenge.get("reward", {})
+	box.add_child(_label("ATÉ +%d MOEDAS  •  +%d XP" % [int(reward.get("coins", 0)), int(reward.get("xp", 0))], 16, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_button("JOGAR", _start_selected_challenge, true))
+	box.add_child(_button("TREINAR ESTA MESA", func() -> void: _start_challenge_training(challenge)))
+	box.add_child(_button("VOLTAR AO MAPA", _close_modal))
+
+func _start_selected_challenge() -> void:
+	var challenge: Dictionary = ChallengeModeManager.current_challenge()
+	if challenge.is_empty():
+		_close_modal()
+		show_challenge_map()
+		return
+	_close_modal()
+	current_mode = &"challenge"
+	challenge_match_active = true
+	story_match_active = false
+	tournament_match_active = false
+	career_match_active = false
+	var sector_theme: Dictionary = ChallengeContent.sector_theme(int(ChallengeModeManager.current_run().get("seed", 0)), int(challenge.get("sector", 1)))
+	current_region = {
+		"id":"challenge", "name":String(sector_theme.name), "room":String(sector_theme.name),
+		"felt":"#127b91", "rail":"#35144e", "accent":String(sector_theme.color), "difficulty":&"normal",
+	}
+	current_npc = {
+		"id":"challenge_core", "name":"NÚCLEO INFINITO", "rank":1, "reward":0,
+		"difficulty":&"normal", "personality":&"strategic", "portrait":0,
+		"win":"Rota estabilizada.", "loss":"A run terminou.",
+	}
+	show_match()
+
+func _start_challenge_training(challenge: Dictionary) -> void:
+	if challenge.is_empty():
+		return
+	if challenge_training_config != challenge:
+		challenge_training_failures = 0
+	challenge_training_config = challenge.duplicate(true)
+	_close_modal()
+	challenge_match_active = false
+	challenge_training_active = true
+	story_match_active = false
+	career_match_active = false
+	tournament_match_active = false
+	current_mode = &"challenge"
+	current_region = {"id":"challenge_training", "name":"Treino de desafios", "room":"Treino", "felt":"#127b91", "rail":"#35144e", "accent":"#58e39b", "difficulty":&"normal"}
+	current_npc = {"id":"challenge_training", "name":"TREINO", "rank":1, "reward":0, "difficulty":&"normal", "personality":&"strategic", "portrait":0, "win":"Técnica dominada.", "loss":"Tente de novo."}
+	show_match()
+
+func _finish_challenge_training(success: bool) -> void:
+	if not success:
+		challenge_training_failures += 1
+	var dialog := _modal_panel(Vector2(560, 530))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	dialog.add_child(box)
+	box.add_child(_label("TREINO CONCLUÍDO" if success else "TENTE NOVAMENTE", 28, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	var message := "Você cumpriu as regras. O treino não altera a run nem concede recompensas." if success else game.challenge_failure_reason
+	var detail := _label(message, 16, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(detail)
+	if challenge_training_failures >= 5:
+		var help_text := _label("DICA DO TREINADOR: " + String(challenge_training_config.get("hint", ChallengeContent.hint(String(challenge_training_config.get("type", "precision"))))), 15, COLOR_GOLD)
+		help_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(help_text)
+		box.add_child(_button("DEMONSTRAR UMA TACADA", _demonstrate_challenge_training))
+	box.add_child(_button("REPETIR TREINO", func() -> void: _start_challenge_training(challenge_training_config), true))
+	box.add_child(_button("OBJETIVO E DICA", _show_challenge_hint))
+	box.add_child(_button("VOLTAR AO MAPA", func() -> void: _close_modal(); show_challenge_map()))
+
+func _demonstrate_challenge_training() -> void:
+	_start_challenge_training(challenge_training_config)
+	var training_game: PoolSimulation = game
+	training_game.controls_locked = true
+	training_game.paused = true
+	training_game.status_changed.emit("TREINADOR • preparando uma tacada válida…")
+	var shot: Dictionary = await ChallengeDemonstration.find_first_shot(challenge_training_config.duplicate(true), current_cue.duplicate(true), get_tree(), func() -> bool: return not is_instance_valid(training_game) or game != training_game or not challenge_training_active)
+	if not is_instance_valid(training_game) or game != training_game or not challenge_training_active:
+		return
+	training_game.paused = modal != null
+	while game.paused:
+		await get_tree().process_frame
+		if not is_instance_valid(training_game) or game != training_game:
+			return
+	training_game.controls_locked = false
+	if shot.is_empty():
+		training_game.status_changed.emit("O treinador não encontrou uma demonstração segura nesta mesa. Consulte a dica e tente outra linha.")
+		return
+	training_game._execute_shot(float(shot.angle), float(shot.power), Vector2(shot.spin))
+
+func _confirm_new_challenge_run() -> void:
+	var dialog := _modal_panel(Vector2(500, 300))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 15)
+	dialog.add_child(box)
+	box.add_child(_label("NOVA RUN", 28, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var warning := _label("A run atual será encerrada. Recordes, estrelas e recompensas já recebidas permanecem.", 16, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(warning)
+	box.add_child(_button("COMEÇAR NOVA RUN", _start_new_challenge_run, true))
+	box.add_child(_button("CANCELAR", _close_modal))
+
+func _start_new_challenge_run() -> void:
+	_close_modal()
+	ChallengeModeManager.abandon_run()
+	ChallengeModeManager.start_checkpoint_run()
+	show_challenge_map()
+
+func _show_challenge_reward_notice(result: Dictionary) -> void:
+	if not bool(result.get("ok", false)):
+		return
+	var dialog := _modal_panel(Vector2(440, 250))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	dialog.add_child(box)
+	box.add_child(_label("RECOMPENSA COLETADA", 25, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("+%d MOEDAS" % int(result.get("coins", 0)), 20, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_button("CONTINUAR", _close_modal, true))
+
+func _show_challenge_debug() -> void:
+	var dialog := _modal_panel(Vector2(570, 520))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 11)
+	dialog.add_child(box)
+	box.add_child(_label("DEBUG • DESAFIO PROCEDURAL", 24, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	var run: Dictionary = ChallengeModeManager.current_run()
+	var map_validation: Dictionary = ChallengeMapGenerator.validate(run.get("map", {}))
+	box.add_child(_label("SEED %d  •  SETOR %d  •  MAPA %s" % [int(run.get("seed", 0)), int(run.get("sector", 1)), "VÁLIDO" if bool(map_validation.get("valid", false)) else "INVÁLIDO"], 14, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_button("REGERAR SETOR (+1 SEED)", func() -> void: ChallengeModeManager.regenerate_current_sector(); _close_modal(); show_challenge_map()))
+	for amount in [100, 500, 1000]:
+		box.add_child(_button("VALIDAR %d MAPAS" % amount, func(batch_size: int = amount) -> void: _run_challenge_debug_batch(batch_size)))
+	box.add_child(_button("FECHAR", _close_modal))
+
+func _run_challenge_debug_batch(amount: int) -> void:
+	var report: Dictionary = ChallengeModeManager.debug_generate_batch(amount)
+	print("CHALLENGE DEBUG: %s" % JSON.stringify(report))
+	_close_modal()
+	var dialog := _modal_panel(Vector2(480, 280))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	dialog.add_child(box)
+	box.add_child(_label("VALIDAÇÃO CONCLUÍDA", 24, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("%d mapas  •  %d inválidos  •  %d fallbacks\n%d assinaturas únicas" % [int(report.requested), int(report.invalid), int(report.fallbacks), int(report.unique_signatures)], 16, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_button("OK", _close_modal, true))
 
 func show_progression() -> void:
 	screen = &"progression"
@@ -1343,7 +1768,7 @@ func show_progression() -> void:
 	var back_button := _button("‹  MENU", show_main_menu, false, 125)
 	back_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	top.add_child(back_button)
-	var heading := _label("PROGRESSÃO", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	var heading := _label("PERFIL E PROGRESSÃO", 26 if compact else 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
 	top.add_child(_currency_chip())
@@ -1489,14 +1914,13 @@ func show_profile_editor() -> void:
 	name_box.add_theme_constant_override("separation", 6)
 	identity_row.add_child(name_box)
 	name_box.add_child(_label("NOME DO JOGADOR", 13, COLOR_CYAN))
-	_profile_name_input = LineEdit.new()
+	_profile_name_input = _android_text_input()
 	_profile_name_input.name = "PlayerNameInput"
 	_profile_name_input.text = String(profile.get("name", "Jogador"))
 	_profile_name_input.placeholder_text = "Digite seu nome"
 	_profile_name_input.max_length = SaveService.PLAYER_NAME_MAX_LENGTH
 	_profile_name_input.custom_minimum_size = Vector2(0, 54)
 	_profile_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_profile_name_input.virtual_keyboard_enabled = true
 	_profile_name_input.accessibility_name = "Nome do jogador"
 	name_box.add_child(_profile_name_input)
 	name_box.add_child(_label("Até %d caracteres" % SaveService.PLAYER_NAME_MAX_LENGTH, 11, COLOR_MUTED))
@@ -1563,6 +1987,7 @@ func show_quick_match_setup() -> void:
 	_clear_screen()
 	var compact_layout := _is_compact_layout()
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	safe_root.add_child(scroll)
@@ -1614,7 +2039,7 @@ func show_career_hub() -> void:
 	var standing: Dictionary = summary.get("standing", {})
 	var ranking: Dictionary = summary.get("ranking", {})
 	var competitive_context: Dictionary = summary.get("competitive_context", {})
-	var root := _career_screen_root("LIGAS", show_main_menu)
+	var root := _career_screen_root("LIGA COMPETITIVA", show_main_menu)
 	var overview := _panel()
 	root.add_child(overview)
 	var overview_box := VBoxContainer.new()
@@ -1662,7 +2087,7 @@ func show_career_hub() -> void:
 	_enforce_career_touch_targets(root)
 
 func _show_career_welcome() -> void:
-	var root := _career_screen_root("LIGAS", show_main_menu)
+	var root := _career_screen_root("LIGA COMPETITIVA", show_main_menu)
 	var panel := _panel()
 	root.add_child(panel)
 	var box := VBoxContainer.new()
@@ -1749,7 +2174,7 @@ func show_career_section(section: String) -> void:
 	screen = StringName("career_%s" % section)
 	_clear_screen()
 	var titles := {"standings":"CLASSIFICAÇÃO", "calendar":"CALENDÁRIO", "ranking":"RANKING", "history":"HISTÓRICO"}
-	var root := _career_screen_root(String(titles.get(section, "LIGAS")), show_career_hub)
+	var root := _career_screen_root(String(titles.get(section, "LIGA COMPETITIVA")), show_career_hub)
 	match section:
 		"standings": _populate_career_standings(root)
 		"calendar": _populate_career_calendar(root)
@@ -2077,6 +2502,141 @@ func _run_career_reload_smoke() -> void:
 	print("LEAGUE_RELOAD_SMOKE: PASS • divisão, classificação, histórico, recompensas e XP carregados após processo fechado")
 	get_tree().quit(0)
 
+func _run_reference_opening_smoke(capture_result: bool = false) -> void:
+	# O smoke valida a disputa diretamente; o tutorial modal bloquearia a física
+	# antes da primeira tacada e não faz parte deste fluxo.
+	SaveService.data["tutorial_complete"] = true
+	current_mode = &"eight_ball"
+	if current_region.is_empty():
+		current_region = {"id":"opening_test", "name":"Saída", "felt":"#127b91", "rail":"#35144e", "accent":"#58e39b", "difficulty":&"normal"}
+	current_npc = {"id":"opening_test", "name":"Rival", "rank":1, "reward":0, "difficulty":&"normal", "portrait":0}
+	show_match()
+	await get_tree().process_frame
+	# O jogador só consegue atirar depois de a tela aparecer. Deixar a primeira
+	# compilação visual terminar impede que o perfil da física conte o warm-up.
+	await get_tree().create_timer(0.35).timeout
+	var passed := game != null and game._lag_active and not game.controls_locked
+	if passed:
+		passed = game._execute_shot(0, 0.46, Vector2.ZERO)
+	var deadline := Time.get_ticks_msec() + 35000
+	var max_frame_ms := 0.0
+	var saw_retained_player_ball := false
+	var saw_visible_result := false
+	var result_captured := false
+	while passed and Time.get_ticks_msec() < deadline and (game._lag_active or game._opening_draw_visible):
+		await get_tree().process_frame
+		max_frame_ms = maxf(max_frame_ms, get_process_delta_time() * 1000.0)
+		if game._lag_player == 1 and game._lag_finished[0]:
+			saw_retained_player_ball = game._lag_positions[0] != Vector2.ZERO
+		if game._lag_result_visible and game._lag_finished[0] and game._lag_finished[1]:
+			saw_visible_result = true
+			if capture_result and not result_captured:
+				var result_image := get_viewport().get_texture().get_image()
+				if result_image != null:
+					var capture_directory_error := DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://.tooling"))
+					if capture_directory_error == OK and result_image.save_png("res://.tooling/capture-opening-result.png") == OK:
+						result_captured = true
+	passed = passed and saw_retained_player_ball and saw_visible_result and not game._lag_active and game.balls.size() == 16 and game._rack_shot_number == 0 and (not capture_result or result_captured)
+	if passed and game.opening_player == 0:
+		game._ball_by_number(0).position = Vector2(230, 250)
+		game._set_ball_in_hand(false)
+		passed = game._execute_shot(0, 0.92, Vector2.ZERO)
+		deadline = Time.get_ticks_msec() + 20000
+		while game._shot_active and Time.get_ticks_msec() < deadline:
+			await get_tree().process_frame
+		passed = passed and not game._shot_active
+	if not passed:
+		print("REFERENCE_OPENING_STATE lag=", game._lag_active, " player=", game._lag_player, " shot=", game._shot_active, " finished=", game._lag_finished, " distances=", game._lag_distances, " retained=", saw_retained_player_ball, " result=", saw_visible_result, " balls=", game.balls.size(), " rack=", game._rack_shot_number, " locked=", game.controls_locked)
+	print("REFERENCE_OPENING_SMOKE: ", "PASS" if passed else "FAIL", " • duas brancas visíveis, vencedor, reorganização e saída • pico frame=", max_frame_ms, "ms")
+	if not passed:
+		push_error("Disputa de saída não chegou à partida")
+	get_tree().quit(0 if passed else 1)
+
+func _run_challenge_integration_smoke() -> void:
+	SaveService.data = SaveService.defaults()
+	SaveService.data["tutorial_complete"] = true
+	ProgressionManager.reset_for_tests()
+	ChallengeModeManager.reset_for_tests()
+	var coins_before: int = int(SaveService.data.get("coins", 0))
+	ChallengeModeManager.start_run(606060, 1)
+	var fixture: Dictionary = ProceduralChallengeGenerator.generate(606060, 1, 0, "challenge")
+	fixture.merge({"type":"pocket_target", "name":"Caçapa marcada", "target_numbers":[2], "blocker_numbers":[], "modifiers":[], "required_pocket":2, "shot_limit":1, "time_limit":0, "objective":"Encaçape a bola 2 na caçapa superior direita.", "layout":{"cue":[650.0, 350.0], "balls":[{"number":2, "target":true, "position":[850.0, 150.0]}]}}, true)
+	ChallengeModeManager.state.run.map.nodes[0]["challenge"] = fixture
+	show_challenge_map()
+	await get_tree().process_frame
+	var available: Array[String] = ChallengeModeManager.available_node_ids()
+	if available.is_empty():
+		push_error("CHALLENGE_INTEGRATION_SMOKE: mapa sem primeiro nó disponível")
+		get_tree().quit(1)
+		return
+	_on_challenge_node_selected(available[0])
+	await get_tree().process_frame
+	var selected: Dictionary = ChallengeModeManager.current_challenge()
+	if selected.is_empty() or modal == null:
+		push_error("CHALLENGE_INTEGRATION_SMOKE: seleção do nó falhou")
+		get_tree().quit(1)
+		return
+	var play_button: Button = null
+	for button_node: Node in modal.find_children("*", "Button", true, false):
+		var candidate_button := button_node as Button
+		if candidate_button.text == "JOGAR":
+			play_button = candidate_button
+			break
+	if play_button == null:
+		push_error("CHALLENGE_INTEGRATION_SMOKE: detalhes sem botão JOGAR")
+		get_tree().quit(1)
+		return
+	play_button.pressed.emit()
+	await get_tree().process_frame
+	var selected_targets: Array = selected.get("target_numbers", [])
+	var selected_blockers: Array = selected.get("blocker_numbers", [])
+	var physics_ready := game != null and game.game_mode == &"challenge" and game.balls.size() == selected_targets.size() + selected_blockers.size() + 1
+	if physics_ready:
+		physics_ready = game._execute_shot(Vector2(1, -1).angle(), 0.35, Vector2(0, -0.3))
+		var deadline := Time.get_ticks_msec() + 20000
+		while game != null and not game._mode_finished and Time.get_ticks_msec() < deadline:
+			await get_tree().process_frame
+	await get_tree().process_frame
+	var meta: Dictionary = ChallengeModeManager.state.get("meta", {})
+	var run: Dictionary = ChallengeModeManager.current_run()
+	var passed := (
+		physics_ready
+		and Array(run.get("completed", [])).size() == 1
+		and int(run.get("score", 0)) > 0
+		and int(meta.get("total_challenges", 0)) == 1
+		and int(SaveService.data.get("coins", 0)) > coins_before
+		and ProgressionManager.total_xp() > 0
+		and SaveService.save_now()
+	)
+	if passed:
+		print("CHALLENGE_INTEGRATION_SMOKE: PASS • mapa, seleção, mesa física, conclusão, estrelas, moedas, XP e save")
+		get_tree().quit(0)
+		return
+	push_error("CHALLENGE_INTEGRATION_SMOKE: FAIL • physics=%s • type=%s • targets=%s • blockers=%s • balls=%d • run=%s" % [physics_ready, String(selected.get("type", "")), selected_targets, selected_blockers, game.balls.size() if game != null else -1, JSON.stringify(run)])
+	get_tree().quit(1)
+
+func _run_challenge_reload_smoke() -> void:
+	var state_snapshot: Dictionary = ChallengeModeManager.snapshot()
+	var meta: Dictionary = state_snapshot.get("meta", {})
+	var run: Dictionary = state_snapshot.get("run", {})
+	var map_validation: Dictionary = ChallengeMapGenerator.validate(run.get("map", {}))
+	var passed := (
+		bool(run.get("active", false))
+		and Array(run.get("completed", [])).size() == 1
+		and int(run.get("score", 0)) > 0
+		and int(meta.get("total_challenges", 0)) == 1
+		and bool(map_validation.get("valid", false))
+		and ProgressionManager.total_xp() > 0
+	)
+	show_challenge_map()
+	await get_tree().process_frame
+	if passed and screen == &"challenge_map":
+		print("CHALLENGE_RELOAD_SMOKE: PASS • run, mapa, recordes, moedas e XP carregados após processo fechado")
+		get_tree().quit(0)
+		return
+	push_error("CHALLENGE_RELOAD_SMOKE: FAIL")
+	get_tree().quit(1)
+
 func _run_progression_integration_smoke() -> void:
 	SaveService.data = SaveService.defaults()
 	SaveService.data["tutorial_complete"] = true
@@ -2202,6 +2762,80 @@ func _run_profile_reload_smoke() -> void:
 	push_error("PROFILE_RELOAD_SMOKE: FAIL")
 	get_tree().quit(1)
 
+func _run_music_integration_smoke() -> void:
+	SaveService.data = SaveService.defaults()
+	AudioService.apply_music_settings(SaveService.data.settings)
+	show_settings()
+	await get_tree().process_frame
+	var music_toggle := modal.find_child("MusicEnabledToggle", true, false) as CheckButton
+	var music_slider := modal.find_child("MusicVolumeSlider", true, false) as HSlider
+	var save_button: Button = null
+	for button_node: Node in modal.find_children("*", "Button", true, false):
+		if button_node is Button and (button_node as Button).text == tr(&"save_close"):
+			save_button = button_node as Button
+			break
+	if music_toggle == null or music_slider == null or save_button == null:
+		push_error("MUSIC_INTEGRATION_SMOKE: controles de música ausentes nas opções")
+		get_tree().quit(1)
+		return
+	music_toggle.button_pressed = false
+	save_button.pressed.emit()
+	await get_tree().process_frame
+	var disabled_ok: bool = not bool(SaveService.data.settings.get("music_enabled", true)) and not AudioService.music_should_play() and not AudioService.music_is_playing()
+	show_settings()
+	await get_tree().process_frame
+	music_toggle = modal.find_child("MusicEnabledToggle", true, false) as CheckButton
+	music_slider = modal.find_child("MusicVolumeSlider", true, false) as HSlider
+	save_button = null
+	for button_node: Node in modal.find_children("*", "Button", true, false):
+		if button_node is Button and (button_node as Button).text == tr(&"save_close"):
+			save_button = button_node as Button
+			break
+	music_toggle.button_pressed = true
+	music_slider.value = 60.0
+	save_button.pressed.emit()
+	await _wait_for_music_smoke()
+	var enabled_ok: bool = (
+		bool(SaveService.data.settings.get("music_enabled", false))
+		and is_equal_approx(float(SaveService.data.settings.get("music_volume", 0.0)), 0.6)
+		and AudioService.music_should_play()
+		and (AudioService.music_is_playing() or not AudioService.music_playback_allowed())
+		and AudioService.music_loops()
+		and is_equal_approx(AudioService.music_volume_value(), 0.6)
+	)
+	if disabled_ok and enabled_ok and SaveService.save_now():
+		print("MUSIC_INTEGRATION_SMOKE: PASS • opções, volume, desligamento, loop e save")
+		await AudioService.shutdown_music_for_quit()
+		get_tree().quit(0)
+		return
+	push_error("MUSIC_INTEGRATION_SMOKE: FAIL")
+	get_tree().quit(1)
+
+func _run_music_reload_smoke() -> void:
+	await _wait_for_music_smoke()
+	var passed: bool = (
+		bool(SaveService.data.settings.get("music_enabled", false))
+		and is_equal_approx(float(SaveService.data.settings.get("music_volume", 0.0)), 0.6)
+		and AudioService.music_should_play()
+		and (AudioService.music_is_playing() or not AudioService.music_playback_allowed())
+		and AudioService.music_loops()
+		and is_equal_approx(AudioService.music_volume_value(), 0.6)
+	)
+	if passed:
+		print("MUSIC_RELOAD_SMOKE: PASS • música e volume sobreviveram ao processo fechado")
+		await AudioService.shutdown_music_for_quit()
+		get_tree().quit(0)
+		return
+	push_error("MUSIC_RELOAD_SMOKE: FAIL")
+	get_tree().quit(1)
+
+func _wait_for_music_smoke() -> void:
+	if not AudioService.music_should_play() or not AudioService.music_playback_allowed():
+		return
+	var deadline: int = Time.get_ticks_msec() + 10000
+	while not AudioService.music_is_playing() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+
 func _start_mode(mode: StringName) -> void:
 	story_match_active = false
 	current_mode = mode
@@ -2229,7 +2863,7 @@ func show_lan_lobby() -> void:
 	var back_button := _button("‹  MENU", _leave_lan_lobby, false, 130)
 	back_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	top.add_child(back_button)
-	var heading := _label("VERSUS • SALA ONLINE", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	var heading := _label("MULTIJOGADOR ONLINE", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
 	var top_spacer := Control.new()
@@ -2270,11 +2904,10 @@ func show_lan_lobby() -> void:
 	join_panel.add_child(join_box)
 	join_box.add_child(_label("ENTRAR NA PARTIDA", 26, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	join_box.add_child(_label("Digite apenas o código enviado pelo anfitrião.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-	_lan_address_input = LineEdit.new()
+	_lan_address_input = _android_text_input()
 	_lan_address_input.placeholder_text = "CÓDIGO DE 6 CARACTERES"
 	_lan_address_input.max_length = 6
 	_lan_address_input.text = _lan_address_text
-	_lan_address_input.virtual_keyboard_enabled = true
 	_lan_address_input.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_DEFAULT
 	_lan_address_input.clear_button_enabled = true
 	_lan_address_input.focus_mode = Control.FOCUS_ALL
@@ -2297,11 +2930,6 @@ func show_lan_lobby() -> void:
 	_lan_address_input.add_theme_stylebox_override("focus", address_focus_style)
 	_lan_address_input.text_changed.connect(_on_lan_address_text_changed)
 	_lan_address_input.text_submitted.connect(func(_value: String) -> void: _join_lan_game())
-	_lan_address_input.focus_entered.connect(_request_lan_address_keyboard)
-	_lan_address_input.gui_input.connect(func(event: InputEvent) -> void:
-		if (event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed) or (event is InputEventMouseButton and (event as InputEventMouseButton).pressed):
-			_request_lan_address_keyboard.call_deferred()
-	)
 	join_box.add_child(_lan_address_input)
 	var join_spacer := Control.new()
 	join_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2338,31 +2966,6 @@ func _on_lan_address_text_changed(value: String) -> void:
 func _on_online_room_created(code: String) -> void:
 	if _lan_room_code_label != null and is_instance_valid(_lan_room_code_label):
 		_lan_room_code_label.text = "  ".join(code.split(""))
-
-func _request_lan_address_keyboard() -> void:
-	if _lan_address_input == null or not is_instance_valid(_lan_address_input):
-		return
-	if _lan_keyboard_request_pending:
-		return
-	_lan_keyboard_request_pending = true
-	_show_lan_address_keyboard.call_deferred()
-
-func _show_lan_address_keyboard() -> void:
-	_lan_keyboard_request_pending = false
-	if _lan_address_input == null or not is_instance_valid(_lan_address_input):
-		return
-	_lan_address_input.grab_focus()
-	_lan_address_input.caret_column = _lan_address_input.text.length()
-	if OS.has_feature("android") or OS.has_feature("mobile"):
-		var caret := _lan_address_input.caret_column
-		DisplayServer.virtual_keyboard_show(
-			_lan_address_input.text,
-			_lan_address_input.get_global_rect(),
-			DisplayServer.KEYBOARD_TYPE_DEFAULT,
-			128,
-			caret,
-			caret
-		)
 
 func _on_lan_status_changed(message: String, is_error: bool) -> void:
 	if _lan_status_label != null and is_instance_valid(_lan_status_label):
@@ -2425,6 +3028,8 @@ func show_modes() -> void:
 	screen = &"modes"
 	_clear_screen()
 	var root_box := VBoxContainer.new()
+	root_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_theme_constant_override("separation", 14)
 	safe_root.add_child(root_box)
 	var top := HBoxContainer.new()
@@ -2432,24 +3037,30 @@ func show_modes() -> void:
 	var modes_back := _button("‹  MENU", show_main_menu, false, 130)
 	modes_back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	top.add_child(modes_back)
-	var heading := _label("MODOS ESPECIAIS", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	var heading := _label("MODOS COMPETITIVOS", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
 	top.add_child(_currency_chip())
-	root_box.add_child(_label("Oito desafios jogáveis, cada um com mesa, objetivo e condição de vitória próprios.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-	root_box.add_child(_difficulty_selector_panel("DIFICULDADE DO RIVAL", "Vale para os oito modos abaixo, todos disputados contra a IA."))
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.call("set_scrollbars_hidden", false)
 	scroll.follow_focus = true
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_child(scroll)
+	var content := VBoxContainer.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_theme_constant_override("separation", 14)
+	scroll.add_child(content)
+	content.add_child(_label("Oito desafios jogáveis, cada um com mesa, objetivo e condição de vitória próprios.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	content.add_child(_difficulty_selector_panel("DIFICULDADE DO RIVAL", "Vale para os oito modos abaixo, todos disputados contra a IA."))
 	var grid := GridContainer.new()
 	grid.columns = _responsive_menu_columns()
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_theme_constant_override("h_separation", 14)
 	grid.add_theme_constant_override("v_separation", 14)
-	scroll.add_child(grid)
+	content.add_child(grid)
 	for mode_data in SPECIAL_MODES:
 		var card := _panel()
 		card.custom_minimum_size.y = 245
@@ -2871,6 +3482,7 @@ func _add_tournament_campaign_results(parent: VBoxContainer) -> void:
 	if results.is_empty():
 		return
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.custom_minimum_size.y = 125
 	parent.add_child(scroll)
 	var list := VBoxContainer.new()
@@ -3007,6 +3619,8 @@ func show_story_entry() -> void:
 	screen = &"story_entry"
 	_clear_screen()
 	var root_box := VBoxContainer.new()
+	root_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_theme_constant_override("separation", 14)
 	safe_root.add_child(root_box)
 	var top := HBoxContainer.new()
@@ -3014,7 +3628,7 @@ func show_story_entry() -> void:
 	var back := _button("‹  MENU", show_main_menu, false, 130)
 	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	top.add_child(back)
-	var heading := _label("MODO HISTÓRIA • A ÚLTIMA TACADA", 28, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	var heading := _label("HISTÓRIA • A ÚLTIMA TACADA", 28, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
 	top.add_child(_currency_chip())
@@ -3038,6 +3652,7 @@ func show_story_entry() -> void:
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.call(&"set_scrollbars_hidden", false)
 	root_box.add_child(scroll)
 	var slots_grid := GridContainer.new()
 	slots_grid.columns = _responsive_menu_columns()
@@ -3091,6 +3706,8 @@ func show_regions() -> void:
 	screen = &"regions"
 	_clear_screen()
 	var root_box := VBoxContainer.new()
+	root_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_theme_constant_override("separation", 14)
 	safe_root.add_child(root_box)
 	var top := HBoxContainer.new()
@@ -3098,7 +3715,7 @@ func show_regions() -> void:
 	var story_back := _button("‹  SAVES", show_story_entry, false, 130)
 	story_back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	top.add_child(story_back)
-	var heading := _label("MODO HISTÓRIA • A ÚLTIMA TACADA", 28, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	var heading := _label("HISTÓRIA • A ÚLTIMA TACADA", 28, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
 	top.add_child(_currency_chip())
@@ -3109,6 +3726,7 @@ func show_regions() -> void:
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.call(&"set_scrollbars_hidden", false)
 	root_box.add_child(scroll)
 	var cards := GridContainer.new()
 	cards.columns = _responsive_menu_columns()
@@ -3158,6 +3776,8 @@ func show_region_story(region_data: Dictionary) -> void:
 		SaveService.save_now()
 	_clear_screen()
 	var root_box := VBoxContainer.new()
+	root_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_theme_constant_override("separation", 12)
 	safe_root.add_child(root_box)
 	var top := HBoxContainer.new()
@@ -3178,6 +3798,7 @@ func show_region_story(region_data: Dictionary) -> void:
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.call(&"set_scrollbars_hidden", false)
 	root_box.add_child(scroll)
 	var roster := GridContainer.new()
 	roster.columns = _responsive_menu_columns()
@@ -3224,14 +3845,23 @@ func _show_npc_dialogue(region_data: Dictionary, npc_data: Dictionary) -> void:
 	_dialogue_lines = StoryContent.conversation_for(npc_data, SaveService.story_state())
 	_dialogue_index = 0
 	var dialog_panel := _modal_panel(Vector2(920, 500))
-	var layout := HBoxContainer.new()
+	var dialogue_scroll: ScrollContainer = TouchScrollContainerScene.new()
+	dialogue_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	dialogue_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	dialogue_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dialogue_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	dialogue_scroll.call(&"set_scrollbars_hidden", false)
+	dialog_panel.add_child(dialogue_scroll)
+	var stack_dialogue := get_viewport_rect().size.x < 720.0
+	var layout: BoxContainer = VBoxContainer.new() if stack_dialogue else HBoxContainer.new()
+	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	layout.add_theme_constant_override("separation", 26)
-	dialog_panel.add_child(layout)
+	dialogue_scroll.add_child(layout)
 	var identity := VBoxContainer.new()
-	identity.custom_minimum_size.x = 285
+	identity.custom_minimum_size.x = 0 if stack_dialogue else 245
 	identity.add_theme_constant_override("separation", 9)
 	layout.add_child(identity)
-	_dialogue_portrait = _portrait(int(npc_data.portrait), Vector2(265, 315))
+	_dialogue_portrait = _portrait(int(npc_data.portrait), Vector2(170, 155) if stack_dialogue else Vector2(225, 280))
 	identity.add_child(_dialogue_portrait)
 	identity.add_child(_label(String(npc_data.name), 26, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
 	identity.add_child(_label(String(npc_data.role).to_upper(), 12, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
@@ -3267,7 +3897,7 @@ func _show_npc_dialogue(region_data: Dictionary, npc_data: Dictionary) -> void:
 	speech_box.add_child(_dialogue_body_label)
 	_dialogue_progress_label = _label("", 16, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 	speech_box.add_child(_dialogue_progress_label)
-	var actions := HBoxContainer.new()
+	var actions: Container = VBoxContainer.new() if stack_dialogue else HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 10)
 	conversation.add_child(actions)
 	actions.add_child(_button("AGORA NÃO", _close_modal, false))
@@ -3288,7 +3918,9 @@ func _render_npc_dialogue_page() -> void:
 	for index in range(_dialogue_lines.size()):
 		dots += "●  " if index == _dialogue_index else ("•  " if index < _dialogue_index else "○  ")
 	_dialogue_progress_label.text = dots.strip_edges()
-	_dialogue_next_button.text = "ACEITAR DESAFIO" if _dialogue_index == _dialogue_lines.size() - 1 else "CONTINUAR  ›"
+	var next_action_text := "ACEITAR DESAFIO" if _dialogue_index == _dialogue_lines.size() - 1 else "CONTINUAR  ›"
+	_dialogue_next_button.text = APP_ICON_LIBRARY.clean_button_label(next_action_text)
+	_dialogue_next_button.icon = APP_ICON_LIBRARY.texture(APP_ICON_LIBRARY.icon_id_for_text(next_action_text))
 	if _dialogue_tween != null and _dialogue_tween.is_valid():
 		_dialogue_tween.kill()
 	_dialogue_tween = create_tween()
@@ -3373,7 +4005,7 @@ func show_shop(focus_id: String = "") -> void:
 	var top := HBoxContainer.new()
 	root_box.add_child(top)
 	top.add_child(_button("‹  VOLTAR", show_main_menu, false, 130))
-	var heading := _label("LOJA OFICIAL • TACOS", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	var heading := _label("EQUIPAMENTOS • TACOS", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
 	top.add_child(_currency_chip())
@@ -3497,7 +4129,7 @@ func show_customization(category: String = "cue", focus_id: String = "") -> void
 	var top := HBoxContainer.new()
 	root_box.add_child(top)
 	top.add_child(_button("‹  VOLTAR", show_main_menu, false, 130))
-	var heading := _label("LOJA OFICIAL • VISUAIS", 27, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	var heading := _label("EQUIPAMENTOS • VISUAIS", 27, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
 	top.add_child(_currency_chip())
@@ -3514,7 +4146,11 @@ func show_customization(category: String = "cue", focus_id: String = "") -> void
 	if category == "effects":
 		root_box.add_child(_cosmetic_effect_settings())
 	var viewport_width := get_viewport_rect().size.x
-	var content: BoxContainer = VBoxContainer.new() if viewport_width < 900.0 else HBoxContainer.new()
+	var content: BoxContainer
+	if viewport_width < 900.0:
+		content = VBoxContainer.new()
+	else:
+		content = HBoxContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	content.add_theme_constant_override("separation", 12)
@@ -3652,7 +4288,7 @@ func show_powerup_shop() -> void:
 	var top := HBoxContainer.new()
 	root_box.add_child(top)
 	top.add_child(_button("‹  MENU", show_main_menu, false, 130))
-	var heading := _label("OFICINA NEON", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	var heading := _label("EQUIPAMENTOS • POWER-UPS", 28, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
 	top.add_child(_currency_chip())
@@ -3704,7 +4340,7 @@ func _workshop_tabs(active_tab: StringName) -> GridContainer:
 	tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tabs.add_theme_constant_override("h_separation", 10)
 	tabs.add_theme_constant_override("v_separation", 10)
-	var cue_tab := _button("EQUIPAMENTO  •  %d" % GameContent.cues().size(), show_shop, active_tab == &"cues", 210)
+	var cue_tab := _button("TACOS  •  %d" % GameContent.cues().size(), show_shop, active_tab == &"cues", 210)
 	var cosmetic_tab := _button("VISUAIS  •  %d" % (CosmeticData.ITEMS.size() - 1), _open_customization, active_tab == &"cosmetics", 230)
 	var powerup_tab := _button("POWER-UPS  •  %d" % GameContent.POWERUPS.size(), show_powerup_shop, active_tab == &"powerups", 210)
 	cue_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3732,8 +4368,10 @@ func show_match() -> void:
 	_progression_match_event_id = _new_progression_event_id(String(current_mode))
 	game = PoolSimulationScene.new()
 	game.name = "PoolSimulation"
-	var simulation_mode: StringName = current_mode if current_mode in [&"practice", &"eight_ball", &"nine_ball", &"ten_ball", &"odd_even", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade"] else &"eight_ball"
+	var simulation_mode: StringName = current_mode if current_mode in [&"practice", &"eight_ball", &"nine_ball", &"ten_ball", &"odd_even", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade", &"challenge"] else &"eight_ball"
 	game.configure_mode(simulation_mode)
+	if current_mode == &"challenge":
+		game.configure_challenge(challenge_training_config if challenge_training_active else ChallengeModeManager.current_challenge())
 	if current_mode == &"lan_versus":
 		game.configure_lan(MultiplayerManager.local_player, MultiplayerManager.is_host)
 	current_cue = GameContent.cue(String(SaveService.data.selected_cue))
@@ -3741,9 +4379,11 @@ func show_match() -> void:
 	game.configure_graphics_quality(StringName(SaveService.data.settings.get("graphics", "auto")))
 	game.configure_cosmetics(CosmeticManager.match_loadout(), CosmeticManager.effect_quality(StringName(SaveService.data.settings.get("graphics", "auto"))))
 	game.configure_ai_quality(&"high")
-	game.configure_rival(String(current_npc.name), _rival_difficulty_for_match(), current_npc.get("personality", &"strategic"))
+	var rival_cue := GameContent.cue(String(current_npc.get("cue_id", "cue_01")))
+	game.configure_rival(String(current_npc.name), _rival_difficulty_for_match(), current_npc.get("personality", &"strategic"), rival_cue)
 	game.status_changed.connect(_on_status_changed)
 	game.turn_changed.connect(_on_turn_changed)
+	game.turn_clock_changed.connect(_on_turn_clock_changed)
 	game.match_finished.connect(_on_match_finished)
 	game.motion_changed.connect(_on_motion_changed)
 	game.pull_changed.connect(_on_pull_changed)
@@ -3760,6 +4400,7 @@ func show_match() -> void:
 	add_child(game)
 	move_child(game, 4)
 	var overlay := VBoxContainer.new()
+	overlay.clip_contents = true
 	overlay.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	overlay.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	overlay.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -3773,11 +4414,12 @@ func show_match() -> void:
 	_aim_hold_timer.timeout.connect(_on_aim_hold_timeout)
 	overlay.add_child(_aim_hold_timer)
 	var top := HBoxContainer.new()
+	top.clip_contents = true
 	top.custom_minimum_size.y = 68 if current_mode == &"mode_61" else (52 if compact else 60)
 	top.add_theme_constant_override("separation", 8 if compact else 15)
 	overlay.add_child(top)
 	var player_panel := _panel()
-	player_panel.custom_minimum_size.x = 140 if compact else 210
+	player_panel.custom_minimum_size.x = 148 if compact else 220
 	top.add_child(player_panel)
 	var player_stack := VBoxContainer.new()
 	player_stack.add_theme_constant_override("separation", 2)
@@ -3786,8 +4428,10 @@ func show_match() -> void:
 	player_box.add_theme_constant_override("separation", 10)
 	player_stack.add_child(player_box)
 	turn_label = _label(String(CareerManager.state.get("player_name", tr(&"player_you"))) if career_match_active else tr(&"player_you"), 20, COLOR_CYAN)
+	turn_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	player_box.add_child(turn_label)
 	group_label = _label(tr(&"group_open"), 16, COLOR_MUTED)
+	group_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	group_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	group_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	player_box.add_child(group_label)
@@ -3799,16 +4443,18 @@ func show_match() -> void:
 	level_row.add_child(level_hud_label)
 	level_hud_bar = _xp_progress_bar(int(hud_progression.get("current_xp", 0)), int(hud_progression.get("xp_required", 0)), 6)
 	level_row.add_child(level_hud_bar)
-	var rival_portrait := _portrait(int(current_npc.portrait), Vector2(48, 48))
+	var rival_portrait := _portrait(int(current_npc.portrait), Vector2(52, 52))
 	rival_portrait.visible = not compact
 	top.add_child(rival_portrait)
 	var rival_info := VBoxContainer.new()
 	rival_info.custom_minimum_size.x = 118 if compact else 170
 	top.add_child(rival_info)
 	var opponent_name := ("CONVIDADO" if MultiplayerManager.is_host else "ANFITRIÃO") if current_mode == &"lan_versus" else String(current_npc.name)
-	rival_info.add_child(_label(opponent_name, 17, COLOR_GOLD))
+	var opponent_name_label := _label(opponent_name, 17, COLOR_GOLD)
+	opponent_name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	rival_info.add_child(opponent_name_label)
 	var active_difficulty_label := _match_difficulty_label(game.ai_difficulty).to_upper()
-	var opponent_subtitle := "LIGA • PARTIDA OFICIAL" if career_match_active else ("TORNEIO • %s • IA %s" % [TournamentManager.stage_label(String(TournamentManager.state.get("current_stage", "groups"))), active_difficulty_label] if tournament_match_active else ("VERSUS • SALA ONLINE" if current_mode == &"lan_versus" else (("%s • %s • IA %s" % [String(current_npc.match_context), String(current_npc.mode_label).to_upper(), active_difficulty_label]) if story_match_active else (("%s • IA %s" % [_current_mode_name(), active_difficulty_label]) if _is_special_mode() else (("PARTIDA RÁPIDA • IA %s" % active_difficulty_label) if _selected_difficulty_active else String(current_region.difficulty_label))))))
+	var opponent_subtitle := "LIGA • PARTIDA OFICIAL" if career_match_active else ("TORNEIO • %s • IA %s" % [TournamentManager.stage_label(String(TournamentManager.state.get("current_stage", "groups"))), active_difficulty_label] if tournament_match_active else ("MULTIJOGADOR ONLINE" if current_mode == &"lan_versus" else (("%s • %s • IA %s" % [String(current_npc.match_context), String(current_npc.mode_label).to_upper(), active_difficulty_label]) if story_match_active else (("%s • IA %s" % [_current_mode_name(), active_difficulty_label]) if _is_special_mode() else (("PARTIDA RÁPIDA • IA %s" % active_difficulty_label) if _selected_difficulty_active else String(current_region.difficulty_label))))))
 	var opponent_subtitle_label := _label(opponent_subtitle, 12, COLOR_MUTED)
 	opponent_subtitle_label.visible = not compact
 	rival_info.add_child(opponent_subtitle_label)
@@ -3816,11 +4462,18 @@ func show_match() -> void:
 	match_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	match_center.alignment = BoxContainer.ALIGNMENT_CENTER
 	match_center.add_theme_constant_override("separation", 0)
-	top.add_child(match_center)
+	if compact:
+		overlay.add_child(match_center)
+	else:
+		top.add_child(match_center)
 	status_label = _label(tr(&"status_your_turn"), 18, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	status_label.autowrap_mode = TextServer.AUTOWRAP_OFF if controls_on_side else TextServer.AUTOWRAP_WORD_SMART
+	status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	status_label.visible = current_mode != &"mode_61"
 	match_center.add_child(status_label)
 	mode_stats_label = _label(game.get_mode_summary(), 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	mode_stats_label.autowrap_mode = TextServer.AUTOWRAP_OFF if controls_on_side else TextServer.AUTOWRAP_WORD_SMART
+	mode_stats_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	mode_stats_label.visible = _is_special_mode() and current_mode != &"mode_61"
 	match_center.add_child(mode_stats_label)
 	if current_mode == &"mode_61":
@@ -3830,24 +4483,36 @@ func show_match() -> void:
 		mode_61_hud = Mode61HUD.new()
 		mode_61_hud.configure("JOGADOR", opponent_name.to_upper(), game.point_rules.target_score)
 		match_center.add_child(mode_61_hud)
-	var pause_button := _button("Ⅱ", show_pause, false, 64)
-	pause_button.custom_minimum_size.y = 62
+	turn_clock_label = _label("TACADA —", 16, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	turn_clock_label.name = "TurnClockLabel"
+	turn_clock_label.custom_minimum_size = Vector2(104 if compact else 122, 66)
+	turn_clock_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	turn_clock_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	turn_clock_label.visible = current_mode not in [&"practice", &"challenge", &"lan_versus"]
+	turn_clock_label.tooltip_text = "Cada tacada recebe de 20 a 30 segundos. Ao zerar, a vez passa."
+	turn_clock_label.accessibility_name = "Tempo restante da tacada"
+	top.add_child(turn_clock_label)
+	var clock_snapshot := game.get_turn_clock_snapshot()
+	_on_turn_clock_changed(int(clock_snapshot.seconds), int(clock_snapshot.limit), int(clock_snapshot.player))
+	var pause_button := _button("Ⅱ", show_pause, false, 68)
+	pause_button.custom_minimum_size.y = 66
 	pause_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	top.add_child(pause_button)
 
 	var play_row := HBoxContainer.new()
+	play_row.clip_contents = true
 	play_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	play_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	play_row.add_theme_constant_override("separation", 8)
 	overlay.add_child(play_row)
 	ball_drawer = PocketedBallDrawer.new()
-	ball_drawer.custom_minimum_size = Vector2(62 if compact else 76, 160)
+	ball_drawer.custom_minimum_size = Vector2(66 if compact else 80, 160)
 	play_row.add_child(ball_drawer)
 	game.ball_pocketed.connect(ball_drawer.add_ball)
 	game.ball_respotted.connect(ball_drawer.remove_ball)
 	_match_power_slot = Control.new()
 	_match_power_slot.name = "PowerCueArea"
-	_match_power_slot.custom_minimum_size = Vector2(82 if compact else 92, 236)
+	_match_power_slot.custom_minimum_size = Vector2(86 if compact else 98, 236)
 	_match_power_slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_match_power_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	play_row.add_child(_match_power_slot)
@@ -3863,7 +4528,7 @@ func show_match() -> void:
 	if controls_on_side:
 		var side_controls := VBoxContainer.new()
 		side_controls.name = "MatchControls"
-		side_controls.custom_minimum_size.x = 92 if compact else 104
+		side_controls.custom_minimum_size.x = 98 if compact else 110
 		side_controls.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		side_controls.alignment = BoxContainer.ALIGNMENT_CENTER
 		side_controls.add_theme_constant_override("separation", 8)
@@ -3874,16 +4539,22 @@ func show_match() -> void:
 	else:
 		var bottom_panel := _panel()
 		overlay.add_child(bottom_panel)
+		var bottom_stack := VBoxContainer.new()
+		bottom_panel.add_child(bottom_stack)
 		var bottom := HBoxContainer.new()
 		bottom.add_theme_constant_override("separation", 8 if compact else 14)
-		bottom_panel.add_child(bottom)
+		bottom.alignment = BoxContainer.ALIGNMENT_CENTER
 		controls_host = bottom
 		var aim_hint := _label("MOUSE/TOQUE: ARRASTE PARA MIRAR", 15, COLOR_CYAN)
 		aim_hint.visible = not compact
 		bottom.add_child(aim_hint)
 		pull_label = _label("PUXE O TACO E SOLTE PARA TACAR", 14 if compact else 17, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 		pull_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		bottom.add_child(pull_label)
+		pull_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		bottom_stack.add_child(pull_label)
+		bottom_stack.add_child(bottom)
+	pull_label.autowrap_mode = TextServer.AUTOWRAP_OFF if controls_on_side else TextServer.AUTOWRAP_WORD_SMART
+	pull_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var aim_controls: BoxContainer
 	if controls_on_side:
 		aim_controls = VBoxContainer.new()
@@ -3893,9 +4564,10 @@ func show_match() -> void:
 	if controls_on_side:
 		aim_controls.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	controls_host.add_child(aim_controls)
-	var side_button_width := (92 if compact else 104) if controls_on_side else 0
+	var side_button_width := (98 if compact else 110) if controls_on_side else 0
 	aim_left_button = _button("◀", Callable(self, "_adjust_player_aim").bind(-1), false, side_button_width if controls_on_side else 68)
-	aim_left_button.custom_minimum_size.y = 72
+	var match_control_height := 68.0 if compact else 76.0
+	aim_left_button.custom_minimum_size.y = match_control_height
 	aim_left_button.add_theme_font_size_override("font_size", 25)
 	aim_left_button.tooltip_text = "Ajustar a linha de direção para a esquerda"
 	aim_left_button.accessibility_name = "Mira para a esquerda"
@@ -3903,7 +4575,7 @@ func show_match() -> void:
 	aim_left_button.button_up.connect(_stop_aim_hold)
 	aim_controls.add_child(aim_left_button)
 	aim_right_button = _button("▶", Callable(self, "_adjust_player_aim").bind(1), false, side_button_width if controls_on_side else 68)
-	aim_right_button.custom_minimum_size.y = 72
+	aim_right_button.custom_minimum_size.y = match_control_height
 	aim_right_button.add_theme_font_size_override("font_size", 25)
 	aim_right_button.tooltip_text = "Ajustar a linha de direção para a direita"
 	aim_right_button.accessibility_name = "Mira para a direita"
@@ -3911,13 +4583,13 @@ func show_match() -> void:
 	aim_right_button.button_up.connect(_stop_aim_hold)
 	aim_controls.add_child(aim_right_button)
 	powerup_button = _button("⚡" if compact or controls_on_side else "⚡  %d" % _powerup_total(), show_match_powerups, false, side_button_width if controls_on_side else (68 if compact else 104))
-	powerup_button.custom_minimum_size.y = 72
+	powerup_button.custom_minimum_size.y = match_control_height
 	powerup_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL if controls_on_side else Control.SIZE_SHRINK_END
 	powerup_button.tooltip_text = "Abrir inventário de power-ups"
-	powerup_button.visible = current_mode != &"lan_versus" and not career_match_active and not (story_match_active and _editor_story_unlock_all)
+	powerup_button.visible = current_mode not in [&"lan_versus", &"challenge"] and not career_match_active and not (story_match_active and _editor_story_unlock_all)
 	controls_host.add_child(powerup_button)
 	spin_button = _button("●", show_spin_selector, false, side_button_width if controls_on_side else 72)
-	spin_button.custom_minimum_size.y = 72
+	spin_button.custom_minimum_size.y = match_control_height
 	spin_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL if controls_on_side else Control.SIZE_SHRINK_END
 	spin_button.add_theme_font_size_override("font_size", 36)
 	spin_button.add_theme_color_override("font_color", Color.WHITE)
@@ -3930,6 +4602,7 @@ func show_match() -> void:
 		or launch_args.has("special-rival-smoke") or launch_args.has("--special-rival-smoke")
 		or launch_args.has("mode61-smoke") or launch_args.has("--mode61-smoke")
 		or launch_args.has("visual-test-match") or launch_args.has("--visual-test-match")
+		or launch_args.has("visual-test-rival-cue") or launch_args.has("--visual-test-rival-cue")
 		or launch_args.has("visual-test-mode61") or launch_args.has("--visual-test-mode61")
 		or launch_args.has("visual-test-special") or launch_args.has("--visual-test-special")
 		or launch_args.has("visual-test-drawer") or launch_args.has("--visual-test-drawer")
@@ -3945,6 +4618,7 @@ func show_match() -> void:
 		show_controls_tutorial.call_deferred()
 	if mode_61_hud != null:
 		mode_61_hud.update_scores(game.point_rules.scores.duplicate(), game.point_rules.current_player, -1, 0, [], "PRIMEIRO A 61 VENCE", false)
+	_sync_match_input_state.call_deferred()
 
 func _powerup_total() -> int:
 	var total := 0
@@ -4054,9 +4728,12 @@ func _on_status_changed(key: String) -> void:
 		var translated := tr(key)
 		if status_label.text != translated:
 			status_label.text = translated
+	_sync_match_input_state()
+	_sync_match_input_state.call_deferred()
 
 func _on_turn_changed(player: int, group_key: StringName) -> void:
 	if turn_label == null:
+		_sync_match_input_state.call_deferred()
 		return
 	var local_turn: bool = player == (game.local_player if current_mode == &"lan_versus" and game != null else 0)
 	turn_label.text = tr(&"player_you") if local_turn else tr(&"player_rival")
@@ -4065,8 +4742,20 @@ func _on_turn_changed(player: int, group_key: StringName) -> void:
 		mode_61_hud.update_scores(game.point_rules.scores.duplicate(), game.point_rules.current_player, -1, 0, [], "", true)
 	var local_group: StringName = game.rules.group_label(game.local_player) if current_mode == &"lan_versus" and game != null else group_key
 	group_label.text = tr(local_group)
-	if spin_button != null and is_instance_valid(spin_button):
-		spin_button.disabled = not local_turn or (game != null and game.ball_in_hand)
+	_sync_match_input_state()
+	_sync_match_input_state.call_deferred()
+
+func _on_turn_clock_changed(seconds_remaining: int, time_limit: int, player: int) -> void:
+	if turn_clock_label == null or not is_instance_valid(turn_clock_label):
+		return
+	if seconds_remaining < 0:
+		turn_clock_label.text = "TACADA —"
+		turn_clock_label.modulate = COLOR_MUTED
+		return
+	turn_clock_label.text = "TACADA %02ds" % seconds_remaining
+	turn_clock_label.modulate = Color("#ff6f76") if seconds_remaining <= 5 else (COLOR_GOLD if seconds_remaining <= 10 else COLOR_CYAN)
+	var owner_name := "sua tacada" if player == 0 else "tacada de %s" % String(current_npc.name)
+	turn_clock_label.tooltip_text = "%s • limite sorteado: %d segundos" % [owner_name, time_limit]
 
 func _on_group_assigned(player: int, group_key: StringName) -> void:
 	var local_index: int = game.local_player if current_mode == &"lan_versus" and game != null else 0
@@ -4108,28 +4797,50 @@ func _show_group_notice(group_name: String) -> void:
 func _on_motion_changed(moving: bool) -> void:
 	if moving:
 		_stop_aim_hold()
-	if pull_label != null:
-		pull_label.text = "BOLAS EM MOVIMENTO…" if moving else "PUXE O TACO E SOLTE PARA TACAR"
-		pull_label.modulate = COLOR_MUTED if moving else COLOR_TEXT
+	_sync_match_input_state(moving)
+
+func _sync_match_input_state(moving_override: Variant = null) -> void:
+	var moving := game != null and game._shot_active if moving_override == null else bool(moving_override)
+	var local_turn := game != null and game._is_local_turn()
+	var input_locked := game == null or moving or game.controls_locked or game.paused or game.ball_in_hand or not local_turn
+	_update_pull_instruction(moving)
 	if spin_button != null and is_instance_valid(spin_button):
-		spin_button.disabled = moving
+		spin_button.disabled = input_locked
 	if aim_left_button != null and is_instance_valid(aim_left_button):
-		aim_left_button.disabled = moving
+		aim_left_button.disabled = input_locked
 	if aim_right_button != null and is_instance_valid(aim_right_button):
-		aim_right_button.disabled = moving
+		aim_right_button.disabled = input_locked
+
+func _update_pull_instruction(moving: bool) -> void:
+	if pull_label == null or not is_instance_valid(pull_label):
+		return
+	if game != null and game._lag_active:
+		if game._lag_result_visible:
+			pull_label.text = "RESULTADO DA DISPUTA • A PARTIDA COMEÇA EM INSTANTES"
+			pull_label.modulate = COLOR_GOLD
+		elif moving:
+			pull_label.text = "BOLA DA DISPUTA EM MOVIMENTO…"
+			pull_label.modulate = COLOR_MUTED
+		elif game._lag_player == 1:
+			pull_label.text = "VEZ DO RIVAL • COMPARE AS POSIÇÕES FINAIS"
+			pull_label.modulate = COLOR_GOLD
+		else:
+			pull_label.text = "AJUSTE A FORÇA • TOQUE A TABELA DIREITA E VOLTE"
+			pull_label.modulate = COLOR_TEXT
+		return
+	if game != null and game.ball_in_hand and game._is_local_turn():
+		pull_label.text = "BOLA NA MÃO • ARRASTE A BRANCA E SOLTE"
+		pull_label.modulate = COLOR_CYAN
+		return
+	var waiting := game == null or game.controls_locked or game.paused or not game._is_local_turn()
+	pull_label.text = "BOLAS EM MOVIMENTO…" if moving else ("AGUARDE A VEZ DO RIVAL…" if waiting else "PUXE O TACO E SOLTE PARA TACAR")
+	pull_label.modulate = COLOR_MUTED if moving or waiting else COLOR_TEXT
 
 func _on_ball_in_hand_changed(active: bool) -> void:
 	if active:
 		_stop_aim_hold()
-	if pull_label != null and is_instance_valid(pull_label):
-		pull_label.text = "BOLA NA MÃO • ARRASTE A BRANCA E SOLTE" if active else "PUXE O TACO E SOLTE PARA TACAR"
-		pull_label.modulate = COLOR_CYAN if active else COLOR_TEXT
-	if spin_button != null and is_instance_valid(spin_button):
-		spin_button.disabled = active
-	if aim_left_button != null and is_instance_valid(aim_left_button):
-		aim_left_button.disabled = active
-	if aim_right_button != null and is_instance_valid(aim_right_button):
-		aim_right_button.disabled = active
+	_sync_match_input_state()
+	_sync_match_input_state.call_deferred()
 
 func _on_pull_changed(value: float) -> void:
 	if pull_label != null and value > 0.01:
@@ -4223,11 +4934,44 @@ func show_pause() -> void:
 	box.add_child(_button(tr(&"resume"), _resume_match, true))
 	if career_match_active:
 		box.add_child(_button("ABANDONAR PARTIDA", _leave_career_match, false))
+	elif challenge_training_active:
+		box.add_child(_button("OBJETIVO E DICA", _show_challenge_hint))
+		box.add_child(_button("REPETIR TREINO", func() -> void: _start_challenge_training(challenge_training_config)))
+		box.add_child(_button("VOLTAR AO MAPA", func() -> void: _close_modal(); show_challenge_map()))
+	elif challenge_match_active:
+		box.add_child(_button("OBJETIVO E DICA", _show_challenge_hint))
+		box.add_child(_button("ABANDONAR RUN", _abandon_challenge_run, false))
 	elif current_mode != &"lan_versus":
 		box.add_child(_button(tr(&"restart"), _restart_match))
 		box.add_child(_button(tr(&"settings"), func() -> void: _close_modal(); show_settings()))
-	if not career_match_active:
+	if not career_match_active and not challenge_match_active:
 		box.add_child(_button(tr(&"main_menu"), _return_to_menu))
+
+func _show_challenge_hint() -> void:
+	_close_modal()
+	if game == null:
+		return
+	game.paused = true
+	var dialog := _modal_panel(Vector2(540, 490))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	dialog.add_child(box)
+	box.add_child(_label("OBJETIVO E DICA", 24, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	var challenge: Dictionary = game.challenge_config
+	for text_value: String in [String(challenge.get("objective", "")), String(challenge.get("hint", ChallengeContent.hint(String(challenge.get("type", "precision")))) )]:
+		var detail := _label(text_value, 16, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(detail)
+	box.add_child(_button("REPETIR TREINO", func() -> void: _start_challenge_training(challenge_training_config), true) if game._mode_finished and challenge_training_active else _button("CONTINUAR", _resume_match, true))
+
+func _abandon_challenge_run() -> void:
+	_close_modal()
+	if game != null:
+		game.paused = false
+	ChallengeModeManager.abandon_run()
+	challenge_match_active = false
+	challenge_training_active = false
+	show_main_menu()
 
 func _resume_match() -> void:
 	_close_modal()
@@ -4259,6 +5003,12 @@ func _leave_career_match() -> void:
 	show_career_hub()
 
 func _on_match_finished(player_won: bool, pocketed_count: int) -> void:
+	if challenge_training_active:
+		_finish_challenge_training(player_won)
+		return
+	if challenge_match_active:
+		_finish_challenge_match(player_won, pocketed_count)
+		return
 	if career_match_active:
 		_finish_career_match(player_won, pocketed_count)
 		return
@@ -4339,6 +5089,42 @@ func _on_match_finished(player_won: bool, pocketed_count: int) -> void:
 		box.add_child(_button(tr(&"play_again"), _restart_match, true))
 	box.add_child(_button(tr(&"main_menu"), _return_to_menu))
 
+func _finish_challenge_match(player_won: bool, pocketed_count: int) -> void:
+	var performance: Dictionary = game.get_challenge_result(player_won) if game != null else {"success":player_won, "pocketed":pocketed_count}
+	var failed_config: Dictionary = game.challenge_config.duplicate(true) if game != null else {}
+	var result: Dictionary = ChallengeModeManager.complete_current(performance)
+	challenge_match_active = false
+	challenge_training_active = false
+	var dialog := _modal_panel(Vector2(560, 600))
+	var scroll: ScrollContainer = TouchScrollContainerScene.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	dialog.add_child(scroll)
+	var box := VBoxContainer.new()
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 14)
+	scroll.add_child(box)
+	box.add_child(_label("DESAFIO CONCLUÍDO" if player_won else "RUN ENCERRADA", 34, COLOR_GOLD if player_won else COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	if not player_won:
+		var failure_label := _label(String(performance.get("failure_reason", "Objetivo não concluído.")), 17, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+		failure_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(failure_label)
+		box.add_child(_button("TREINAR ESTA MESA", func() -> void: _start_challenge_training(failed_config)))
+	var stars: int = int(result.get("stars", 0))
+	box.add_child(_label("★".repeat(stars) + "☆".repeat(3 - stars), 34, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("%d PONTOS  •  +%d MOEDAS  •  +%d XP" % [int(result.get("score", 0)), int(result.get("coins", 0)), int(result.get("xp", 0))], 17, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("Tacadas: %d  •  Tempo: %.1fs  •  Faltas: %d\nMaior combo: x%d" % [int(performance.get("shots_taken", 0)), float(performance.get("elapsed", 0.0)), int(performance.get("scratch_count", 0)), int(performance.get("max_combo", 0))], 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	if bool(result.get("sector_advanced", false)):
+		box.add_child(_label("SETOR SUPERADO  •  CHECKPOINT ATUALIZADO", 16, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	if not String(result.get("cosmetic", "")).is_empty():
+		var cosmetic: Dictionary = CosmeticData.item(String(result.cosmetic))
+		box.add_child(_label("VISUAL PERMANENTE  •  %s" % String(cosmetic.get("name", "RECOMPENSA")).to_upper(), 15, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	if player_won:
+		box.add_child(_button("CONTINUAR NO MAPA", func() -> void: _close_modal(); show_challenge_map(), true))
+	else:
+		box.add_child(_label("As recompensas anteriores foram preservadas. Uma nova run criará outra rota.", 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_button("NOVA RUN", func() -> void: _close_modal(); ChallengeModeManager.start_checkpoint_run(); show_challenge_map(), true))
+	box.add_child(_button("MENU PRINCIPAL", func() -> void: _close_modal(); show_main_menu()))
+
 func _finish_career_match(player_won: bool, pocketed_count: int) -> void:
 	var match_snapshot: Dictionary = CareerManager.next_match().duplicate(true)
 	var result: Dictionary = CareerManager.complete_real_match(player_won, 4 if player_won else 2, 2 if player_won else 4)
@@ -4402,6 +5188,7 @@ func show_story_ending() -> void:
 		return
 	var ending: Dictionary = STORY_STATE.ending_definition(ending_id)
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	safe_root.add_child(scroll)
@@ -4458,9 +5245,11 @@ func _start_new_story_campaign() -> void:
 	show_regions()
 
 func _is_special_mode() -> bool:
-	return current_mode in [&"nine_ball", &"ten_ball", &"odd_even", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade"]
+	return current_mode in [&"nine_ball", &"ten_ball", &"odd_even", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade", &"challenge"]
 
 func _current_mode_name() -> String:
+	if current_mode == &"challenge":
+		return "CIRCUITO INFINITO"
 	for mode_data in SPECIAL_MODES:
 		if mode_data.id == current_mode:
 			return String(mode_data.name)
@@ -4541,6 +5330,42 @@ func show_settings() -> void:
 	var text_scale_value := snappedf(float(SaveService.data.settings.get("text_scale", 1.0)), 0.05)
 	var selected_text_scale := "0.9" if text_scale_value < 0.95 else ("1.15" if text_scale_value > 1.075 else "1.0")
 	var text_scale := _option_row(box, &"TAMANHO DO TEXTO", ["Compacto", "Padrão", "Grande"], ["0.9", "1.0", "1.15"], selected_text_scale)
+	var music_enabled := CheckButton.new()
+	music_enabled.name = "MusicEnabledToggle"
+	music_enabled.text = "Música de fundo"
+	music_enabled.button_pressed = bool(SaveService.data.settings.get("music_enabled", true))
+	music_enabled.custom_minimum_size.y = MOBILE_UI_POLICY.MINIMUM_TOUCH_TARGET
+	music_enabled.accessibility_name = "Ligar ou desligar música de fundo"
+	box.add_child(music_enabled)
+	var music_row := HBoxContainer.new()
+	music_row.add_theme_constant_override("separation", 12)
+	box.add_child(music_row)
+	var music_title := _label("VOLUME DA MÚSICA", 13, COLOR_MUTED)
+	music_title.custom_minimum_size.x = 160
+	music_row.add_child(music_title)
+	var music_volume := HSlider.new()
+	music_volume.name = "MusicVolumeSlider"
+	music_volume.min_value = 0.0
+	music_volume.max_value = 100.0
+	music_volume.step = 5.0
+	music_volume.value = clampf(float(SaveService.data.settings.get("music_volume", AudioService.MUSIC_DEFAULT_VOLUME)), 0.0, 1.0) * 100.0
+	music_volume.custom_minimum_size = Vector2(190, MOBILE_UI_POLICY.MINIMUM_TOUCH_TARGET)
+	music_volume.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	music_volume.editable = music_enabled.button_pressed
+	music_volume.accessibility_name = "Volume da música"
+	music_row.add_child(music_volume)
+	var music_value := _label("%d%%" % roundi(music_volume.value), 13, COLOR_CYAN, HORIZONTAL_ALIGNMENT_RIGHT)
+	music_value.name = "MusicVolumeValue"
+	music_value.custom_minimum_size.x = 48
+	music_row.add_child(music_value)
+	music_enabled.toggled.connect(func(enabled: bool) -> void:
+		music_volume.editable = enabled
+		music_title.modulate = Color.WHITE if enabled else Color(0.62, 0.66, 0.76, 0.82)
+		music_value.modulate = Color.WHITE if enabled else Color(0.62, 0.66, 0.76, 0.82)
+	)
+	music_volume.value_changed.connect(func(value: float) -> void:
+		music_value.text = "%d%%" % roundi(value)
+	)
 	var aim := CheckButton.new()
 	aim.text = tr(&"aim_assist")
 	aim.button_pressed = bool(SaveService.data.settings.aim_assist)
@@ -4562,7 +5387,8 @@ func show_settings() -> void:
 		var admin_row := HBoxContainer.new()
 		admin_row.add_theme_constant_override("separation", 8)
 		admin_box.add_child(admin_row)
-		var admin_code := LineEdit.new()
+		var admin_code := _android_text_input()
+		admin_code.name = "AdminCodeInput"
 		admin_code.placeholder_text = "Código administrativo"
 		admin_code.secret = true
 		admin_code.custom_minimum_size = Vector2(0, 50)
@@ -4583,11 +5409,14 @@ func show_settings() -> void:
 		SaveService.data.settings.vibration = String(vibration.get_meta("selected_value", "reduced"))
 		SaveService.data.settings.graphics = String(graphics.get_meta("selected_value", "auto"))
 		SaveService.data.settings.sensitivity = clampf(float(sensitivity.get_meta("selected_value", "1.0")), 0.8, 1.2)
+		SaveService.data.settings.music_enabled = music_enabled.button_pressed
+		SaveService.data.settings.music_volume = clampf(float(music_volume.value) / 100.0, 0.0, 1.0)
 		SaveService.data.settings.text_scale = clampf(float(text_scale.get_meta("selected_value", "1.0")), 0.9, 1.2)
 		SaveService.data.settings.high_contrast = high_contrast.button_pressed
 		SaveService.data.settings.ai_quality = "high"
 		SaveService.data.settings.aim_assist = aim.button_pressed
 		TranslationServer.set_locale(String(SaveService.data.settings.language))
+		AudioService.apply_music_settings(SaveService.data.settings)
 		SaveService.save_now()
 		_close_modal()
 		if was_playing and game != null:
@@ -4649,19 +5478,154 @@ func _modal_panel(panel_size: Vector2) -> PanelContainer:
 	var viewport_size := get_viewport_rect().size
 	var fitted_size := Vector2(minf(panel_size.x, viewport_size.x - 32.0), minf(panel_size.y, viewport_size.y - 32.0))
 	var panel := _panel()
-	panel.set_anchors_preset(Control.PRESET_CENTER)
-	panel.position = -fitted_size * 0.5
-	panel.size = fitted_size
+	panel.name = "ModalPanel"
+	panel.set_meta("requested_size", panel_size)
+	panel.child_entered_tree.connect(_configure_modal_content_root)
+	_set_centered_modal_size(panel, fitted_size)
 	modal.add_child(panel)
+	_schedule_modal_layout()
 	return panel
+
+func _configure_modal_content_root(node: Node) -> void:
+	if node is VBoxContainer:
+		_center_vertical_menu(node as VBoxContainer)
+	elif node is ScrollContainer:
+		var scroll: ScrollContainer = node as ScrollContainer
+		if not scroll.child_entered_tree.is_connected(_configure_modal_scroll_content):
+			scroll.child_entered_tree.connect(_configure_modal_scroll_content)
+		for child: Node in scroll.get_children():
+			_configure_modal_scroll_content(child)
+
+func _configure_modal_scroll_content(node: Node) -> void:
+	if node is VBoxContainer:
+		_center_vertical_menu(node as VBoxContainer)
+
+func _schedule_modal_layout() -> void:
+	_modal_layout_revision += 1
+	_fit_open_modal.call_deferred(_modal_layout_revision)
+
+func _fit_open_modal(revision: int) -> void:
+	await get_tree().process_frame
+	if revision != _modal_layout_revision or modal == null or not is_instance_valid(modal):
+		return
+	var panel := modal.get_node_or_null("ModalPanel") as PanelContainer
+	if panel == null:
+		return
+	var requested_size: Vector2 = panel.get_meta("requested_size", panel.size)
+	var viewport_size: Vector2 = get_viewport_rect().size
+	var maximum_size := Vector2(
+		minf(requested_size.x, maxf(1.0, viewport_size.x - 32.0)),
+		minf(requested_size.y, maxf(1.0, viewport_size.y - 32.0))
+	)
+	_set_centered_modal_size(panel, maximum_size)
+	await get_tree().process_frame
+	if revision != _modal_layout_revision or not is_instance_valid(panel):
+		return
+	var content_minimum_height: float = _modal_content_minimum_height(panel)
+	var panel_style: StyleBox = panel.get_theme_stylebox("panel")
+	var vertical_padding: float = panel_style.get_minimum_size().y if panel_style != null else 32.0
+	# A folga cobre variações tardias de fonte/autowrap sem voltar aos painéis
+	# superdimensionados. Em telas baixas, o limite acima mantém a rolagem ativa.
+	var fitted_height: float = minf(maximum_size.y, maxf(180.0, content_minimum_height + vertical_padding + 48.0))
+	var fitted_size := Vector2(maximum_size.x, fitted_height)
+	_set_centered_modal_size(panel, fitted_size)
+
+func _set_centered_modal_size(panel: PanelContainer, panel_size: Vector2) -> void:
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -panel_size.x * 0.5
+	panel.offset_top = -panel_size.y * 0.5
+	panel.offset_right = panel_size.x * 0.5
+	panel.offset_bottom = panel_size.y * 0.5
+
+func _modal_content_minimum_height(panel: PanelContainer) -> float:
+	if panel.get_child_count() == 0:
+		return 0.0
+	var content := panel.get_child(0) as Control
+	if content == null:
+		return 0.0
+	if content is ScrollContainer and content.get_child_count() > 0:
+		var scroll_content := content.get_child(0) as Control
+		if scroll_content != null:
+			return scroll_content.get_combined_minimum_size().y
+	return content.get_combined_minimum_size().y
 
 func _close_modal() -> void:
 	if _dialogue_tween != null and _dialogue_tween.is_valid():
 		_dialogue_tween.kill()
 	_dialogue_tween = null
+	_modal_layout_revision += 1
 	if modal != null:
 		modal.queue_free()
 		modal = null
+	_sync_match_input_state.call_deferred()
+
+func _android_text_input() -> LineEdit:
+	var text_input := LineEdit.new()
+	text_input.virtual_keyboard_enabled = true
+	text_input.focus_mode = Control.FOCUS_ALL
+	text_input.set_meta("android_keyboard_configured", true)
+	text_input.focus_entered.connect(_request_android_text_keyboard.bind(text_input))
+	text_input.gui_input.connect(_on_android_text_input_gui_input.bind(text_input))
+	return text_input
+
+func _on_android_text_input_gui_input(event: InputEvent, text_input: LineEdit) -> void:
+	var pressed := (
+		event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed
+	) or (
+		event is InputEventMouseButton and (event as InputEventMouseButton).pressed and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT
+	)
+	if pressed:
+		_request_android_text_keyboard(text_input)
+
+func _request_android_text_keyboard(text_input: LineEdit) -> void:
+	if not is_instance_valid(text_input) or not text_input.editable:
+		return
+	if bool(text_input.get_meta("android_keyboard_request_pending", false)):
+		return
+	text_input.set_meta("android_keyboard_request_pending", true)
+	_show_android_text_keyboard.call_deferred(text_input)
+
+func _show_android_text_keyboard(text_input: LineEdit) -> void:
+	if not is_instance_valid(text_input):
+		return
+	text_input.set_meta("android_keyboard_request_pending", false)
+	if not text_input.is_visible_in_tree() or not text_input.editable:
+		return
+	text_input.grab_focus()
+	text_input.caret_column = text_input.text.length()
+	if OS.has_feature("android") or OS.has_feature("mobile"):
+		var caret := text_input.caret_column
+		var keyboard_type := _display_keyboard_type_for(text_input)
+		var keyboard_max_length := text_input.max_length if text_input.max_length > 0 else -1
+		DisplayServer.virtual_keyboard_show(
+			text_input.text,
+			text_input.get_global_rect(),
+			keyboard_type,
+			keyboard_max_length,
+			caret,
+			caret
+		)
+
+func _display_keyboard_type_for(text_input: LineEdit) -> DisplayServer.VirtualKeyboardType:
+	if text_input.secret:
+		return DisplayServer.KEYBOARD_TYPE_PASSWORD
+	match text_input.virtual_keyboard_type:
+		LineEdit.KEYBOARD_TYPE_MULTILINE:
+			return DisplayServer.KEYBOARD_TYPE_MULTILINE
+		LineEdit.KEYBOARD_TYPE_NUMBER:
+			return DisplayServer.KEYBOARD_TYPE_NUMBER
+		LineEdit.KEYBOARD_TYPE_NUMBER_DECIMAL:
+			return DisplayServer.KEYBOARD_TYPE_NUMBER_DECIMAL
+		LineEdit.KEYBOARD_TYPE_PHONE:
+			return DisplayServer.KEYBOARD_TYPE_PHONE
+		LineEdit.KEYBOARD_TYPE_EMAIL_ADDRESS:
+			return DisplayServer.KEYBOARD_TYPE_EMAIL_ADDRESS
+		LineEdit.KEYBOARD_TYPE_PASSWORD:
+			return DisplayServer.KEYBOARD_TYPE_PASSWORD
+		LineEdit.KEYBOARD_TYPE_URL:
+			return DisplayServer.KEYBOARD_TYPE_URL
+		_:
+			return DisplayServer.KEYBOARD_TYPE_DEFAULT
 
 func _option_row(parent: VBoxContainer, label_key: StringName, items: Array, values: Array, selected_value: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
@@ -5088,13 +6052,28 @@ func _stat_bar(title: String, value: float) -> VBoxContainer:
 	return box
 
 func _button(text_value: String, action: Callable, primary: bool = false, minimum_width: float = 150.0) -> Button:
-	var button: Button = APP_UI_FACTORY.button(text_value, action, primary, minimum_width, COLOR_TEXT, COLOR_CYAN, COLOR_GOLD)
+	var button: Button = APP_UI_FACTORY.button(APP_ICON_LIBRARY.clean_button_label(text_value), action, primary, minimum_width, COLOR_TEXT, COLOR_CYAN, COLOR_GOLD)
+	var icon_id: StringName = APP_ICON_LIBRARY.icon_id_for_text(text_value)
+	if icon_id != &"":
+		button.icon = APP_ICON_LIBRARY.texture(icon_id)
+		button.expand_icon = false
+		button.add_theme_constant_override("icon_max_width", 26)
+		button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER if button.text.is_empty() else HORIZONTAL_ALIGNMENT_LEFT
+	button.accessibility_name = APP_ICON_LIBRARY.accessibility_label(text_value)
 	button.add_theme_font_size_override("font_size", MOBILE_UI_POLICY.font_size(17, SaveService.data.settings))
 	return button
 
-func _label(text_value: String, font_size: int, color: Color, alignment: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
+func _label(text_value: String, font_size: int, color: Color, text_alignment: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
 	var accessible_color: Color = MOBILE_UI_POLICY.text_color(color, COLOR_MUTED, SaveService.data.settings)
-	return APP_UI_FACTORY.label(text_value, MOBILE_UI_POLICY.font_size(font_size, SaveService.data.settings), accessible_color, alignment)
+	return APP_UI_FACTORY.label(text_value, MOBILE_UI_POLICY.font_size(font_size, SaveService.data.settings), accessible_color, text_alignment)
+
+func _number_list_text(value: Variant) -> String:
+	if not value is Array:
+		return ""
+	var labels := PackedStringArray()
+	for number_value: Variant in value:
+		labels.append(str(int(number_value)))
+	return ", ".join(labels)
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event.is_action_pressed(&"ui_cancel") and not event.is_action_pressed(&"pause"):
