@@ -751,6 +751,22 @@ func _test_direct_multiplayer_contract() -> void:
 	stale_host_state.shot_active = false
 	guest.apply_network_state(stale_host_state)
 	_expect(is_equal_approx(guest.aim_angle, 0.42), "Host snapshots must never overwrite the guest's local aim during its turn")
+	var emitted_pose_power := [-1.0]
+	guest.network_cue_pose_requested.connect(func(_angle: float, power: float, _spin: Vector2, _phase: int, _cue_id: String) -> void: emitted_pose_power[0] = power)
+	guest._network_cue_pose_last_msec = -1000
+	guest.ball_in_hand = false
+	guest.adjust_aim(0.1)
+	_expect(is_zero_approx(float(emitted_pose_power[0])), "Aiming on the guest must not make the remote power control look permanently active")
+	guest.perform_remote_cue_pose(0.2, 0.8, Vector2.ZERO, PoolStateCodec.CuePhase.AIM)
+	_expect(is_zero_approx(guest._remote_cue_pull), "Remote aim packets must not retain stale cue force on the client")
+	guest._pull_touch = 4
+	guest._power_control_pressed = true
+	guest.cue_pull = 0.7
+	var host_turn_state := initial_state.duplicate(true)
+	host_turn_state.current_player = 0
+	host_turn_state.shot_active = false
+	guest.apply_network_state(host_turn_state)
+	_expect(guest._pull_touch == -1 and not guest._power_control_pressed and is_zero_approx(guest.cue_pull), "An authoritative turn change must cancel stale client power input")
 	host.rules.current_player = 1
 	host.controls_locked = true
 	_expect(host.perform_remote_cue_placement(Vector2(270, 250)), "The remote opening player should confirm free cue-ball placement through the host")

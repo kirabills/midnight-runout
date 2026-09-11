@@ -77,6 +77,11 @@ func award_activity(activity_id: String, context: Dictionary, event_id: String, 
 	if processed_events.size() > PlayerProgressionConfig.PROCESSED_EVENT_LIMIT:
 		processed_events.pop_front()
 	state["processed_events"] = processed_events
+	var missions := get_node_or_null("/root/MissionManager")
+	if missions != null:
+		var mission_context := context.duplicate(true)
+		mission_context.event_id = event_id
+		missions.record_activity(activity_id, mission_context)
 	var result: Dictionary = _add_xp(amount)
 	result["ok"] = true
 	result["activity_id"] = activity_id

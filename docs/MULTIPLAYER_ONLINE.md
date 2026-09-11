@@ -40,13 +40,23 @@ client_id="..."
 client_secret=""
 ```
 
-Mantenha `client_secret` vazio no arquivo versionado. Em desenvolvimento e no
-pipeline de exportação, os valores vazios podem vir das variáveis
-`EOS_PRODUCT_ID`, `EOS_SANDBOX_ID`, `EOS_DEPLOYMENT_ID`, `EOS_CLIENT_ID`,
-`EOS_CLIENT_SECRET` e, opcionalmente, `EOS_ENCRYPTION_KEY`. Nunca registre esses
-valores em logs nem os inclua em commits. Se uma credencial tiver sido
-versionada anteriormente, revogue-a no Developer Portal e gere outra antes de
-publicar uma nova build.
+Mantenha `client_secret` vazio no arquivo versionado. Grave a credencial local
+antes de iniciar o jogo ou gerar uma build:
+
+```powershell
+$env:EOS_CLIENT_SECRET = "..."
+./tools/provision_eos_credentials.ps1
+```
+
+O script cria `eos_credentials.local.cfg`, ignorado pelo Git e incluído pelos
+presets de exportação para que Android e Windows não dependam de variáveis de
+ambiente em runtime. `EOS_ENCRYPTION_KEY` é opcional. Valores definidos nas
+variáveis `EOS_PRODUCT_ID`, `EOS_SANDBOX_ID`, `EOS_DEPLOYMENT_ID`,
+`EOS_CLIENT_ID`, `EOS_CLIENT_SECRET` e `EOS_ENCRYPTION_KEY` substituem a
+configuração local, o que permite usar credenciais diferentes no pipeline.
+Nunca registre esses valores em logs nem os inclua em commits. Se uma
+credencial tiver sido versionada anteriormente, revogue-a no Developer Portal
+e gere outra antes de publicar uma nova build.
 
 ## Fluxos disponíveis
 
@@ -69,6 +79,9 @@ novamente pela simulação autoritativa.
 
 - tacadas e movimento visual do taco são eventos com ID/ordem;
 - snapshots compactos são enviados a 10 Hz somente com bolas em movimento;
+- durante o movimento, snapshots e poses contínuas usam entrega ordenada sem
+  retransmissão para que uma perda não bloqueie posições novas; eventos de
+  início/fim, tacadas e estados parados continuam confiáveis;
 - estados parados, início/fim de tacada e mudanças de turno são enviados por
   evento;
 - snapshots atrasados são descartados por sequência;

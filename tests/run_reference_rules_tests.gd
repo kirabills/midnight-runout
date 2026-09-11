@@ -7,6 +7,7 @@ func _init() -> void:
 
 func _run() -> void:
 	_test_events()
+	_test_static_challenge_obstacle()
 	_test_breaks()
 	_test_physical_shot()
 	_test_lag_calibration()
@@ -14,12 +15,20 @@ func _run() -> void:
 	for failure: String in failures:
 		push_error(failure)
 	if failures.is_empty():
-		print("REFERENCE RULES TESTS: PASS • contatos, ordem, tabela, efeito, caçapa, saída e física real")
+		print("REFERENCE RULES TESTS: PASS • obstáculos estáticos, contatos, ordem, tabela, efeito, caçapa, saída e física real")
+	var audio_service: Node = root.get_node("AudioService")
+	audio_service.stop_all()
+	audio_service.stop_tick()
+	for child: Node in audio_service.get_children():
+		if child is AudioStreamPlayer:
+			(child as AudioStreamPlayer).stream = null
+	await process_frame
+	await create_timer(0.25).timeout
 	quit(0 if failures.is_empty() else 1)
 
 func _test_events() -> void:
 	var ledger := ChallengeShotRules.new()
-	ledger.configure({"target_numbers":[2, 7], "blocker_numbers":[15], "modifiers":["order_required", "no_blocker_contact"]})
+	ledger.configure({"target_numbers":[2, 7], "modifiers":["order_required", "no_obstacle_contact"]})
 	ledger.begin([2, 7], Vector2.ZERO)
 	ledger.contact(0, 7)
 	_expect(not ledger.finish(false).is_empty(), "Primeiro contato fora da ordem deve falhar")
@@ -28,8 +37,8 @@ func _test_events() -> void:
 	ledger.pocket(7, 2)
 	_expect(not ledger.finish(false).is_empty(), "Encaçapada fora de ordem também deve falhar")
 	ledger.begin([2, 7], Vector2.ZERO)
-	ledger.contact(2, 15)
-	_expect(not ledger.finish(false).is_empty(), "Contato indireto com bloqueador deve falhar")
+	ledger.obstacle_contact("bumper_1")
+	_expect(not ledger.finish(false).is_empty(), "Contato com obstáculo protegido deve falhar")
 	ledger.configure({"target_numbers":[2], "modifiers":[]})
 	ledger.begin([2], Vector2.ZERO)
 	ledger.contact(0, 2)
@@ -75,9 +84,35 @@ func _test_breaks() -> void:
 	outcome = rules.evaluate_shot(1, [3], false, [], true, true, 1)
 	_expect(bool(outcome.legal) and rules.groups[0] == EightBallRules.Group.OPEN, "Encaçapar na saída mantém mesa aberta")
 
+func _test_static_challenge_obstacle() -> void:
+	var table := PoolSimulation.new()
+	table.configure_challenge({
+		"target_numbers":[2], "modifiers":["no_obstacle_contact"], "shot_limit":2,
+		"layout":{
+			"cue":[300.0,250.0],
+			"balls":[{"number":2, "target":true, "position":[760.0,100.0]}],
+			"obstacles":[{"id":"bumper_test", "type":"static_bumper", "position":[340.0,250.0], "radius":18.0}],
+		},
+	})
+	table.new_match()
+	_expect(table.balls.size() == 2 and table.challenge_obstacles.size() == 1, "O obstáculo estático não pode ser criado como bola")
+	var obstacle: PoolSimulation.StaticObstacle = table.challenge_obstacles[0]
+	var original_position: Vector2 = obstacle.position
+	var cue: PoolSimulation.BallState = table._ball_by_number(0)
+	cue.velocity = Vector2(420.0, 0.0)
+	cue.motion_state = &"MOVING"
+	table._shot_active = true
+	table.challenge_shot.begin([2], Vector2.ZERO)
+	for _step in range(12):
+		table._step_simulation(PoolSimulation.FIXED_STEP)
+	_expect(obstacle.position == original_position, "O obstáculo precisa permanecer imóvel após a colisão")
+	_expect(cue.velocity.x < 0.0, "A bola precisa rebater fisicamente no obstáculo estático")
+	_expect(not table.challenge_shot.failure.is_empty(), "O contrato protegido precisa registrar contato com o obstáculo")
+	table.free()
+
 func _test_physical_shot() -> void:
 	var table := PoolSimulation.new()
-	table.configure_challenge({"target_numbers":[2], "blocker_numbers":[], "modifiers":[], "required_pocket":2, "shot_limit":1, "layout":{"cue":[650.0, 350.0], "balls":[{"number":2, "position":[850.0, 150.0]}]}})
+	table.configure_challenge({"target_numbers":[2], "modifiers":[], "required_pocket":2, "shot_limit":1, "layout":{"cue":[650.0, 350.0], "balls":[{"number":2, "position":[850.0, 150.0]}], "obstacles":[]}})
 	table.new_match()
 	_expect(table._execute_shot(Vector2(1, -1).angle(), 0.35, Vector2(0, -0.3)), "Tacada física deve iniciar")
 	for _step in range(3600):
@@ -87,6 +122,8 @@ func _test_physical_shot() -> void:
 	print("PHYSICAL_TARGET=", table._ball_by_number(2).position, " cue=", table.balls[0].position, " pockets=", table._pocketed_this_shot)
 	table._finish_shot()
 	_expect(table._mode_finished and table.challenge_failure_reason.is_empty() and table._ball_by_number(2).pocketed, "Fluxo físico deve detectar a caçapa correta e concluir: %s" % table.challenge_failure_reason)
+	var mission_snapshot: Dictionary = table.get_mission_match_snapshot(true)
+	_expect(int(mission_snapshot.shots) == 1 and int(mission_snapshot.scoring_shots) == 1 and int(mission_snapshot.player_balls) == 1, "A telemetria de missão deve refletir a tacada física concluída")
 	table.free()
 
 func _test_lag_calibration() -> void:

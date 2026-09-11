@@ -9,6 +9,8 @@ func _init() -> void:
 func _run() -> void:
 	var report := {
 		"physics": _profile_physics(),
+		"challenge_obstacles": _profile_challenge_obstacles(),
+		"online_client": _profile_online_client(),
 		"ball_sprite_frames": _profile_ball_sprite_frames(),
 		"ai": await _profile_ai(),
 		"ai_incremental": await _profile_ai_incremental(),
@@ -16,6 +18,71 @@ func _run() -> void:
 	}
 	print("PERFORMANCE_PROFILE=", JSON.stringify(report))
 	quit()
+
+func _profile_online_client() -> Dictionary:
+	var host := PoolSimulation.new()
+	host.configure_mode(&"eight_ball")
+	host.configure_lan(0, true)
+	host.new_match()
+	var client := PoolSimulation.new()
+	client.configure_mode(&"eight_ball")
+	client.configure_lan(1, false)
+	client.new_match()
+	var moving_state := host.get_network_state()
+	moving_state.shot_active = true
+	var moving_samples: Array[float] = []
+	for frame_index in range(600):
+		if frame_index % 6 == 0:
+			for ball_value: Variant in moving_state.balls:
+				var moving_ball: Dictionary = ball_value
+				if not bool(moving_ball.pocketed):
+					moving_ball.position = Vector2(moving_ball.position) + Vector2(1.8, 0.45)
+					moving_ball.velocity = Vector2(108.0, 27.0)
+			client.apply_network_state(moving_state)
+		var started := Time.get_ticks_usec()
+		client._process(1.0 / 60.0)
+		moving_samples.append(float(Time.get_ticks_usec() - started) / 1000.0)
+	var settled_state := moving_state.duplicate(true)
+	settled_state.shot_active = false
+	for settled_ball_value: Variant in settled_state.balls:
+		var settled_ball: Dictionary = settled_ball_value
+		settled_ball.velocity = Vector2.ZERO
+	client.apply_network_state(settled_state)
+	var idle_samples: Array[float] = []
+	for _frame_index in range(600):
+		var started := Time.get_ticks_usec()
+		client._process(1.0 / 60.0)
+		idle_samples.append(float(Time.get_ticks_usec() - started) / 1000.0)
+	var result := {
+		"moving": _sample_summary(moving_samples),
+		"idle": _sample_summary(idle_samples),
+		"snapshot_hz": 10,
+		"balls": client.balls.size(),
+	}
+	host.free()
+	client.free()
+	return result
+
+func _profile_challenge_obstacles() -> Dictionary:
+	var simulation := PoolSimulation.new()
+	var challenge: Dictionary = ProceduralChallengeGenerator.generate(97531, 12, 5, "challenge", [], {"family_id":"precision", "route_id":"pressure", "role":"preparação", "sector_rule":"steady_line"})
+	simulation.configure_challenge(challenge)
+	simulation.new_match()
+	var cue: PoolSimulation.BallState = simulation._ball_by_number(0)
+	var target: PoolSimulation.BallState = simulation._ball_by_number(int(Array(challenge.target_numbers)[0]))
+	simulation._prepare_ball_shot(cue, cue.position.direction_to(target.position), 980.0, Vector2.ZERO)
+	simulation._shot_active = true
+	simulation.challenge_shot.begin(Array(challenge.target_numbers), Vector2.ZERO)
+	var samples: Array[float] = []
+	for _step in range(PHYSICS_STEPS):
+		var started := Time.get_ticks_usec()
+		simulation._step_simulation(PoolSimulation.FIXED_STEP)
+		samples.append(float(Time.get_ticks_usec() - started) / 1000.0)
+	var result := _sample_summary(samples)
+	result["obstacles"] = simulation.challenge_obstacles.size()
+	result["balls"] = simulation.balls.size()
+	simulation.free()
+	return result
 
 func _profile_ball_sprite_frames() -> Dictionary:
 	var samples: Array[float] = []

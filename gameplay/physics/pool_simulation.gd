@@ -6,6 +6,8 @@ const ODD_EVEN_RULES := preload("res://gameplay/rules/odd_even_rules.gd")
 const COSMETIC_EFFECT_POOL := preload("res://gameplay/visual/cosmetic_effect_pool.gd")
 const TABLE_GEOMETRY := preload("res://gameplay/physics/pool_table_geometry.gd")
 const MOTION_KERNEL := preload("res://gameplay/physics/pool_motion_kernel.gd")
+const MISSION_MATCH_TRACKER := preload("res://gameplay/mission_match_tracker.gd")
+const CHALLENGE_METRICS := preload("res://challenge/challenge_metrics.gd")
 
 class AITaskWrapper extends RefCounted:
 	var ai: PoolAIController
@@ -65,6 +67,16 @@ class BallState extends RefCounted:
 		orientation = (Quaternion(Vector3.RIGHT, -PI * 0.5) * Quaternion(Vector3.BACK, paint_tilt)).normalized()
 		previous_orientation = orientation
 
+class StaticObstacle extends RefCounted:
+	var obstacle_id: String
+	var position: Vector2
+	var radius: float
+
+	func _init(value_id: String, start: Vector2, collision_radius: float) -> void:
+		obstacle_id = value_id
+		position = start
+		radius = collision_radius
+
 const TABLE_SIZE := TABLE_GEOMETRY.TABLE_SIZE
 const BALL_RADIUS := TABLE_GEOMETRY.BALL_RADIUS
 const RACK_ROW_STEP_X := 20.7846096908 # sqrt(3) * BALL_RADIUS: triângulo sem folgas.
@@ -119,6 +131,7 @@ const CUE_SPIN_STAT_RANGE := Vector2(0.82, 1.25)
 const CUE_CONTROL_STAT_RANGE := Vector2(0.94, 1.24)
 
 var balls: Array[BallState] = []
+var challenge_obstacles: Array[StaticObstacle] = []
 var profile: PhysicsProfile = PhysicsProfile.balanced()
 var rules := EightBallRules.new()
 var nine_rules := NineBallRules.new()
@@ -245,6 +258,7 @@ var _ai_visual_sequence: int = 0
 var _rack_shot_number: int = 0
 var _rail_after_contact: bool = false
 var _rail_balls: Dictionary = {}
+var _mission_tracker := MISSION_MATCH_TRACKER.new()
 var lan_mode: bool = false
 var lan_authoritative: bool = false
 var local_player: int = 0
@@ -481,6 +495,7 @@ func new_match() -> void:
 	_ai_has_ball_in_hand = false
 	_play_audio(&"stop_cue")
 	balls.clear()
+	challenge_obstacles.clear()
 	for sprite: Sprite2D in _ball_sphere_sprites:
 		sprite.visible = false
 	rules.reset()
@@ -496,6 +511,7 @@ func new_match() -> void:
 	_rack_shot_number = 0
 	_rail_after_contact = false
 	_rail_balls.clear()
+	_mission_tracker.reset()
 	aim_angle = 0.0
 	shot_power = 0.55
 	selected_spin = Vector2.ZERO
@@ -919,6 +935,16 @@ func _rack_challenge() -> void:
 		var ball: Dictionary = ball_value
 		var position_value: Array = ball.get("position", [650.0, 250.0])
 		balls.append(BallState.new(int(ball.get("number", 1)), Vector2(float(position_value[0]), float(position_value[1]))))
+	for obstacle_value: Variant in layout.get("obstacles", []):
+		if not obstacle_value is Dictionary:
+			continue
+		var obstacle: Dictionary = obstacle_value
+		var obstacle_position: Array = obstacle.get("position", [500.0, 250.0])
+		challenge_obstacles.append(StaticObstacle.new(
+			String(obstacle.get("id", "bumper_%d" % (challenge_obstacles.size() + 1))),
+			Vector2(float(obstacle_position[0]), float(obstacle_position[1])),
+			clampf(float(obstacle.get("radius", 18.0)), 16.0, 26.0)
+		))
 
 func configure_cosmetics(loadout: Dictionary, effect_quality: StringName) -> void:
 	# Esta camada só copia parâmetros de apresentação. Massa, raio, atrito,
@@ -1024,7 +1050,7 @@ func perform_remote_cue_pose(angle: float, power: float, spin: Vector2, phase: i
 	if not is_finite(angle) or not is_finite(power) or not is_finite(spin.x) or not is_finite(spin.y):
 		return
 	_remote_cue_angle = wrapf(angle, -PI, PI)
-	_remote_cue_pull = clampf(power, 0.0, 1.0)
+	_remote_cue_pull = clampf(power, 0.0, 1.0) if phase == PoolStateCodec.CuePhase.POWER else 0.0
 	_remote_cue_spin = spin.limit_length(1.0)
 	if not remote_cosmetic_cue_id.is_empty():
 		var remote_item := CosmeticData.item(remote_cosmetic_cue_id)
@@ -1047,6 +1073,9 @@ func perform_authoritative_shot_event(_angle: float, power: float, _spin: Vector
 	if not lan_mode or lan_authoritative:
 		return
 	_remote_cue_visible = false
+	if _pointer_control_active():
+		_reset_pointer_control_state()
+	controls_locked = true
 	_play_audio(&"play_cue", clampf(power, 0.0, 1.0))
 	queue_redraw()
 
@@ -1057,7 +1086,11 @@ func _emit_network_cue_pose(phase: int, force: bool = false) -> void:
 	if not force and now - _network_cue_pose_last_msec < 80:
 		return
 	_network_cue_pose_last_msec = now
-	var visual_power := cue_pull if cue_pull > 0.005 else shot_power
+	var visual_power := 0.0
+	if phase == PoolStateCodec.CuePhase.POWER:
+		visual_power = cue_pull if _pull_touch != -1 else shot_power
+	elif phase == PoolStateCodec.CuePhase.STRIKE:
+		visual_power = shot_power
 	var cosmetic_id := cosmetic_cue_content_id if phase == PoolStateCodec.CuePhase.PREPARE or cosmetic_cue_content_id != _last_emitted_cosmetic_cue_id else ""
 	if not cosmetic_id.is_empty():
 		_last_emitted_cosmetic_cue_id = cosmetic_id
@@ -1069,6 +1102,7 @@ func _execute_shot(angle: float, power: float, spin: Vector2) -> bool:
 	aim_angle = angle
 	shot_power = clampf(power, 0.08, 1.0)
 	selected_spin = spin.limit_length(1.0)
+	_mission_tracker.begin_shot(shot_power, selected_spin)
 	var cue := _ball_by_number(0)
 	if cue == null or cue.pocketed:
 		return false
@@ -1121,21 +1155,33 @@ func _process(delta: float) -> void:
 		_opening_draw_phase += delta
 	_process_turn_clock(delta)
 	if lan_mode and not lan_authoritative:
-		for ball in balls:
-			if _network_position_targets.has(ball.number) and not ball.pocketed and not (ball.number == 0 and ball_in_hand and _placing_touch != -1):
-				ball.position = ball.position.lerp(Vector2(_network_position_targets[ball.number]), clampf(delta * 18.0, 0.0, 1.0))
-				ball.rotation = lerp_angle(ball.rotation, float(_network_rotation_targets.get(ball.number, ball.rotation)), clampf(delta * 18.0, 0.0, 1.0))
+		var has_network_motion := not _network_position_targets.is_empty()
+		if has_network_motion:
+			var interpolation_alpha := 1.0 - exp(-delta * 20.0)
+			for ball in balls:
+				if not _network_position_targets.has(ball.number) or ball.pocketed or (ball.number == 0 and ball_in_hand and _placing_touch != -1):
+					continue
+				ball.position = ball.position.lerp(Vector2(_network_position_targets[ball.number]), interpolation_alpha)
+				ball.rotation = lerp_angle(ball.rotation, float(_network_rotation_targets.get(ball.number, ball.rotation)), interpolation_alpha)
 				if _network_orientation_targets.has(ball.number):
-					ball.orientation = ball.orientation.slerp(Quaternion(_network_orientation_targets[ball.number]), clampf(delta * 18.0, 0.0, 1.0)).normalized()
+					ball.orientation = ball.orientation.slerp(Quaternion(_network_orientation_targets[ball.number]), interpolation_alpha).normalized()
 					ball.previous_orientation = ball.orientation
 				if _network_visual_rotation_targets.has(ball.number):
-					ball.visual_rotation_angle = lerp_angle(ball.visual_rotation_angle, float(_network_visual_rotation_targets[ball.number]), clampf(delta * 18.0, 0.0, 1.0))
+					ball.visual_rotation_angle = lerp_angle(ball.visual_rotation_angle, float(_network_visual_rotation_targets[ball.number]), interpolation_alpha)
 					ball.previous_visual_rotation_angle = ball.visual_rotation_angle
 				if _network_visual_axis_targets.has(ball.number):
-					ball.visual_roll_axis_angle = lerp_angle(ball.visual_roll_axis_angle, float(_network_visual_axis_targets[ball.number]), clampf(delta * 18.0, 0.0, 1.0))
-		_update_visual_effects(delta)
-		_sync_ball_sphere_sprites()
-		queue_redraw()
+					ball.visual_roll_axis_angle = lerp_angle(ball.visual_roll_axis_angle, float(_network_visual_axis_targets[ball.number]), interpolation_alpha)
+		var has_visual_activity := (
+			has_network_motion
+			or not _impact_effects.is_empty()
+			or not _pocket_effects.is_empty()
+			or _cosmetic_effect_pool.has_active()
+			or _opening_draw_visible
+		)
+		if has_visual_activity:
+			_update_visual_effects(delta)
+			_sync_ball_sphere_sprites()
+			queue_redraw()
 		return
 	if game_mode == &"challenge" and not _mode_finished:
 		challenge_elapsed += delta
@@ -1365,6 +1411,9 @@ func _step_simulation(delta: float) -> void:
 			_apply_motion_decay(ball, sub_delta)
 			_integrate_ball_orientation(ball, sub_delta, visual_travel_distance)
 			_check_pocket_or_cushion(ball, sub_delta)
+			if game_mode == &"challenge" and not ball.pocketed:
+				for obstacle: StaticObstacle in challenge_obstacles:
+					_resolve_static_obstacle_collision(ball, obstacle)
 		for first_index in range(balls.size()):
 			for second_index in range(first_index + 1, balls.size()):
 				var first_ball := balls[first_index]
@@ -1420,6 +1469,7 @@ func _check_pocket_or_cushion(ball: BallState, delta: float = FIXED_STEP) -> voi
 			var local_player_scored := (point_rules.current_player == local_player) if game_mode == &"mode_61" else (rules.current_player == local_player if not _is_special_mode() else not _special_rival_physical_shot)
 			if local_player_scored and not _special_rival_physical_shot and ball.number != 0:
 				_total_player_pocketed += 1
+			_mission_tracker.record_pocket(local_player_scored and not _special_rival_physical_shot, ball.number)
 			_haptic(14)
 			_play_audio(&"play_pocket", clampf(pocket_speed / 720.0, 0.2, 1.0))
 			_pocket_effects.append({
@@ -1448,6 +1498,10 @@ func _check_pocket_or_cushion(ball: BallState, delta: float = FIXED_STEP) -> voi
 		ball.position.y = TABLE_SIZE.y - BALL_RADIUS
 		bounced = _apply_cushion_response(ball, Vector2.UP) or bounced
 	if bounced:
+		if ball.number == 0 and _first_hit == -1:
+			_mission_tracker.record_cue_cushion_before_contact()
+		elif ball.number != 0:
+			_mission_tracker.record_numbered_cushion_contact()
 		if _lag_active:
 			if ball.position.x > TABLE_SIZE.x - 45.0:
 				_lag_far_rails += 1
@@ -1518,6 +1572,37 @@ func _resolve_ball_collision(a: BallState, b: BallState) -> void:
 		elif b.number == 0 and a.number != 0:
 			_first_hit = a.number
 
+func _resolve_static_obstacle_collision(ball: BallState, obstacle: StaticObstacle) -> bool:
+	if ball.pocketed:
+		return false
+	var offset: Vector2 = ball.position - obstacle.position
+	var minimum_distance: float = BALL_RADIUS + obstacle.radius
+	var distance_squared: float = offset.length_squared()
+	if distance_squared >= minimum_distance * minimum_distance:
+		return false
+	var normal: Vector2
+	if distance_squared > 0.0001:
+		normal = offset / sqrt(distance_squared)
+	elif ball.velocity.length_squared() > 0.0001:
+		normal = -ball.velocity.normalized()
+	else:
+		normal = Vector2.RIGHT
+	ball.position = obstacle.position + normal * minimum_distance
+	var inward_speed: float = ball.velocity.dot(normal)
+	if inward_speed >= 0.0:
+		return true
+	var impact_speed: float = -inward_speed
+	var restitution: float = lerpf(0.72, 0.84, clampf(impact_speed / 480.0, 0.0, 1.0))
+	ball.velocity -= normal * (1.0 + restitution) * inward_speed
+	ball.velocity -= normal.orthogonal() * ball.velocity.dot(normal.orthogonal()) * 0.035
+	ball.spin.x *= 0.88
+	ball.motion_state = &"MOVING"
+	if _shot_active:
+		challenge_shot.obstacle_contact(obstacle.obstacle_id)
+	_play_audio(&"play_cushion", clampf(impact_speed / 760.0, 0.08, 1.0))
+	_add_impact_effect(ball.position - normal * BALL_RADIUS, Color("#ffb65c"), clampf(impact_speed / 130.0, 2.0, 8.0))
+	return true
+
 func _finish_shot() -> void:
 	_shot_active = false
 	_reset_ai_cue_visual()
@@ -1550,6 +1635,8 @@ func _finish_shot() -> void:
 	var is_break := _rack_shot_number == 0
 	var opening_no_contact := is_break and _first_hit < 0
 	var outcome := rules.evaluate_shot(_first_hit, _pocketed_this_shot, scratch, balls, _rail_after_contact, is_break, _rail_balls.size())
+	if shooter == local_player:
+		_record_mission_player_shot(outcome, scratch, is_break)
 	if shooter == 1:
 		ai.metrics.record_outcome(bool(outcome.foul), scratch, _pocketed_this_shot.any(func(number: int) -> bool: return number != 0))
 	_rack_shot_number += 1
@@ -1642,6 +1729,12 @@ func _finish_special_shot(scratch: bool) -> void:
 		for number: int in _pocketed_this_shot:
 			if number > 0:
 				_respot_object_ball(number)
+	var tracked_pocketed: Array[int] = []
+	if valid_pocketed > 0:
+		for number: int in _pocketed_this_shot:
+			if number > 0:
+				tracked_pocketed.append(number)
+	_record_mission_player_shot({"legal": not scratch and not opening_no_contact}, scratch, _rack_shot_number == 1, tracked_pocketed, true)
 	if game_mode == &"time_attack":
 		mode_score += valid_pocketed * 100
 		status_changed.emit("Relógio correndo: encaçape todas as bolas!")
@@ -1672,21 +1765,27 @@ func _finish_challenge_shot(scratch: bool) -> void:
 	_rack_shot_number += 1
 	mode_shots_left = maxi(0, mode_shots_left - 1)
 	challenge_failure_reason = challenge_shot.finish(scratch)
+	_record_mission_player_shot({"legal": challenge_failure_reason.is_empty()}, scratch, _rack_shot_number == 1)
 	if scratch and not challenge_shot.targets.has(0):
 		challenge_scratches += 1
 	if not challenge_failure_reason.is_empty():
 		_finish_special_mode(false)
 		return
 	var pocketed_targets := challenge_shot.pocketed_targets.size()
+	if pocketed_targets > 0 and float(challenge_config.get("time_bonus_per_pot", 0.0)) > 0.0:
+		mode_time_remaining += float(pocketed_targets) * float(challenge_config.get("time_bonus_per_pot", 0.0))
 	mode_combo = mode_combo + 1 if pocketed_targets > 0 else 0
 	challenge_max_combo = maxi(challenge_max_combo, mode_combo)
 	challenge_bank_used = challenge_bank_used or challenge_shot.bank_pot
 	challenge_spin_used = challenge_spin_used or challenge_shot.spin_pot
 	var modifiers: Array = challenge_config.get("modifiers", [])
 	if _object_balls_remaining() == 0:
-		if modifiers.has("bank_required") and not challenge_bank_used:
+		var cue: BallState = _ball_by_number(0)
+		var cue_position := cue.position if cue != null else Vector2(-9999.0, -9999.0)
+		challenge_failure_reason = CHALLENGE_METRICS.completion_failure(challenge_config, cue_position)
+		if challenge_failure_reason.is_empty() and modifiers.has("bank_required") and not challenge_bank_used:
 			challenge_failure_reason = "Faltou encaçapar um alvo usando uma tabela."
-		elif modifiers.has("spin_required") and not challenge_spin_used:
+		elif challenge_failure_reason.is_empty() and modifiers.has("spin_required") and not challenge_spin_used:
 			challenge_failure_reason = "Faltou encaçapar um alvo numa tacada com efeito."
 		_finish_special_mode(challenge_failure_reason.is_empty())
 		return
@@ -1703,6 +1802,7 @@ func _finish_point_race_player_shot(scratch: bool) -> void:
 	var is_break: bool = _rack_shot_number == 0
 	var opening_no_contact := is_break and _first_hit < 0
 	var outcome: Dictionary = point_rules.evaluate_shot(_first_hit, _pocketed_this_shot, scratch, _rail_after_contact, is_break, _rail_balls.size(), _active_object_numbers())
+	_record_mission_player_shot(outcome, scratch, is_break)
 	_rack_shot_number += 1
 	_apply_point_race_penalty_ball(int(outcome.get("penalty_ball_removed", -1)))
 	_sync_point_race_scores()
@@ -1742,6 +1842,7 @@ func _finish_nine_ball_player_shot(scratch: bool) -> void:
 	var is_break := _rack_shot_number == 0
 	var opening_no_contact := is_break and _first_hit < 0
 	var outcome := nine_rules.evaluate_shot(_first_hit, _pocketed_this_shot, scratch, _rail_after_contact, _required_ball_at_shot_start, is_break, _rail_balls.size())
+	_record_mission_player_shot(outcome, scratch, is_break)
 	_rack_shot_number += 1
 	if bool(outcome.spot_nine):
 		_respot_object_ball(9)
@@ -1773,6 +1874,7 @@ func _finish_ten_ball_player_shot(scratch: bool) -> void:
 	var is_break := _rack_shot_number == 0
 	var opening_no_contact := is_break and _first_hit < 0
 	var outcome := ten_rules.evaluate_shot(_first_hit, _pocketed_this_shot, scratch, _rail_after_contact, _required_ball_at_shot_start, is_break, _rail_balls.size())
+	_record_mission_player_shot(outcome, scratch, is_break)
 	_rack_shot_number += 1
 	if bool(outcome.spot_ten):
 		_respot_object_ball(10)
@@ -1805,6 +1907,7 @@ func _finish_odd_even_player_shot(scratch: bool) -> void:
 	var opening_no_contact := is_break and _first_hit < 0
 	var previous_groups := odd_even_rules.groups.duplicate()
 	var outcome := odd_even_rules.evaluate_shot(_first_hit, _pocketed_this_shot, scratch, balls, _rail_after_contact, is_break, _rail_balls.size())
+	_record_mission_player_shot(outcome, scratch, is_break)
 	_rack_shot_number += 1
 	for penalty_number: int in Array(outcome.get("penalty_balls_removed", [])):
 		_apply_point_race_penalty_ball(penalty_number)
@@ -2187,6 +2290,16 @@ func get_point_race_result() -> Dictionary:
 	var elapsed := float(maxi(Time.get_ticks_msec() - _match_started_msec, 0)) / 1000.0
 	return point_rules.result_snapshot(elapsed)
 
+func get_mission_match_snapshot(player_won: bool) -> Dictionary:
+	var elapsed := float(maxi(Time.get_ticks_msec() - _match_started_msec, 0)) / 1000.0
+	return _mission_tracker.snapshot(player_won, elapsed)
+
+func _record_mission_player_shot(outcome: Dictionary, scratch: bool, is_break: bool, pocketed_override: Array[int] = [], use_override: bool = false) -> void:
+	var cue := _ball_by_number(0)
+	var cue_position := cue.position if cue != null else TABLE_SIZE * 0.5
+	var pocketed: Array[int] = pocketed_override if use_override else _pocketed_this_shot
+	_mission_tracker.record_local_shot(outcome, pocketed, _rail_balls, scratch, is_break, cue_position, TABLE_SIZE)
+
 func _get_current_player() -> int:
 	if game_mode == &"mode_61":
 		return point_rules.current_player
@@ -2320,6 +2433,8 @@ func apply_network_state(state: Dictionary) -> void:
 		ball_in_hand = incoming_ball_in_hand
 		ball_in_hand_changed.emit(ball_in_hand)
 	controls_locked = moving or rules.is_finished or _opening_draw_visible or not _is_local_turn()
+	if controls_locked and _pointer_control_active():
+		_reset_pointer_control_state()
 	if _is_local_turn() or rules.is_finished:
 		_remote_cue_visible = false
 	turn_changed.emit(_get_current_player(), rules.group_label(_get_current_player()) if game_mode == &"eight_ball" else &"group_open")
@@ -2442,8 +2557,8 @@ func get_mode_summary() -> String:
 	if game_mode == &"challenge":
 		var remaining: int = _object_balls_remaining()
 		var time_text := "   •   TEMPO %02d" % ceili(mode_time_remaining) if int(challenge_config.get("time_limit", 0)) > 0 else ""
-		var blockers: int = Array(challenge_config.get("blocker_numbers", [])).size()
-		return "ALVOS %d   •   BLOQUEIOS %d   •   TACADAS %d%s" % [remaining, blockers, mode_shots_left, time_text]
+		var obstacle_count: int = challenge_obstacles.size()
+		return "ALVOS %d   •   OBSTÁCULOS %d   •   TACADAS %d%s" % [remaining, obstacle_count, mode_shots_left, time_text]
 	if game_mode == &"nine_ball":
 		return "PRÓXIMA %d   •   FALTAS VOCÊ %d/3 × %s %d/3" % [maxi(_lowest_active_object_ball(), 0), nine_rules.consecutive_fouls[0], rival_name.to_upper(), nine_rules.consecutive_fouls[1]]
 	if game_mode == &"ten_ball":
@@ -2463,6 +2578,18 @@ func get_mode_summary() -> String:
 	return summary
 
 func get_challenge_result(success: bool) -> Dictionary:
+	var cue: BallState = _ball_by_number(0)
+	var cue_position := cue.position if cue != null else Vector2(-9999.0, -9999.0)
+	var zone_distance := -1.0
+	var target_zone: Dictionary = challenge_config.get("target_zone", {})
+	if not target_zone.is_empty():
+		var center_value: Array = target_zone.get("center", [500.0, 250.0])
+		zone_distance = cue_position.distance_to(Vector2(float(center_value[0]), float(center_value[1])))
+	var bonus_zone_distance := -1.0
+	var bonus_zone: Dictionary = challenge_config.get("bonus_zone", {})
+	if not bonus_zone.is_empty():
+		var bonus_center_value: Array = bonus_zone.get("center", [500.0, 250.0])
+		bonus_zone_distance = cue_position.distance_to(Vector2(float(bonus_center_value[0]), float(bonus_center_value[1])))
 	return {
 		"success":success,
 		"shots_taken":_rack_shot_number,
@@ -2471,6 +2598,10 @@ func get_challenge_result(success: bool) -> Dictionary:
 		"max_combo":challenge_max_combo,
 		"spin_used":challenge_spin_used,
 		"bank_used":challenge_bank_used,
+		"cue_position":[cue_position.x, cue_position.y],
+		"zone_distance":zone_distance,
+		"bonus_zone_distance":bonus_zone_distance,
+		"time_remaining":mode_time_remaining,
 		"failure_reason":challenge_failure_reason,
 		"pocketed":_total_player_pocketed,
 	}
@@ -2952,6 +3083,9 @@ func _cue_placement_is_valid(candidate_position: Vector2, cue: BallState = null)
 	for ball in balls:
 		if ball != cue and not ball.pocketed and candidate_position.distance_to(ball.position) < BALL_RADIUS * 2.1:
 			return false
+	for obstacle: StaticObstacle in challenge_obstacles:
+		if candidate_position.distance_to(obstacle.position) < BALL_RADIUS + obstacle.radius + BALL_IN_HAND_CLEARANCE:
+			return false
 	var collision_radius := BALL_RADIUS + JAW_FACE_THICKNESS + BALL_IN_HAND_CLEARANCE
 	for segment in _cushion_collision_segments():
 		var start: Vector2 = segment[0]
@@ -3241,6 +3375,16 @@ func _release_mouse_capture() -> void:
 	Input.warp_mouse(_mouse_restore_position)
 
 func cancel_pointer_control() -> void:
+	var release_mouse_capture := _reset_pointer_control_state()
+	_emit_network_cue_pose(PoolStateCodec.CuePhase.END, true)
+	if release_mouse_capture:
+		_release_mouse_capture()
+	queue_redraw()
+
+func _pointer_control_active() -> bool:
+	return _pull_touch != -1 or _drag_touch != -1 or _placing_touch != -1 or _power_control_pressed or cue_pull > 0.0
+
+func _reset_pointer_control_state() -> bool:
 	var release_mouse_capture := _pull_touch == 999 and not _pull_from_side_control
 	_pull_touch = -1
 	_drag_touch = -1
@@ -3250,10 +3394,7 @@ func cancel_pointer_control() -> void:
 	_power_control_pressed = false
 	cue_pull = 0.0
 	pull_changed.emit(0.0)
-	_emit_network_cue_pose(PoolStateCodec.CuePhase.END, true)
-	if release_mouse_capture:
-		_release_mouse_capture()
-	queue_redraw()
+	return release_mouse_capture
 
 func _is_touching_cue(screen_position: Vector2) -> bool:
 	var cue := _ball_by_number(0)
@@ -3480,24 +3621,35 @@ func _draw() -> void:
 			draw_circle(Vector2(marker_x_position, marker_y_position) + Vector2(0, 1.2) * table_scale, 3.2 * table_scale, Color(0, 0, 0, 0.32), true, -1.0, true)
 			draw_circle(Vector2(marker_x_position, marker_y_position), 2.5 * table_scale, Color("#e9f5f7"), true, -1.0, true)
 	_draw_table_pockets(table_scale)
+	if game_mode == &"challenge":
+		for obstacle: StaticObstacle in challenge_obstacles:
+			_draw_challenge_obstacle(obstacle, table_scale)
 	for ball in balls:
 		if not ball.pocketed:
 			_draw_ball_shadow(ball)
 	if _lag_active:
 		_draw_lag_visual(table_rect, table_scale)
 	if game_mode == &"challenge":
-		var protected_blockers: bool = challenge_shot.modifiers.has("protected_blockers") or challenge_shot.modifiers.has("no_blocker_contact")
+		var target_zone: Dictionary = challenge_config.get("target_zone", {})
+		if not target_zone.is_empty():
+			var zone_center_value: Array = target_zone.get("center", [500.0, 250.0])
+			var zone_center := _table_to_screen(Vector2(float(zone_center_value[0]), float(zone_center_value[1])))
+			var zone_radius: float = float(target_zone.get("radius", 90.0)) * table_scale
+			var zone_color := Color(String(target_zone.get("color", "#58e39b")))
+			draw_circle(zone_center, zone_radius, Color(zone_color, 0.12), true, -1.0, true)
+			draw_arc(zone_center, zone_radius, 0.0, TAU, 48, Color(zone_color, 0.88), maxf(2.0, 3.0 * table_scale), true)
+			draw_circle(zone_center, 4.0 * table_scale, zone_color, true, -1.0, true)
+		var bonus_zone: Dictionary = challenge_config.get("bonus_zone", {})
+		if not bonus_zone.is_empty():
+			var bonus_center_value: Array = bonus_zone.get("center", [500.0, 250.0])
+			var bonus_center := _table_to_screen(Vector2(float(bonus_center_value[0]), float(bonus_center_value[1])))
+			var bonus_radius: float = float(bonus_zone.get("radius", 105.0)) * table_scale
+			var bonus_color := Color(String(bonus_zone.get("color", "#f6c85f")))
+			draw_circle(bonus_center, bonus_radius, Color(bonus_color, 0.07), true, -1.0, true)
+			draw_arc(bonus_center, bonus_radius, 0.0, TAU, 40, Color(bonus_color, 0.72), maxf(1.5, 2.0 * table_scale), true)
 		var marked_pocket: int = int(challenge_config.get("required_pocket", -1))
 		if marked_pocket >= 0 and marked_pocket < 6:
 			draw_arc(_table_to_screen(_pocket_positions()[marked_pocket]), POCKET_RADIUS * 1.5 * table_scale, 0, TAU, 24, Color("#58e39b"), maxf(3.0, 3.0 * table_scale), true)
-		for blocker_number_value: Variant in challenge_config.get("blocker_numbers", []):
-			var blocker: BallState = _ball_by_number(int(blocker_number_value))
-			if blocker == null or blocker.pocketed:
-				continue
-			var blocker_center := _table_to_screen(_visual_ball_position(blocker))
-			var blocker_color := Color("#ff6172") if protected_blockers else Color("#ffb65c")
-			draw_circle(blocker_center, BALL_RADIUS * 1.52 * table_scale, Color(blocker_color, 0.15), true, -1.0, true)
-			draw_arc(blocker_center, BALL_RADIUS * 1.52 * table_scale, 0.0, TAU, 20, blocker_color, maxf(2.0, 2.4 * table_scale), true)
 	if physics_debug_enabled:
 		_draw_physics_debug()
 	for effect in _impact_effects:
@@ -3672,6 +3824,26 @@ func _draw_ball_in_hand() -> void:
 	var glove_position := center - BALL_IN_HAND_GLOVE_BALL_CENTER * glove_scale
 	draw_texture_rect(BALL_IN_HAND_GLOVE_TEXTURE, Rect2(glove_position, glove_size), false)
 
+func _draw_challenge_obstacle(obstacle: StaticObstacle, table_scale: float) -> void:
+	var center: Vector2 = _table_to_screen(obstacle.position)
+	var radius: float = obstacle.radius * table_scale
+	var protected: bool = challenge_shot.modifiers.has("protected_obstacles") or challenge_shot.modifiers.has("no_obstacle_contact")
+	var rim_color := Color("#ff6172") if protected else Color("#ffb65c")
+	var shadow_points := PackedVector2Array()
+	var body_points := PackedVector2Array()
+	for point_index in range(8):
+		var point_angle := TAU * float(point_index) / 8.0 + PI * 0.125
+		var direction := Vector2.RIGHT.rotated(point_angle)
+		shadow_points.append(center + Vector2(0.0, 3.0 * table_scale) + direction * radius * 1.14)
+		body_points.append(center + direction * radius * 1.10)
+	draw_colored_polygon(shadow_points, Color(0.0, 0.0, 0.0, 0.42))
+	draw_colored_polygon(body_points, Color("#252a35"))
+	for edge_index in range(body_points.size()):
+		draw_line(body_points[edge_index], body_points[(edge_index + 1) % body_points.size()], rim_color, maxf(2.0, 2.8 * table_scale), true)
+	draw_circle(center, radius * 0.70, Color("#11151d"), true, -1.0, true)
+	draw_circle(center - Vector2(radius * 0.18, radius * 0.18), radius * 0.16, Color(1.0, 1.0, 1.0, 0.18), true, -1.0, true)
+	draw_circle(center, radius * 0.20, rim_color.darkened(0.28), true, -1.0, true)
+
 func _draw_ball(ball: BallState) -> void:
 	var center := _table_to_screen(_visual_ball_position(ball))
 	var visual_angle := _visual_ball_rotation_angle(ball)
@@ -3802,7 +3974,8 @@ func _draw_aim() -> void:
 	var start := _table_to_screen(cue.position + direction * BALL_RADIUS * 1.4)
 	var finish := _table_to_screen(hit.position)
 	var target_state := _aim_target_state(int(hit.number))
-	var aim_color := _aim_target_color(target_state)
+	var hit_obstacle: bool = bool(hit.get("obstacle", false))
+	var aim_color := Color("#ffb65c") if hit_obstacle else _aim_target_color(target_state)
 	# Linha contínua inspirada na referência, mais espessa para permanecer
 	# legível no celular sem cobrir o ponto de contato.
 	var trajectory_strength := clampf(float(trajectory_cosmetic_visual.get("strength", 0.0)), 0.0, 0.5)
@@ -3839,6 +4012,9 @@ func _draw_aim() -> void:
 			var exit_limit := lerpf(80.0, 180.0, aim_quality)
 			var white_exit := Vector2(hit.position) + deflection.normalized() * minf(exit_limit, 70.0 + shot_power * 110.0)
 			draw_line(finish, _table_to_screen(white_exit), Color(0.72, 0.97, 1.0, 0.74), 1.3, true)
+	elif hit_obstacle:
+		draw_circle(finish, 5.0 * _render_scale, Color(aim_color, 0.30), true, -1.0, true)
+		draw_arc(finish, BALL_RADIUS * _render_scale, 0.0, TAU, 18, aim_color, maxf(2.0, 2.4 * _render_scale), true)
 	elif aim_assist_enabled:
 		var cue_route := _predict_cue_cushion_route(cue.position, direction)
 		if not cue_route.is_empty():
@@ -4085,6 +4261,7 @@ func _predict_first_hit(origin: Vector2, direction: Vector2) -> Dictionary:
 	# da branca mesmo quando a mira aponta para uma quina sem bola no caminho.
 	var best_distance := _distance_to_playfield_edge(origin, direction)
 	var hit_number := -1
+	var hit_obstacle := false
 	for ball in balls:
 		if ball.number == 0 or ball.pocketed:
 			continue
@@ -4097,8 +4274,26 @@ func _predict_first_hit(origin: Vector2, direction: Vector2) -> Dictionary:
 			var offset := sqrt(maxf(0.0, BALL_RADIUS * BALL_RADIUS * 4.0 - perpendicular * perpendicular))
 			best_distance = along - offset
 			hit_number = ball.number
+			hit_obstacle = false
+	for obstacle: StaticObstacle in challenge_obstacles:
+		var obstacle_distance: float = _ray_circle_entry_distance(origin, direction, obstacle.position, obstacle.radius + BALL_RADIUS)
+		if obstacle_distance > 0.0 and obstacle_distance < best_distance:
+			best_distance = obstacle_distance
+			hit_number = -1
+			hit_obstacle = true
 	var endpoint := origin + direction * best_distance
-	return {"position": endpoint, "number": hit_number}
+	return {"position": endpoint, "number": hit_number, "obstacle":hit_obstacle}
+
+func _ray_circle_entry_distance(origin: Vector2, direction: Vector2, center: Vector2, radius: float) -> float:
+	var relative: Vector2 = center - origin
+	var along: float = relative.dot(direction)
+	if along <= 0.0:
+		return -1.0
+	var perpendicular_squared: float = relative.length_squared() - along * along
+	var radius_squared: float = radius * radius
+	if perpendicular_squared > radius_squared:
+		return -1.0
+	return along - sqrt(maxf(0.0, radius_squared - perpendicular_squared))
 
 func _predict_cue_cushion_route(origin: Vector2, direction: Vector2) -> Dictionary:
 	var first_distance := _distance_to_playfield_edge(origin, direction)
@@ -4136,6 +4331,10 @@ func _predict_cue_cushion_route(origin: Vector2, direction: Vector2) -> Dictiona
 		var perpendicular := absf(relative.cross(reflected))
 		if perpendicular <= BALL_RADIUS * 2.0:
 			shown_distance = along - sqrt(maxf(0.0, pow(BALL_RADIUS * 2.0, 2.0) - perpendicular * perpendicular))
+	for obstacle: StaticObstacle in challenge_obstacles:
+		var obstacle_distance: float = _ray_circle_entry_distance(route_origin, reflected, obstacle.position, obstacle.radius + BALL_RADIUS)
+		if obstacle_distance > 0.0:
+			shown_distance = minf(shown_distance, obstacle_distance)
 	var route_finish := contact + reflected * maxf(shown_distance, BALL_RADIUS * 2.0)
 	return {"contact":contact, "finish":route_finish, "direction":reflected, "pocket":false}
 
@@ -4158,6 +4357,10 @@ func _predict_object_route(ball_number: int, cue_contact: Vector2, incoming: Vec
 		var perpendicular := absf(relative.cross(normal))
 		if perpendicular <= BALL_RADIUS * 2.0:
 			travel = along - sqrt(maxf(0.0, pow(BALL_RADIUS * 2.0, 2.0) - perpendicular * perpendicular))
+	for obstacle: StaticObstacle in challenge_obstacles:
+		var obstacle_distance: float = _ray_circle_entry_distance(target.position, normal, obstacle.position, obstacle.radius + BALL_RADIUS)
+		if obstacle_distance > 0.0:
+			travel = minf(travel, obstacle_distance)
 	var finish: Vector2 = target.position + normal * maxf(travel, BALL_RADIUS * 2.0)
 	var pocket_hit := false
 	for pocket in _pocket_positions():

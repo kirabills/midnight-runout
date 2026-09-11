@@ -1,9 +1,10 @@
 class_name ChallengeSaveData
 extends RefCounted
 
-const VERSION := 3
+const VERSION := 5
 const RECENT_SIGNATURE_LIMIT := 24
 const RECORD_LIMIT := 40
+const MAX_BREATH := 3
 
 static func defaults() -> Dictionary:
 	return {
@@ -20,6 +21,9 @@ static func defaults() -> Dictionary:
 			"run_counter":0,
 			"recent_signatures":[],
 			"records":[],
+			"family_stats":{},
+			"route_stats":{},
+			"last_failure_reason":"",
 		},
 	}
 
@@ -39,11 +43,19 @@ static func normalize(value: Variant) -> Dictionary:
 	if records.size() > RECORD_LIMIT:
 		records.resize(RECORD_LIMIT)
 	meta["records"] = records
+	meta["family_stats"] = Dictionary(source_meta.get("family_stats", {})).duplicate(true)
+	meta["route_stats"] = Dictionary(source_meta.get("route_stats", {})).duplicate(true)
+	meta["last_failure_reason"] = String(source_meta.get("last_failure_reason", "")).left(180)
 	result["meta"] = meta
 	if int(source.get("version", 0)) >= 2 and source.get("run", null) is Dictionary:
 		var run: Dictionary = Dictionary(source.run).duplicate(true)
 		if bool(run.get("active", false)) and run.get("map", null) is Dictionary:
 			if int(source.get("version", 0)) < VERSION:
 				run["map"] = ChallengeMapGenerator.generate(int(run.get("seed", 1)), int(run.get("sector", 1)))
+				run["completed"] = []
+				run["current_node"] = ""
+			run["breath"] = clampi(int(run.get("breath", MAX_BREATH)), 0, MAX_BREATH)
+			run["max_breath"] = MAX_BREATH
+			run["failed_attempts"] = maxi(0, int(run.get("failed_attempts", 0)))
 			result["run"] = run
 	return result

@@ -164,13 +164,17 @@ func join_room(code: String) -> bool:
 	status_changed.emit("Não foi possível entrar na sala.", true)
 	return false
 
-func send_packet(packet: PackedByteArray) -> bool:
+func send_packet(packet: PackedByteArray, reliable: bool = true) -> bool:
 	if active_lobby == null or not active_lobby.is_valid() or not _p2p_has_opponent():
 		return false
 	if packet.is_empty() or packet.size() > P2P_MAX_PACKET_SIZE:
 		status_changed.emit("Pacote online descartado por exceder o limite do EOS.", true)
 		return false
-	_p2p_peer.set_transfer_mode(MultiplayerPeer.TRANSFER_MODE_RELIABLE)
+	_p2p_peer.set_transfer_mode(
+		MultiplayerPeer.TRANSFER_MODE_RELIABLE
+		if reliable
+		else MultiplayerPeer.TRANSFER_MODE_UNRELIABLE_ORDERED
+	)
 	_p2p_peer.set_target_peer(0)
 	return _p2p_peer.put_packet(packet) == OK
 
@@ -180,7 +184,7 @@ func disconnect_session() -> void:
 	_ready_emitted = false
 	_opponent_present = false
 	_shutdown_p2p()
-	_leave_current_lobby()
+	await _leave_current_lobby()
 
 func _leave_current_lobby() -> void:
 	var lobby := active_lobby
@@ -196,6 +200,7 @@ func _leave_current_lobby() -> void:
 		await lobby.destroy_async()
 	else:
 		await lobby.leave_async()
+	_release_lobby_references(lobby)
 
 func _adopt_lobby(lobby: HLobby) -> void:
 	active_lobby = lobby
@@ -330,6 +335,16 @@ func _disconnect_lobby_signals(lobby: HLobby) -> void:
 		}[signal_name])
 		if lobby.is_connected(signal_name, callable):
 			lobby.disconnect(signal_name, callable)
+
+func _release_lobby_references(lobby: HLobby) -> void:
+	# HLobbyMember keeps a strong reference back to its HLobby. Break that cycle
+	# after leaving so both wrappers and the native details handle are released.
+	for member: HLobbyMember in lobby.members:
+		member._lobby = null
+	lobby.members.clear()
+	lobby.attributes.clear()
+	lobby._attributes_to_add.clear()
+	lobby._lobby_details = null
 
 func _attribute_string(lobby: HLobby, key: String) -> String:
 	var attribute: Dictionary = lobby.get_attribute(key)

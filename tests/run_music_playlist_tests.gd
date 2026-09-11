@@ -24,7 +24,7 @@ func _run() -> void:
 	var second_index: int = audio_service._music_last_index
 	_expect(second_index >= 0 and second_index != first_index, "A troca automática não deve repetir a mesma música")
 	_expect(audio_service.music_is_playing(), "A playlist deve continuar tocando após a troca")
-	audio_service.shutdown_music()
+	await audio_service.shutdown_music_for_quit()
 	if failures.is_empty():
 		print("MUSIC PLAYLIST TESTS: PASS • 10 faixas, carregamento assíncrono, ordem aleatória e sem repetição imediata")
 		quit()

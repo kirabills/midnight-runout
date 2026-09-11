@@ -7,6 +7,8 @@ const APP_ICON_LIBRARY := preload("res://ui/core/app_icon_library.gd")
 const APP_UI_FACTORY := preload("res://ui/core/app_ui_factory.gd")
 const COIN_STORE_SCREEN := preload("res://ui/screens/coin_store_screen.gd")
 const CHALLENGE_MAP_VIEW := preload("res://ui/challenge_map_view.gd")
+const CHALLENGE_FAMILY_CATALOG := preload("res://challenge/challenge_family_catalog.gd")
+const CHALLENGE_SAVE_DATA := preload("res://challenge/challenge_save_data.gd")
 
 var PoolSimulationScene: Script:
 	get:
@@ -180,9 +182,12 @@ var _profile_avatar_preview: TextureRect
 var _profile_avatar_selection: int = 0
 var _profile_avatar_buttons: Dictionary = {}
 
+var _mission_completed_titles: Array[String] = []
+
 func _ready() -> void:
 	await _start_global_preload()
 	
+	MissionManager.completed.connect(_on_mission_completed)
 	set_process_unhandled_key_input(true)
 	selected_match_difficulty = _normalize_match_difficulty(StringName(SaveService.data.settings.get("match_difficulty", "normal")))
 	if not get_viewport().size_changed.is_connected(_on_viewport_size_changed):
@@ -207,6 +212,12 @@ func _ready() -> void:
 		MultiplayerManager.remote_cue_pose_received.connect(_on_remote_cue_pose_received)
 	TranslationServer.set_locale(String(SaveService.data.settings.language))
 	var launch_args := OS.get_cmdline_args() + OS.get_cmdline_user_args()
+	if launch_args.has("--mission-smoke"):
+		_run_mission_smoke.call_deferred()
+		return
+	if launch_args.has("--mission-reload-smoke"):
+		_run_mission_reload_smoke.call_deferred()
+		return
 	if launch_args.has("visual-test-menu") or launch_args.has("--visual-test-menu"):
 		show_main_menu()
 		await _capture_visual_if_requested(launch_args)
@@ -1494,6 +1505,7 @@ func show_main_menu() -> void:
 		["CIRCUITO INFINITO  ›\nMapa procedural, riscos e estrelas", show_challenge_map, true],
 		["TORNEIO  ›\nGrupos, mata-mata e final", show_tournament, true],
 		["LIGA COMPETITIVA  ›\nDivisões, classificação e temporadas", show_career_hub, true],
+		["MISSÕES E CONQUISTAS  ›\nObjetivos e recompensas", show_missions, true],
 		["PERFIL E PROGRESSÃO  ›\nNível, XP e recompensas", show_progression, true],
 		["MULTIJOGADOR ONLINE  ›\nMatchmaking e salas EOS", show_lan_lobby, true],
 	]
@@ -1539,11 +1551,16 @@ func show_challenge_map() -> void:
 	var map_title := _label("CIRCUITO INFINITO", 20 if compact else 28, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	map_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	heading_box.add_child(map_title)
-	var sector_label := _label("SETOR %d  •  %s" % [int(run.get("sector", 1)), String(theme_data.get("name", "Circuito procedural")).to_upper()], 11, Color(String(theme_data.get("color", "#36d8e8"))), HORIZONTAL_ALIGNMENT_CENTER)
+	var sector_plan: Dictionary = map_data.get("sector_plan", {})
+	var primary_family: Dictionary = CHALLENGE_FAMILY_CATALOG.family_data(String(sector_plan.get("primary_family", "precision")))
+	var sector_label := _label("SETOR %d  •  %s  •  %s" % [int(run.get("sector", 1)), String(theme_data.get("name", "Circuito procedural")).to_upper(), String(primary_family.get("name", "Corte Cirúrgico")).to_upper()], 11, Color(String(theme_data.get("color", "#36d8e8"))), HORIZONTAL_ALIGNMENT_CENTER)
 	sector_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	heading_box.add_child(sector_label)
+	var rule_label := _label("%s  •  %s" % [String(sector_plan.get("rule_name", "Linha de Ouro")).to_upper(), String(sector_plan.get("rule_description", ""))], 10, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	rule_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	heading_box.add_child(rule_label)
 	var meta: Dictionary = Dictionary(ChallengeModeManager.state.get("meta", {}))
-	var run_stats := _label("★ %d   •   %d PTS\nRECORDE %d" % [int(run.get("stars", 0)), int(run.get("score", 0)), int(meta.get("best_score", 0))], 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_RIGHT)
+	var run_stats := _label("FÔLEGO ♥ %d/%d   •   ★ %d\n%d PTS  •  RECORDE %d" % [int(run.get("breath", 3)), int(run.get("max_breath", 3)), int(run.get("stars", 0)), int(run.get("score", 0)), int(meta.get("best_score", 0))], 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_RIGHT)
 	run_stats.custom_minimum_size.x = 130
 	root_box.add_child(run_stats)
 	var map_view: ChallengeMapView = CHALLENGE_MAP_VIEW.new()
@@ -1567,6 +1584,9 @@ func show_challenge_map() -> void:
 		bottom.add_child(_button("DEBUG", _show_challenge_debug, false, 140))
 	for child: Control in bottom.get_children():
 		child.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var route_legend := _label("CONTROLE — margem maior   •   TÉCNICA — domínio   •   PRESSÃO — risco e recompensa   •   ♥ recupera fôlego", 11, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	route_legend.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root_box.add_child(route_legend)
 
 func _on_challenge_node_selected(node_id: String) -> void:
 	var node: Dictionary = {}
@@ -1577,6 +1597,11 @@ func _on_challenge_node_selected(node_id: String) -> void:
 			break
 	if node.is_empty():
 		return
+	if String(node.get("kind", "")) == "recovery":
+		var recovery_result: Dictionary = ChallengeModeManager.collect_recovery_node(node_id)
+		show_challenge_map()
+		_show_challenge_reward_notice(recovery_result)
+		return
 	if String(node.get("kind", "")) == "reward":
 		var reward_result: Dictionary = ChallengeModeManager.collect_reward_node(node_id)
 		show_challenge_map()
@@ -1585,7 +1610,7 @@ func _on_challenge_node_selected(node_id: String) -> void:
 	var challenge: Dictionary = ChallengeModeManager.select_node(node_id)
 	if challenge.is_empty():
 		return
-	var dialog := _modal_panel(Vector2(560, 590))
+	var dialog := _modal_panel(Vector2(590, 650))
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	dialog.add_child(scroll)
@@ -1594,10 +1619,18 @@ func _on_challenge_node_selected(node_id: String) -> void:
 	box.add_theme_constant_override("separation", 12)
 	scroll.add_child(box)
 	box.add_child(_label("%s  %s" % [String(challenge.get("icon", "◆")), String(challenge.get("name", "DESAFIO")).to_upper()], 28, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
-	box.add_child(_label("%s  •  DIFICULDADE %.2f" % [String(challenge.get("category", "Precisão")).to_upper(), float(challenge.get("rating", 1.0))], 12, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("%s  •  ROTA %s  •  %s" % [String(challenge.get("family_name", challenge.get("category", "Precisão"))).to_upper(), String(challenge.get("route_label", "CONTROLE")), String(challenge.get("role", "prática")).to_upper()], 12, Color(String(challenge.get("route_color", "#23d8e6"))), HORIZONTAL_ALIGNMENT_CENTER))
+	var difficulty: Dictionary = challenge.get("difficulty", {})
+	box.add_child(_label("EXECUÇÃO %d/5  •  PLANO %d/5  •  PRESSÃO %d/5  •  REGRAS %d/5" % [int(difficulty.get("execution", 1)), int(difficulty.get("planning", 1)), int(difficulty.get("pressure", 1)), int(difficulty.get("restrictions", 1))], 12, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	var sector_rule_text := _label("REGRA DO SETOR • %s\n%s" % [String(challenge.get("sector_rule_name", "Linha de Ouro")).to_upper(), String(challenge.get("sector_rule_description", ""))], 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	sector_rule_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(sector_rule_text)
 	var objective := _label(String(challenge.get("objective", "Conclua o objetivo.")), 17, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	objective.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(objective)
+	var failure_condition := _label("RISCO: " + String(challenge.get("failure_condition", "A prova termina quando as tacadas acabam.")), 13, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	failure_condition.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(failure_condition)
 	var hint_label := _label(String(challenge.get("hint", ChallengeContent.hint(String(challenge.get("type", "precision"))))), 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 	hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(hint_label)
@@ -1606,8 +1639,8 @@ func _on_challenge_node_selected(node_id: String) -> void:
 		limits += "  •  TEMPO %ds" % int(challenge.time_limit)
 	box.add_child(_label(limits, 15, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	var target_text := _number_list_text(challenge.get("target_numbers", []))
-	var blocker_text := _number_list_text(challenge.get("blocker_numbers", []))
-	box.add_child(_label("ALVOS: %s%s" % [target_text, "  •  BLOQUEADORES: %s" % blocker_text if not blocker_text.is_empty() else ""], 14, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	var obstacle_count: int = Array(Dictionary(challenge.get("layout", {})).get("obstacles", [])).size()
+	box.add_child(_label("ALVOS: %s%s" % [target_text, "  •  OBSTÁCULOS ESTÁTICOS: %d" % obstacle_count if obstacle_count > 0 else ""], 14, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
 	var modifiers: Array = challenge.get("modifiers", [])
 	if modifiers.is_empty():
 		box.add_child(_label("SEM MODIFICADORES", 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
@@ -1616,6 +1649,13 @@ func _on_challenge_node_selected(node_id: String) -> void:
 			var modifier: Dictionary = ChallengeContent.modifier_data(String(modifier_value))
 			box.add_child(_label("• %s — %s" % [String(modifier.get("name", modifier_value)), String(modifier.get("description", ""))], 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 	var reward: Dictionary = challenge.get("reward", {})
+	var criteria: Array = challenge.get("star_criteria", [])
+	for criterion_index in range(criteria.size()):
+		var criterion_label := _label("%s  %s" % ["★".repeat(criterion_index + 1), String(criteria[criterion_index])], 12, COLOR_MUTED, HORIZONTAL_ALIGNMENT_LEFT)
+		criterion_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(criterion_label)
+	var active_run: Dictionary = ChallengeModeManager.current_run()
+	box.add_child(_label("FÔLEGO %d/%d  •  UMA FALHA CONSOME 1" % [int(active_run.get("breath", 3)), int(active_run.get("max_breath", 3))], 13, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	box.add_child(_label("ATÉ +%d MOEDAS  •  +%d XP" % [int(reward.get("coins", 0)), int(reward.get("xp", 0))], 16, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	box.add_child(_button("JOGAR", _start_selected_challenge, true))
 	box.add_child(_button("TREINAR ESTA MESA", func() -> void: _start_challenge_training(challenge)))
@@ -1674,10 +1714,11 @@ func _finish_challenge_training(success: bool) -> void:
 	var detail := _label(message, 16, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(detail)
-	if challenge_training_failures >= 5:
+	if challenge_training_failures >= 1:
 		var help_text := _label("DICA DO TREINADOR: " + String(challenge_training_config.get("hint", ChallengeContent.hint(String(challenge_training_config.get("type", "precision"))))), 15, COLOR_GOLD)
 		help_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		box.add_child(help_text)
+	if challenge_training_failures >= 3:
 		box.add_child(_button("DEMONSTRAR UMA TACADA", _demonstrate_challenge_training))
 	box.add_child(_button("REPETIR TREINO", func() -> void: _start_challenge_training(challenge_training_config), true))
 	box.add_child(_button("OBJETIVO E DICA", _show_challenge_hint))
@@ -1728,8 +1769,12 @@ func _show_challenge_reward_notice(result: Dictionary) -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 14)
 	dialog.add_child(box)
-	box.add_child(_label("RECOMPENSA COLETADA", 25, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-	box.add_child(_label("+%d MOEDAS" % int(result.get("coins", 0)), 20, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	var recovered: bool = bool(result.get("recovery_node", false))
+	box.add_child(_label("FÔLEGO RECUPERADO" if recovered else "RECOMPENSA COLETADA", 25, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var notice_text := "FÔLEGO %d/%d" % [int(result.get("breath", 3)), CHALLENGE_SAVE_DATA.MAX_BREATH] if recovered else "+%d MOEDAS" % int(result.get("coins", 0))
+	if recovered and int(result.get("restored", 0)) == 0:
+		notice_text = "FÔLEGO JÁ ESTAVA COMPLETO"
+	box.add_child(_label(notice_text, 20, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
 	box.add_child(_button("CONTINUAR", _close_modal, true))
 
 func _show_challenge_debug() -> void:
@@ -1755,7 +1800,7 @@ func _run_challenge_debug_batch(amount: int) -> void:
 	box.add_theme_constant_override("separation", 14)
 	dialog.add_child(box)
 	box.add_child(_label("VALIDAÇÃO CONCLUÍDA", 24, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
-	box.add_child(_label("%d mapas  •  %d inválidos  •  %d fallbacks\n%d assinaturas únicas" % [int(report.requested), int(report.invalid), int(report.fallbacks), int(report.unique_signatures)], 16, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(_label("%d provas  •  %d inválidas  •  %d fallbacks\n%d impressões  •  %d estruturas semânticas\n%.3f ms por prova" % [int(report.requested), int(report.invalid), int(report.fallbacks), int(report.unique_signatures), int(report.get("unique_semantic_keys", 0)), float(report.get("average_ms", 0.0))], 16, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
 	box.add_child(_button("OK", _close_modal, true))
 
 func show_progression() -> void:
@@ -2117,7 +2162,7 @@ func _career_start_next_season() -> void:
 	if CareerManager.start_next_season():
 		show_career_hub()
 
-func _career_screen_root(title_text: String, back_action: Callable) -> VBoxContainer:
+func _career_screen_root(title_text: String, back_action: Callable, include_currency: bool = true) -> VBoxContainer:
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2136,9 +2181,10 @@ func _career_screen_root(title_text: String, back_action: Callable) -> VBoxConta
 	var heading := _label(title_text, 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
-	var currency := _currency_chip()
-	currency.size_flags_horizontal = Control.SIZE_SHRINK_END
-	top.add_child(currency)
+	if include_currency:
+		var currency := _currency_chip()
+		currency.size_flags_horizontal = Control.SIZE_SHRINK_END
+		top.add_child(currency)
 	return root
 
 func _career_metric(title_text: String, value_text: String) -> VBoxContainer:
@@ -2570,7 +2616,7 @@ func _run_challenge_integration_smoke() -> void:
 	var coins_before: int = int(SaveService.data.get("coins", 0))
 	ChallengeModeManager.start_run(606060, 1)
 	var fixture: Dictionary = ProceduralChallengeGenerator.generate(606060, 1, 0, "challenge")
-	fixture.merge({"type":"pocket_target", "name":"Caçapa marcada", "target_numbers":[2], "blocker_numbers":[], "modifiers":[], "required_pocket":2, "shot_limit":1, "time_limit":0, "objective":"Encaçape a bola 2 na caçapa superior direita.", "layout":{"cue":[650.0, 350.0], "balls":[{"number":2, "target":true, "position":[850.0, 150.0]}]}}, true)
+	fixture.merge({"type":"pocket_target", "name":"Caçapa marcada", "target_numbers":[2], "modifiers":[], "required_pocket":2, "shot_limit":1, "time_limit":0, "objective":"Encaçape a bola 2 na caçapa superior direita.", "layout":{"cue":[650.0, 350.0], "balls":[{"number":2, "target":true, "position":[850.0, 150.0]}], "obstacles":[]}}, true)
 	ChallengeModeManager.state.run.map.nodes[0]["challenge"] = fixture
 	show_challenge_map()
 	await get_tree().process_frame
@@ -2599,8 +2645,8 @@ func _run_challenge_integration_smoke() -> void:
 	play_button.pressed.emit()
 	await get_tree().process_frame
 	var selected_targets: Array = selected.get("target_numbers", [])
-	var selected_blockers: Array = selected.get("blocker_numbers", [])
-	var physics_ready := game != null and game.game_mode == &"challenge" and game.balls.size() == selected_targets.size() + selected_blockers.size() + 1
+	var selected_obstacles: Array = Dictionary(selected.get("layout", {})).get("obstacles", [])
+	var physics_ready := game != null and game.game_mode == &"challenge" and game.balls.size() == selected_targets.size() + 1 and game.challenge_obstacles.size() == selected_obstacles.size()
 	if physics_ready:
 		physics_ready = game._execute_shot(Vector2(1, -1).angle(), 0.35, Vector2(0, -0.3))
 		var deadline := Time.get_ticks_msec() + 20000
@@ -2622,7 +2668,7 @@ func _run_challenge_integration_smoke() -> void:
 		print("CHALLENGE_INTEGRATION_SMOKE: PASS • mapa, seleção, mesa física, conclusão, estrelas, moedas, XP e save")
 		get_tree().quit(0)
 		return
-	push_error("CHALLENGE_INTEGRATION_SMOKE: FAIL • physics=%s • type=%s • targets=%s • blockers=%s • balls=%d • run=%s" % [physics_ready, String(selected.get("type", "")), selected_targets, selected_blockers, game.balls.size() if game != null else -1, JSON.stringify(run)])
+	push_error("CHALLENGE_INTEGRATION_SMOKE: FAIL • physics=%s • type=%s • targets=%s • obstacles=%d • balls=%d • run=%s" % [physics_ready, String(selected.get("type", "")), selected_targets, selected_obstacles.size(), game.balls.size() if game != null else -1, JSON.stringify(run)])
 	get_tree().quit(1)
 
 func _run_challenge_reload_smoke() -> void:
@@ -3863,7 +3909,11 @@ func _show_npc_dialogue(region_data: Dictionary, npc_data: Dictionary) -> void:
 	dialogue_scroll.call(&"set_scrollbars_hidden", false)
 	dialog_panel.add_child(dialogue_scroll)
 	var stack_dialogue := get_viewport_rect().size.x < 720.0
-	var layout: BoxContainer = VBoxContainer.new() if stack_dialogue else HBoxContainer.new()
+	var layout: BoxContainer
+	if stack_dialogue:
+		layout = VBoxContainer.new()
+	else:
+		layout = HBoxContainer.new()
 	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	layout.add_theme_constant_override("separation", 26)
 	dialogue_scroll.add_child(layout)
@@ -3907,7 +3957,11 @@ func _show_npc_dialogue(region_data: Dictionary, npc_data: Dictionary) -> void:
 	speech_box.add_child(_dialogue_body_label)
 	_dialogue_progress_label = _label("", 16, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 	speech_box.add_child(_dialogue_progress_label)
-	var actions: Container = VBoxContainer.new() if stack_dialogue else HBoxContainer.new()
+	var actions: Container
+	if stack_dialogue:
+		actions = VBoxContainer.new()
+	else:
+		actions = HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 10)
 	conversation.add_child(actions)
 	actions.add_child(_button("AGORA NÃO", _close_modal, false))
@@ -4787,6 +4841,7 @@ func _on_turn_clock_changed(seconds_remaining: int, time_limit: int, player: int
 		if _ring_tween != null and _ring_tween.is_valid():
 			_ring_tween.kill()
 	if seconds_remaining < 0:
+		AudioService.stop_tick()
 		_ring_progress = 0.0
 		if _ring_tween != null and _ring_tween.is_valid():
 			_ring_tween.kill()
@@ -4796,6 +4851,10 @@ func _on_turn_clock_changed(seconds_remaining: int, time_limit: int, player: int
 		_ring_tween = create_tween()
 		var target_progress := float(seconds_remaining - 1) / float(time_limit) if seconds_remaining > 0 and time_limit > 0 else 0.0
 		_ring_tween.tween_method(_update_ring_progress, float(seconds_remaining) / float(time_limit) if time_limit > 0 else 0.0, target_progress, 1.0)
+		if seconds_remaining <= 5 and seconds_remaining > 0:
+			AudioService.start_tick(seconds_remaining)
+		else:
+			AudioService.stop_tick()
 	var owner_name := "sua tacada" if player == 0 else "tacada de %s" % String(current_npc.name)
 	if _player_turn_ring != null and is_instance_valid(_player_turn_ring):
 		_player_turn_ring.tooltip_text = "%s • limite: %d s" % [owner_name, time_limit] if player == 0 else ""
@@ -5160,10 +5219,19 @@ func _on_match_finished(player_won: bool, pocketed_count: int) -> void:
 
 func _finish_challenge_match(player_won: bool, pocketed_count: int) -> void:
 	var performance: Dictionary = game.get_challenge_result(player_won) if game != null else {"success":player_won, "pocketed":pocketed_count}
+	var mission_context: Dictionary = game.get_mission_match_snapshot(player_won) if game != null else {}
+	mission_context.merge(performance, true)
+	mission_context.completed = true
+	mission_context.won = player_won
+	mission_context.pocketed = pocketed_count
+	mission_context.game_mode = "challenge"
+	mission_context.event_id = _progression_match_event_id
+	MissionManager.record_activity("challenge", mission_context)
 	var failed_config: Dictionary = game.challenge_config.duplicate(true) if game != null else {}
 	var result: Dictionary = ChallengeModeManager.complete_current(performance)
 	challenge_match_active = false
 	challenge_training_active = false
+	var run_ended: bool = bool(result.get("run_ended", false))
 	var dialog := _modal_panel(Vector2(560, 600))
 	var scroll: ScrollContainer = TouchScrollContainerScene.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -5172,16 +5240,19 @@ func _finish_challenge_match(player_won: bool, pocketed_count: int) -> void:
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 14)
 	scroll.add_child(box)
-	box.add_child(_label("DESAFIO CONCLUÍDO" if player_won else "RUN ENCERRADA", 34, COLOR_GOLD if player_won else COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	var result_title := "DESAFIO CONCLUÍDO" if player_won else ("RUN ENCERRADA" if run_ended else "TENTATIVA ENCERRADA")
+	box.add_child(_label(result_title, 34, COLOR_GOLD if player_won else COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 	if not player_won:
 		var failure_label := _label(String(performance.get("failure_reason", "Objetivo não concluído.")), 17, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 		failure_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		box.add_child(failure_label)
-		box.add_child(_button("TREINAR ESTA MESA", func() -> void: _start_challenge_training(failed_config)))
+		box.add_child(_label("FÔLEGO %d/%d" % [int(result.get("breath", 0)), CHALLENGE_SAVE_DATA.MAX_BREATH], 17, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	var stars: int = int(result.get("stars", 0))
 	box.add_child(_label("★".repeat(stars) + "☆".repeat(3 - stars), 34, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	box.add_child(_label("%d PONTOS  •  +%d MOEDAS  •  +%d XP" % [int(result.get("score", 0)), int(result.get("coins", 0)), int(result.get("xp", 0))], 17, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
 	box.add_child(_label("Tacadas: %d  •  Tempo: %.1fs  •  Faltas: %d\nMaior combo: x%d" % [int(performance.get("shots_taken", 0)), float(performance.get("elapsed", 0.0)), int(performance.get("scratch_count", 0)), int(performance.get("max_combo", 0))], 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	if player_won and not String(result.get("feedback", "")).is_empty():
+		box.add_child(_label(String(result.get("feedback", "")), 14, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
 	if bool(result.get("sector_advanced", false)):
 		box.add_child(_label("SETOR SUPERADO  •  CHECKPOINT ATUALIZADO", 16, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
 	if not String(result.get("cosmetic", "")).is_empty():
@@ -5189,8 +5260,13 @@ func _finish_challenge_match(player_won: bool, pocketed_count: int) -> void:
 		box.add_child(_label("VISUAL PERMANENTE  •  %s" % String(cosmetic.get("name", "RECOMPENSA")).to_upper(), 15, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	if player_won:
 		box.add_child(_button("CONTINUAR NO MAPA", func() -> void: _close_modal(); show_challenge_map(), true))
+	elif not run_ended:
+		box.add_child(_button("REPETIR A MESMA MESA", func() -> void: _close_modal(); _start_selected_challenge(), true))
+		box.add_child(_button("TREINAR ESTA MESA", func() -> void: _start_challenge_training(failed_config)))
+		box.add_child(_button("ESCOLHER OUTRA ROTA", func() -> void: _close_modal(); show_challenge_map()))
 	else:
 		box.add_child(_label("As recompensas anteriores foram preservadas. Uma nova run criará outra rota.", 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(_button("TREINAR ESTA MESA", func() -> void: _start_challenge_training(failed_config)))
 		box.add_child(_button("NOVA RUN", func() -> void: _close_modal(); ChallengeModeManager.start_checkpoint_run(); show_challenge_map(), true))
 	box.add_child(_button("MENU PRINCIPAL", func() -> void: _close_modal(); show_main_menu()))
 
@@ -6038,9 +6114,11 @@ func _new_progression_event_id(activity_id: String) -> String:
 
 func _match_progression_context(player_won: bool, pocketed_count: int) -> Dictionary:
 	var actions := 0
+	var mission_metrics: Dictionary = {}
 	if game != null:
 		actions = maxi(0, int(game._rack_shot_number))
-	return {
+		mission_metrics = game.get_mission_match_snapshot(player_won)
+	var context := {
 		"completed":true,
 		"actions":actions,
 		"won":player_won,
@@ -6048,6 +6126,10 @@ func _match_progression_context(player_won: bool, pocketed_count: int) -> Dictio
 		"table_clear":player_won and pocketed_count >= 7,
 		"duration_msec":maxi(0, Time.get_ticks_msec() - _progression_match_started_msec),
 	}
+	context.merge(mission_metrics, true)
+	context["game_mode"] = String(current_mode)
+	context["difficulty"] = String(_rival_difficulty_for_match())
+	return context
 
 func _portrait(index: int, minimum_size: Vector2) -> TextureRect:
 	var portrait := TextureRect.new()
@@ -6161,7 +6243,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		show_main_menu()
 	elif screen == &"profile_editor":
 		show_progression()
-	elif screen == &"regions" or screen == &"shop" or screen == &"modes" or screen == &"lan_lobby" or screen == &"progression":
+	elif screen == &"regions" or screen == &"shop" or screen == &"modes" or screen == &"lan_lobby" or screen == &"progression" or screen == &"missions":
 		if screen == &"lan_lobby":
 			MultiplayerManager.disconnect_session()
 		show_main_menu()
@@ -6169,3 +6251,105 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		show_regions()
 	elif screen == &"menu":
 		show_quit_confirmation()
+
+func show_missions() -> void:
+	screen = &"missions"
+	_clear_screen()
+	var root := _career_screen_root("MISSÕES", show_main_menu, false)
+	var mission_screen := preload("res://ui/mission_screen.gd").new()
+	root.add_child(mission_screen)
+	mission_screen.setup(self)
+
+
+func _run_mission_smoke() -> void:
+	SaveService.data = SaveService.defaults()
+	SaveService.data.tutorial_complete = true
+	ProgressionManager.reset_for_tests()
+	MissionManager.state = {}
+	MissionManager.refresh()
+	show_main_menu()
+	current_mode = &"eight_ball"
+	show_match()
+	game._rack_shot_number = 2
+	_on_match_finished(true, 7)
+	_close_modal()
+	show_missions()
+	await get_tree().create_timer(0.5).timeout
+	var view: Control = safe_root.find_child("*", false, false)
+	var mission_view: Node = null
+	var pending: Array[Node] = [view]
+	while not pending.is_empty():
+		var node: Node = pending.pop_back()
+		if node.get_script() == preload("res://ui/mission_screen.gd"):
+			mission_view = node
+			break
+		for child: Node in node.get_children():
+			pending.append(child)
+	if mission_view == null:
+		push_error("MISSION_SMOKE: screen missing")
+		get_tree().quit(1)
+		return
+	for category: String in ["daily", "weekly", "monthly", "achievements"]:
+		mission_view._select(category)
+		await get_tree().process_frame
+	await get_tree().create_timer(0.4).timeout
+	var first: Dictionary = MissionManager.definition_by_id("achievements_quick_first")
+	if first.is_empty() or MissionManager.progress(first) != 1:
+		push_error("MISSION_SMOKE: real match did not progress")
+		get_tree().quit(1)
+		return
+	var claim_button: Button = mission_view.find_child(first.id, true, false)
+	if claim_button == null:
+		push_error("MISSION_SMOKE: completed achievement is not visible")
+		get_tree().quit(1)
+		return
+	claim_button.pressed.emit()
+	await get_tree().process_frame
+	if not MissionManager.is_claimed(first):
+		push_error("MISSION_SMOKE: UI claim failed")
+		get_tree().quit(1)
+		return
+	await get_tree().create_timer(0.5).timeout
+	var mission_scroll := mission_view.get_parent().get_parent() as ScrollContainer
+	if mission_scroll != null:
+		mission_scroll.scroll_vertical = 0
+		await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png("res://.tooling/mission-screen.png")
+	print("MISSION_SMOKE: main scene, match result, four tabs and claim passed")
+	get_tree().quit()
+
+func _run_mission_reload_smoke() -> void:
+	var first: Dictionary = MissionManager.definition_by_id("achievements_quick_first")
+	if first.is_empty() or MissionManager.progress(first) != 1 or not MissionManager.is_claimed(first):
+		push_error("MISSION_RELOAD: persistent progress or reward missing")
+		get_tree().quit(1)
+		return
+	show_missions()
+	await get_tree().create_timer(0.5).timeout
+	print("MISSION_RELOAD: fresh process persistence passed")
+	get_tree().quit()
+
+
+
+func _on_mission_completed(title: String, achievement: bool) -> void:
+	_mission_completed_titles.append(("Conquista: " if achievement else "Missão: ") + title)
+	if _mission_completed_titles.size() == 1:
+		_show_mission_notice.call_deferred()
+
+func _show_mission_notice() -> void:
+	if _mission_completed_titles.is_empty():
+		return
+	var notice := _panel()
+	notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	notice.z_index = 110
+	add_child(notice)
+	notice.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	notice.position = Vector2(maxf(16.0, (size.x - 520.0) * 0.5), 16.0)
+	notice.size.x = minf(520.0, size.x - 32.0)
+	var message := _mission_completed_titles[0] if _mission_completed_titles.size() == 1 else "%d objetivos concluídos!" % _mission_completed_titles.size()
+	var text_label := _label(message + "\nResgate suas recompensas em Missões", 20, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER)
+	text_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	text_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	notice.add_child(text_label)
+	_mission_completed_titles.clear()
+	get_tree().create_timer(4.0).timeout.connect(notice.queue_free)

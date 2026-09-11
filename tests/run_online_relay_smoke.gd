@@ -24,8 +24,10 @@ func _run() -> void:
 	if lobby == null or not bool(lobby.call("is_valid")):
 		_fail("EOS returned an invalid lobby")
 		return
-	lobby_manager.call("disconnect_session")
+	await lobby_manager.call("disconnect_session")
+	lobby = null
 	await process_frame
+	eos_manager.call("shutdown")
 	print("EOS LOBBY SMOKE: PASS • device auth, public lobby create and cleanup")
 	quit(0)
 
@@ -34,4 +36,7 @@ func _fail(message: String) -> void:
 	var lobby_manager := root.get_node_or_null("EOSLobbyManager")
 	if lobby_manager != null:
 		lobby_manager.call("disconnect_session")
+	var eos_manager := root.get_node_or_null("EOSManager")
+	if eos_manager != null:
+		eos_manager.call("shutdown")
 	quit(1)

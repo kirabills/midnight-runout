@@ -13,7 +13,7 @@ const TYPES: Array[Dictionary] = [
 	{"id":"risk", "name":"Alto risco", "icon":"!", "objective":"Regras mais duras por recompensas maiores."},
 	{"id":"boss", "name":"Chefe do setor", "icon":"♛", "objective":"Supere a prova final para avançar."},
 	{"id":"pocket_target", "name":"Caçapa marcada", "icon":"◎", "objective":"Use somente a caçapa destacada."},
-	{"id":"cue_target", "name":"Percurso da branca", "icon":"◌", "objective":"Leve a branca à caçapa marcada sem atingir os bloqueadores."},
+	{"id":"cue_target", "name":"Percurso da branca", "icon":"◌", "objective":"Leve a branca à caçapa marcada sem atingir os obstáculos estáticos."},
 	{"id":"power_control", "name":"Controle de força", "icon":"◉", "objective":"Encaçape os alvos sem levar a branca à tabela."},
 ]
 
@@ -34,8 +34,8 @@ const MODIFIERS: Array[Dictionary] = [
 	{"id":"bank_required", "name":"Tabela obrigatória", "description":"Encaçape um alvo que tabelou, ou tabelando a branca antes do primeiro contato.", "risk":0.18},
 	{"id":"spin_required", "name":"Efeito obrigatório", "description":"Encaçape um alvo numa tacada com efeito, sem falta.", "risk":0.14},
 	{"id":"no_scratch", "name":"Branca protegida", "description":"Uma falta com a branca encerra a prova.", "risk":0.16},
-	{"id":"protected_blockers", "name":"Bloqueadores protegidos", "description":"Não encaçape as bolas bloqueadoras.", "risk":0.18},
-	{"id":"no_blocker_contact", "name":"Não tocar", "description":"Nenhuma bola pode atingir os bloqueadores marcados em vermelho.", "risk":0.20},
+	{"id":"protected_obstacles", "name":"Obstáculos protegidos", "description":"Não atinja os obstáculos estáticos marcados.", "risk":0.18},
+	{"id":"no_obstacle_contact", "name":"Não tocar", "description":"Nenhuma bola pode atingir os obstáculos estáticos marcados em vermelho.", "risk":0.20},
 	{"id":"no_cue_rail", "name":"Branca sem tabela", "description":"A bola branca não pode tocar as tabelas.", "risk":0.18},
 	{"id":"no_rails", "name":"Sem tabelas", "description":"Nenhuma bola pode tocar uma tabela.", "risk":0.22},
 	{"id":"pot_each_shot", "name":"Sem perder a sequência", "description":"Encaçape pelo menos um alvo em cada tacada.", "risk":0.16},
@@ -48,18 +48,26 @@ static func pocket_name(index: int) -> String:
 
 static func category(type_id: String) -> String:
 	match type_id:
-		"trick_shot": return "Tabela"
-		"spin_master": return "Efeito"
+		"trick_shot", "bank": return "Geometria"
+		"spin_master", "spin_control": return "Controle"
+		"cue_control": return "Posicionamento"
+		"time_control": return "Pressão"
+		"sequence": return "Estratégia"
 		"power_control", "one_shot", "clear_table", "time": return "Força"
 	return "Precisão"
 
 static func hint(type_id: String) -> String:
 	match type_id:
+		"bank": return "Use os marcadores da tabela para comparar o ângulo de entrada com o de saída."
+		"spin_control": return "Efeito abaixo puxa, acima acompanha e lateral altera a saída; use somente o necessário."
+		"cue_control": return "Escolha o ponto de impacto pensando na posição final da branca, não apenas na encaçapada."
+		"time_control": return "Decida o próximo alvo enquanto as bolas param e preserve uma linha segura."
+		"sequence": return "Planeje duas bolas à frente e deixe uma linha simples para o próximo número."
 		"trick_shot": return "Planeje uma tabela antes de encaçapar: a branca pode tabelar antes de atingir o alvo, ou o próprio alvo pode tabelar. Uma batida depois da encaçapada não conta."
 		"spin_master": return "Use o ponto de impacto abaixo do centro para puxar a branca, acima para seguir, e nas laterais para alterar a saída da tabela. Encaçape um alvo na mesma tacada."
 		"puzzle": return "Comece pelo menor número e prepare a posição da branca para o próximo. A ordem vale tanto para o primeiro contato quanto para as encaçapadas."
 		"combo": return "Prefira uma bola por tacada e deixe a branca com uma linha livre para continuar. Uma tacada sem alvo encerra a sequência."
-		"cue_target": return "Nesta prova, a branca é o alvo: encaçapá-la na caçapa marcada é permitido. Mire no centro da abertura e não encoste nos bloqueadores."
+		"cue_target": return "Nesta prova, a branca é o alvo: encaçapá-la na caçapa marcada é permitido. Mire no centro da abertura e não encoste nos obstáculos."
 		"power_control": return "Use pouca força. Depois do contato, a branca também precisa parar antes da tabela."
 		"pocket_target": return "A caçapa destacada é a única permitida. Alinhe o alvo com ela antes de escolher a força."
 		"one_shot": return "Ajuste a mira fina antes de puxar o taco. Mais força não garante uma encaçapada."

@@ -70,6 +70,7 @@ func defaults() -> Dictionary:
 		"coins": EconomyBalance.STARTING_COINS,
 		"xp": 0,
 		"progression": PROGRESSION_CONFIG.default_state(),
+		"missions": {},
 		"player_profile": {"name":"Jogador", "avatar":0},
 		"wins": 0,
 		"losses": 0,

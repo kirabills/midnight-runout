@@ -1,60 +1,90 @@
-# Modo Desafio — Infinito Procedural
+# Circuito Infinito — Circuito de Maestria
 
-## Auditoria da base existente
+## Experiência
 
-O modo foi integrado sem duplicar sistemas maduros do projeto:
+O Circuito Infinito é uma jornada procedural de provas individuais de sinuca. Cada setor possui uma habilidade principal, duas habilidades de apoio, uma regra própria e sete etapas com as funções de introduzir, praticar, variar, combinar, decidir, preparar e examinar.
 
-- `PoolSimulation` continua sendo a única mesa e a única simulação física. O desafio fornece apenas layout, objetivo e limites.
-- `SaveService` continua responsável pela escrita segura em arquivo temporário e backup.
-- `ProgressionManager`, `CosmeticManager` e a carteira existente recebem XP, cosméticos e moedas com IDs idempotentes.
-- `app.gd` preserva a navegação e os componentes visuais existentes. O mapa é um `Control` isolado porque precisa de desenho e touch próprios.
+O jogador começa cada camada escolhendo uma rota:
 
-O ponto de maior risco era misturar o ciclo de turnos contra IA com uma prova individual. O modo `challenge` ganhou uma resolução de tacada própria, mas reutiliza colisões, caçapas, tabelas, efeito, mira, controles e renderização da mesa.
+- **Controle:** margem maior e recompensa base.
+- **Técnica:** execução mais exigente e recompensa 20% maior.
+- **Pressão:** tempo ou sequência mais rigorosos, recompensa 35% maior e mira preservada.
+
+A run possui três pontos de fôlego. Uma falha consome um ponto e permite repetir a mesma seed, treinar ou escolher outra rota. Um nó de recuperação pode restaurar um ponto em troca da oportunidade de uma prova com maior pontuação. A run termina somente quando o fôlego chega a zero.
+
+## Famílias e conteúdo
+
+A primeira biblioteca possui seis famílias e trinta gramáticas curadas:
+
+- Corte Cirúrgico;
+- Zona da Branca;
+- Ritmo de Mesa;
+- Rota Numerada;
+- Entre Tabelas;
+- Efeito Preciso.
+
+Cada família tem cinco gramáticas próprias. Uma gramática descreve relações de mesa, posições de alvos, obstáculos estáticos e, quando necessário, zonas da branca. Os obstáculos usam colisão circular própria, nunca entram na lista de bolas e nunca se movem ou caem em caçapas. Variações pequenas de coordenadas ou números não são consideradas conteúdo novo.
+
+O planejador de setor escolhe as famílias e os papéis de cada etapa antes da geração dos nós. O chefe usa a família principal e somente condições já apresentadas no setor.
+
+## Dificuldade
+
+A dificuldade é calculada em quatro eixos de 1 a 5:
+
+- execução;
+- planejamento;
+- pressão;
+- restrições.
+
+Os setores seguem ciclos de introdução, desenvolvimento, combinação e exame. Depois de atingir os limites seguros de precisão, a curva passa a variar composição e decisões. Quantidade de bolas, modificadores e rating permanecem limitados.
+
+## Regras de setor
+
+- **Linha de Ouro:** preserva bônus ao concluir sem falta.
+- **Mesa Impecável:** aumenta o bônus por sequência limpa.
+- **Saída Valiosa:** oferece uma zona opcional de posicionamento.
+- **Pulso do Relógio:** encaçapadas recuperam tempo em provas cronometradas.
+
+As regras não alteram física, touch ou precisão da mira.
+
+## Pontuação e feedback
+
+Uma estrela exige conclusão. A segunda e a terceira usam métricas próprias da família: par de tacadas, distância ao centro da zona, tempo preservado, sequência, tabela válida ou execução sem falta.
+
+O resultado explica a medida obtida. O modal anterior à prova mostra ação, condição de falha, quatro eixos de dificuldade, regra do setor, critérios das três estrelas, fôlego e recompensa.
+
+Moedas e XP usam um crescimento limitado por setor. Rotas, elite e chefe aplicam multiplicadores conhecidos. Treino não concede recompensa, e a repetição continua protegida pelos IDs idempotentes existentes.
 
 ## Arquitetura
 
-- `ChallengeContent`: catálogo de tipos, templates, modificadores e temas.
-- `ChallengeDifficulty`: curva por profundidade, setor e categoria do nó.
-- `ProceduralChallengeGenerator`: geração determinística, tentativas limitadas, anti-repetição e fallback seguro.
-- `ChallengeValidator`: limites da mesa, sobreposição, alvos, rotas básicas e combinações impossíveis.
-- `ChallengeMapGenerator`: setor com sete camadas, ramificações, elite, prêmio e chefe.
-- `ChallengeScore`: estrelas, eficiência e pontuação.
-- `ChallengeSaveData`: schema, migração e limites de memória/save.
-- `ChallengeModeManager`: run, checkpoint, meta-progressão, recompensas e depuração.
-- `ChallengeMapView`: mapa responsivo com orientação horizontal ou vertical, pan, zoom e hit areas touch.
+- `ChallengeFamilyCatalog`: seis famílias e trinta gramáticas.
+- `ChallengeSectorPlanner`: tema, regra, ciclo, papéis e rotas.
+- `ChallengeNovelty`: impressão e chave semântica.
+- `ChallengeMetrics`: avaliação específica e condição de posição.
+- `ChallengeDifficulty`: quatro eixos e limites.
+- `ProceduralChallengeGenerator`: geração determinística por plano de nó.
+- `ChallengeValidator`: estrutura, geometria, zonas e compatibilidade.
+- `ChallengeMapGenerator`: 16 nós, três entradas, recuperação e chefe.
+- `ChallengeModeManager`: run, fôlego, checkpoint, telemetria local e recompensas.
+- `ChallengeMapView`: mapa responsivo, touch, rota e estado dos nós.
 
-Somente o setor atual (no máximo 16 nós) fica no save e na interface. Ao derrotar o chefe, o setor seguinte substitui o anterior. A progressão pode continuar indefinidamente sem crescimento ilimitado de Nodes, draw calls ou tamanho do save. Históricos também são limitados.
+`PoolSimulation` continua sendo a única física. O modo adiciona contadores por evento, distância final da branca, desenho simples das zonas e bumpers estáticos com resposta física própria.
 
-## Geração e justiça
+## Android
 
-Cada desafio contém seed, tipo, template, dificuldade, modificadores, recompensa e layout JSON-safe. A mesma seed reproduz o mesmo conteúdo. Os alvos usam números variados e os layouts incluem bolas bloqueadoras físicas; em provas de precisão e puzzle, encaçapar um bloqueador protegido encerra a tentativa. O gerador tenta novas derivações quando a assinatura apareceu recentemente ou quando o validador rejeita o layout; após um número fixo de tentativas usa uma prova segura com dois alvos e um bloqueador.
+- O setor mantém exatamente 16 nós.
+- O mapa atualiza a pulsação visual a 20 Hz.
+- A geração não ocorre em `_process()`.
+- Zonas são desenhadas no mesmo canvas, sem Nodes extras.
+- HUD só emite alterações quando o resumo muda.
+- Save, recordes, assinaturas e telemetria usam estruturas limitadas.
+- Touch, mira, força e precisão física não variam com a qualidade gráfica.
 
-A dificuldade altera progressivamente a quantidade de bolas, margem de tacadas, tempo e até dois modificadores. Elite e chefe aumentam risco e recompensa, mas os limites permanecem jogáveis. Uma escolha fecha os outros nós daquela camada, evitando farming da mesma bifurcação.
+## Testes
 
-Estrelas consideram conclusão, par de tacadas, tempo e faltas. Pontuação considera dificuldade, risco e eficiência; repetir tacadas não gera pontos. Derrota ou abandono encerra a run. Moedas e XP já obtidos permanecem.
+- `run_challenge_mode_tests.gd`: catálogo, gramáticas, determinismo, 100 mapas, alcance, quatro eixos, métricas, fôlego, recuperação, migração e lotes de 100/500/1.000.
+- `run_challenge_ui_flow_tests.gd`: mapa, três rotas, contrato, mesa física, consumo de fôlego e repetição.
+- `run_reference_ui_tests.gd`: treino físico, dica, demonstração, carteira e preservação da run.
+- `run_reference_rules_tests.gd`: eventos e regras na simulação física.
 
-## Android e desempenho
-
-- Nenhuma geração ocorre em `_process()`; ela acontece ao criar uma run ou atravessar um setor.
-- O mapa redesenha a animação de disponibilidade a 20 Hz e mantém quantidade fixa de elementos.
-- Em retrato, o mapa gira a direção de progressão para preencher a tela vertical.
-- Nós têm área de toque de 68 px, além dos controles de zoom e pan.
-- A simulação física continua no kernel fixo já otimizado do projeto; o modo adiciona apenas contadores simples por evento/tacada.
-- Save, assinaturas recentes e recordes são limitados.
-
-## Debug e validação
-
-Em builds de debug, o mapa oferece:
-
-- seed, setor e estado do validador;
-- regeração controlada do setor;
-- lotes de 100, 500 e 1.000 desafios.
-
-`tests/run_challenge_mode_tests.gd` cobre determinismo, serialização JSON, anti-repetição, 100 mapas completos, alcançabilidade, curva, estrelas, limites do save e os três lotes. O smoke de integração percorre mapa, seleção, mesa física, conclusão, moedas, XP e save; outro processo confirma o reload.
-
-## Extensões preparadas
-
-- `ProceduralChallengeGenerator.daily_seed()` fornece a seed estável para um desafio diário.
-- Novos tipos e modificadores entram pelo catálogo, preservando o pipeline de validação.
-- O checkpoint de setor permite recomeçar sem apagar meta-progressão.
-- Recordes persistidos já guardam seed, tipo, estrelas, pontuação e horário para futuros rankings ou fantasmas.
+O documento [PLANO_CIRCUITO_INFINITO.md](PLANO_CIRCUITO_INFINITO.md) mantém a auditoria de design, as referências externas e os critérios de aceite.

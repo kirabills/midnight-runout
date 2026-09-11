@@ -39,6 +39,9 @@ func start_run(seed_value: int = 0, start_sector: int = 1) -> Dictionary:
 		"floor":0,
 		"score":0,
 		"stars":0,
+		"breath":ChallengeSaveData.MAX_BREATH,
+		"max_breath":ChallengeSaveData.MAX_BREATH,
+		"failed_attempts":0,
 		"completed":[],
 		"current_node":"",
 		"map":map_data,
@@ -110,6 +113,8 @@ func select_node(node_id: String) -> Dictionary:
 	var node: Dictionary = _node(node_id)
 	if node.is_empty():
 		return {}
+	if String(node.get("kind", "")) == "recovery":
+		return collect_recovery_node(node_id)
 	if String(node.get("kind", "")) == "reward":
 		return collect_reward_node(node_id)
 	var run: Dictionary = state.run
@@ -136,6 +141,27 @@ func collect_reward_node(node_id: String) -> Dictionary:
 	state_changed.emit(snapshot())
 	return result
 
+func collect_recovery_node(node_id: String) -> Dictionary:
+	if not available_node_ids().has(node_id):
+		return {"ok":false, "reason":"node_unavailable"}
+	var run: Dictionary = state.run
+	var previous_breath: int = int(run.get("breath", ChallengeSaveData.MAX_BREATH))
+	var maximum: int = int(run.get("max_breath", ChallengeSaveData.MAX_BREATH))
+	run["breath"] = mini(maximum, previous_breath + 1)
+	state["run"] = run
+	_complete_node(node_id)
+	_sync()
+	var result := {
+		"ok":true,
+		"recovery_node":true,
+		"restored":int(run.get("breath", previous_breath)) - previous_breath,
+		"breath":int(run.get("breath", previous_breath)),
+		"node_id":node_id,
+	}
+	challenge_completed.emit(result)
+	state_changed.emit(snapshot())
+	return result
+
 func complete_current(performance: Dictionary) -> Dictionary:
 	var run: Dictionary = state.get("run", {})
 	var node_id: String = String(run.get("current_node", ""))
@@ -147,8 +173,11 @@ func complete_current(performance: Dictionary) -> Dictionary:
 	var result: Dictionary = {
 		"ok":true, "success":success, "node_id":node_id,
 		"stars":int(scoring.stars), "score":int(scoring.score),
-		"coins":0, "xp":0, "sector_advanced":false,
+		"mastery":float(scoring.get("mastery", 0.0)),
+		"feedback":String(scoring.get("feedback", "")),
+		"coins":0, "xp":0, "sector_advanced":false, "run_ended":false,
 	}
+	_record_attempt(challenge, performance, success)
 	if success:
 		var reward: Dictionary = challenge.get("reward", {})
 		var stars: int = int(scoring.stars)
@@ -165,6 +194,9 @@ func complete_current(performance: Dictionary) -> Dictionary:
 		result["coins"] = coins
 		result["xp"] = xp
 		if String(challenge.get("kind", "")) == "boss":
+			run = state.run
+			run["score"] = int(run.get("score", 0)) + int(run.get("breath", 0)) * 50
+			state["run"] = run
 			var milestone_items: Dictionary = {1:"trajectory_neon", 3:"pocket_stars", 5:"table_neon", 8:"trajectory_gold"}
 			var completed_sector: int = int(challenge.get("sector", 1))
 			if milestone_items.has(completed_sector):
@@ -177,7 +209,16 @@ func complete_current(performance: Dictionary) -> Dictionary:
 		SaveService.grant_coins(coins, "challenge_mode", "challenge-coins:%s" % event_id)
 		ProgressionManager.award_bonus_xp("Desafio infinito", xp, "challenge-xp:%s" % event_id)
 	else:
-		_end_run()
+		run = state.run
+		var breath: int = maxi(0, int(run.get("breath", ChallengeSaveData.MAX_BREATH)) - 1)
+		run["breath"] = breath
+		run["failed_attempts"] = int(run.get("failed_attempts", 0)) + 1
+		state["run"] = run
+		result["breath"] = breath
+		result["retry_available"] = breath > 0
+		if breath <= 0:
+			_end_run()
+			result["run_ended"] = true
 	_sync()
 	challenge_completed.emit(result.duplicate(true))
 	state_changed.emit(snapshot())
@@ -205,9 +246,13 @@ func regenerate_current_sector() -> Dictionary:
 
 func debug_generate_batch(count: int, base_seed: int = 9137) -> Dictionary:
 	var requested: int = clampi(count, 1, 10000)
+	var started_at: int = Time.get_ticks_usec()
 	var invalid := 0
 	var fallbacks := 0
 	var signatures: Dictionary = {}
+	var semantic_keys: Dictionary = {}
+	var families: Dictionary = {}
+	var routes: Dictionary = {}
 	for index in range(requested):
 		var sector: int = 1 + floori(float(index) / 32.0)
 		var layer: int = posmod(index, 7)
@@ -218,7 +263,23 @@ func debug_generate_batch(count: int, base_seed: int = 9137) -> Dictionary:
 			invalid += 1
 		fallbacks += 1 if int(challenge.get("generation_attempt", 0)) >= ProceduralChallengeGenerator.MAX_GENERATION_ATTEMPTS else 0
 		signatures[String(challenge.get("signature", ""))] = true
-	return {"requested":requested, "invalid":invalid, "fallbacks":fallbacks, "unique_signatures":signatures.size()}
+		semantic_keys[String(challenge.get("semantic_key", ""))] = true
+		var family_id: String = String(challenge.get("family_id", "unknown"))
+		families[family_id] = int(families.get(family_id, 0)) + 1
+		var route_id: String = String(challenge.get("route_id", "unknown"))
+		routes[route_id] = int(routes.get(route_id, 0)) + 1
+	var elapsed_ms: float = float(Time.get_ticks_usec() - started_at) / 1000.0
+	return {
+		"requested":requested,
+		"invalid":invalid,
+		"fallbacks":fallbacks,
+		"unique_signatures":signatures.size(),
+		"unique_semantic_keys":semantic_keys.size(),
+		"families":families,
+		"routes":routes,
+		"elapsed_ms":snappedf(elapsed_ms, 0.01),
+		"average_ms":snappedf(elapsed_ms / float(requested), 0.001),
+	}
 
 func _node(node_id: String) -> Dictionary:
 	for node_value: Variant in Dictionary(state.get("run", {})).get("map", {}).get("nodes", []):
@@ -258,10 +319,41 @@ func _record_success(challenge: Dictionary, result: Dictionary) -> void:
 		signatures.pop_front()
 	meta["recent_signatures"] = signatures
 	var records: Array = meta.get("records", [])
-	records.push_front({"seed":int(challenge.get("seed", 0)), "type":String(challenge.get("type", "")), "stars":int(result.get("stars", 0)), "score":int(result.get("score", 0)), "timestamp":int(Time.get_unix_time_from_system())})
+	records.push_front({
+		"seed":int(challenge.get("seed", 0)),
+		"type":String(challenge.get("type", "")),
+		"family_id":String(challenge.get("family_id", challenge.get("type", ""))),
+		"route_id":String(challenge.get("route_id", "control")),
+		"signature":String(challenge.get("signature", "")),
+		"stars":int(result.get("stars", 0)),
+		"score":int(result.get("score", 0)),
+		"timestamp":int(Time.get_unix_time_from_system()),
+	})
 	if records.size() > ChallengeSaveData.RECORD_LIMIT:
 		records.resize(ChallengeSaveData.RECORD_LIMIT)
 	meta["records"] = records
+	state["meta"] = meta
+
+func _record_attempt(challenge: Dictionary, performance: Dictionary, success: bool) -> void:
+	var meta: Dictionary = state.meta
+	var family_id: String = String(challenge.get("family_id", challenge.get("type", "precision")))
+	var family_stats: Dictionary = meta.get("family_stats", {})
+	var family: Dictionary = Dictionary(family_stats.get(family_id, {})).duplicate(true)
+	family["attempts"] = int(family.get("attempts", 0)) + 1
+	family["successes"] = int(family.get("successes", 0)) + (1 if success else 0)
+	family["failures"] = int(family.get("failures", 0)) + (0 if success else 1)
+	family["elapsed"] = snappedf(float(family.get("elapsed", 0.0)) + maxf(0.0, float(performance.get("elapsed", 0.0))), 0.01)
+	family_stats[family_id] = family
+	meta["family_stats"] = family_stats
+	var route_id: String = String(challenge.get("route_id", "control"))
+	var route_stats: Dictionary = meta.get("route_stats", {})
+	var route: Dictionary = Dictionary(route_stats.get(route_id, {})).duplicate(true)
+	route["attempts"] = int(route.get("attempts", 0)) + 1
+	route["successes"] = int(route.get("successes", 0)) + (1 if success else 0)
+	route_stats[route_id] = route
+	meta["route_stats"] = route_stats
+	if not success:
+		meta["last_failure_reason"] = String(performance.get("failure_reason", "Objetivo não concluído.")).left(180)
 	state["meta"] = meta
 
 func _advance_sector() -> void:

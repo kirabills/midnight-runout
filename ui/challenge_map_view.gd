@@ -144,13 +144,19 @@ func _draw_node(node: Dictionary, accent: Color) -> void:
 		draw_circle(center, radius + 7.0 * zoom, Color("#f6c85f"), false, 3.0 * zoom, true)
 	elif kind == "elite":
 		draw_circle(center, radius + 5.0 * zoom, Color("#b58cff"), false, 2.5 * zoom, true)
+	elif kind == "recovery":
+		draw_circle(center, radius + 5.0 * zoom, Color("#58e39b"), false, 2.5 * zoom, true)
 	draw_circle(center, radius, Color(color, 0.95))
-	draw_circle(center, radius, Color.WHITE if state == "available" else Color(color).lightened(0.28), false, 2.0 * zoom, true)
-	var icon := "✓" if state == "completed" else ("—" if state == "skipped" else ("◆" if kind == "reward" else String(Dictionary(node.get("challenge", {})).get("icon", "●"))))
+	var plan: Dictionary = node.get("plan", {})
+	var challenge: Dictionary = node.get("challenge", {})
+	var route_color := Color(String(challenge.get("route_color", plan.get("route_color", "#9b7cff"))))
+	draw_circle(center, radius, Color.WHITE if state == "available" else route_color.darkened(0.18), false, 2.0 * zoom, true)
+	var icon := "✓" if state == "completed" else ("—" if state == "skipped" else ("♥" if kind == "recovery" else String(challenge.get("icon", "●"))))
 	var font := ThemeDB.fallback_font
 	var font_size: int = maxi(14, roundi(20.0 * zoom))
 	draw_string(font, center + Vector2(-radius, font_size * 0.36), icon, HORIZONTAL_ALIGNMENT_CENTER, radius * 2.0, font_size, Color("#07101a") if state != "locked" else Color("#8d93aa"))
-	var layer_label := "CHEFE" if kind == "boss" else ("PRÊMIO" if kind == "reward" else "%d" % (int(node.get("layer", 0)) + 1))
+	var route_label: String = String(challenge.get("route_label", plan.get("route_label", "")))
+	var layer_label := "CHEFE" if kind == "boss" else ("FÔLEGO" if kind == "recovery" else (route_label if int(node.get("layer", 0)) == 0 else "%d" % (int(node.get("layer", 0)) + 1)))
 	draw_string(font, center + Vector2(-44.0 * zoom, radius + 18.0 * zoom), layer_label, HORIZONTAL_ALIGNMENT_CENTER, 88.0 * zoom, maxi(10, roundi(11.0 * zoom)), Color("#e8eefc") if state != "locked" else Color("#6c7287"))
 
 func _screen_position(node: Dictionary) -> Vector2:

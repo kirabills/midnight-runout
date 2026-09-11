@@ -8,3 +8,4 @@ build/
 node_modules/
 .wrangler/
 addons/epic-online-services-godot/bin/windows/~*
+/eos_credentials.local.cfg

@@ -5,7 +5,7 @@ extends RefCounted
 var config: Dictionary = {}
 var modifiers: Array = []
 var targets: Array = []
-var blockers: Array = []
+var contacted_obstacles: Array[String] = []
 var remaining: Array[int] = []
 var pocketed_targets: Array[int] = []
 var first_contact := -1
@@ -20,12 +20,12 @@ func configure(value: Dictionary) -> void:
 	config = value
 	modifiers = config.get("modifiers", [])
 	targets = config.get("target_numbers", [])
-	blockers = config.get("blocker_numbers", [])
 
 func begin(active_targets: Array[int], spin: Vector2) -> void:
 	remaining.assign(active_targets)
 	remaining.sort()
 	pocketed_targets.clear()
+	contacted_obstacles.clear()
 	first_contact = -1
 	cushion_mask = 0
 	cue_bank_before_contact = false
@@ -35,13 +35,17 @@ func begin(active_targets: Array[int], spin: Vector2) -> void:
 	failure = ""
 
 func contact(first_number: int, second_number: int) -> void:
-	if modifiers.has("no_blocker_contact") and (blockers.has(first_number) or blockers.has(second_number)):
-		_fail("Você atingiu a bola bloqueadora %d." % (first_number if blockers.has(first_number) else second_number))
 	if first_contact < 0 and (first_number == 0 or second_number == 0):
 		first_contact = second_number if first_number == 0 else first_number
 		cue_bank_before_contact = (cushion_mask & 1) != 0
 		if modifiers.has("order_required") and not remaining.is_empty() and first_contact != remaining[0]:
 			_fail("Acerte primeiro a bola %d; você atingiu a %d." % [remaining[0], first_contact])
+
+func obstacle_contact(obstacle_id: String) -> void:
+	if not contacted_obstacles.has(obstacle_id):
+		contacted_obstacles.append(obstacle_id)
+	if modifiers.has("no_obstacle_contact"):
+		_fail("Você atingiu um obstáculo protegido.")
 
 func cushion(number: int) -> void:
 	cushion_mask |= 1 << number
@@ -51,8 +55,6 @@ func cushion(number: int) -> void:
 		_fail("A bola %d tocou uma tabela." % number)
 
 func pocket(number: int, pocket_index: int) -> void:
-	if blockers.has(number) and (modifiers.has("protected_blockers") or modifiers.has("no_blocker_contact")):
-		_fail("Você encaçapou a bola bloqueadora %d." % number)
 	if not targets.has(number):
 		return
 	if modifiers.has("order_required") and not remaining.is_empty() and number != remaining[0]:

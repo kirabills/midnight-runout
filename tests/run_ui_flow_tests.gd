@@ -193,6 +193,8 @@ func _run() -> void:
 	_expect(match_game != null and left_arrow != null and right_arrow != null, "A real match must create both aim arrows")
 	_expect(player_ring != null and rival_ring != null, "A competitive match must show its shot clock rings on the avatars")
 	if match_game != null and player_ring != null:
+		app.call(&"_close_modal")
+		match_game.paused = false
 		match_game.turn_clock_changed.emit(5, 24, 0)
 		await process_frame
 		_expect(app.get("_match_clock_seconds") == 5, "The shot clock HUD must sync remaining seconds")
@@ -226,11 +228,19 @@ func _run() -> void:
 		_expect(not left_arrow.disabled and not right_arrow.disabled, "A turn-change event must immediately restore both aim arrows")
 	if failures.is_empty():
 		print("Midnight Runout UI flow: PASS (Android keyboard, aim arrows, shot clock, semantic icons, responsive menus and scrolling)")
-		quit(0)
 	else:
 		for failure: String in failures:
 			push_error(failure)
-		quit(1)
+	var audio_service: Node = root.get_node("AudioService")
+	audio_service.stop_all()
+	audio_service.stop_tick()
+	for child: Node in audio_service.get_children():
+		if child is AudioStreamPlayer:
+			(child as AudioStreamPlayer).stream = null
+	app.free()
+	await process_frame
+	await create_timer(0.25).timeout
+	quit(0 if failures.is_empty() else 1)
 
 func _expect(condition: bool, message: String) -> void:
 	if not condition:

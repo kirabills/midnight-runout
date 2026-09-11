@@ -1,32 +1,32 @@
 class_name ChallengeMapGenerator
 extends RefCounted
 
-const LAYER_COUNTS: Array[int] = [1, 3, 4, 3, 2, 2, 1]
+const SECTOR_PLANNER := preload("res://challenge/challenge_sector_planner.gd")
+
+const LAYER_COUNTS: Array[int] = [3, 3, 3, 2, 2, 2, 1]
 
 static func generate(run_seed: int, sector: int, recent_signatures: Array = []) -> Dictionary:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = run_seed + sector * 104729
+	var sector_plan: Dictionary = SECTOR_PLANNER.plan(run_seed, sector)
 	var nodes: Array[Dictionary] = []
 	var layer_ids: Array[Array] = []
 	var generation_history: Array = recent_signatures.duplicate()
 	for layer in range(LAYER_COUNTS.size()):
 		var count: int = LAYER_COUNTS[layer]
-		if layer in [1, 2, 3, 5]:
-			count = maxi(2, count - rng.randi_range(0, 1))
 		var ids: Array = []
 		for column in range(count):
 			var node_id := "s%d_l%d_n%d" % [sector, layer, column]
 			var kind := "challenge"
 			if layer == 4:
+				kind = "recovery" if column == 0 else "elite"
+			elif layer == 5 and column == 1:
 				kind = "elite"
-			elif layer == 5:
-				kind = "reward" if column == 0 else "challenge"
 			elif layer == 6:
 				kind = "boss"
 			var node_seed: int = absi(hash("%d:%d:%d:%d" % [run_seed, sector, layer, column]))
+			var node_plan: Dictionary = SECTOR_PLANNER.node_plan(sector_plan, layer, column, count, kind)
 			var challenge: Dictionary = {}
-			if kind != "reward":
-				challenge = ProceduralChallengeGenerator.generate(node_seed, sector, layer, kind, generation_history)
+			if kind != "recovery":
+				challenge = ProceduralChallengeGenerator.generate(node_seed, sector, layer, kind, generation_history, node_plan)
 				generation_history.append(String(challenge.get("signature", "")))
 				if generation_history.size() > ChallengeSaveData.RECENT_SIGNATURE_LIMIT:
 					generation_history.pop_front()
@@ -34,7 +34,7 @@ static func generate(run_seed: int, sector: int, recent_signatures: Array = []) 
 			nodes.append({
 				"id":node_id, "sector":sector, "layer":layer, "column":column, "kind":kind,
 				"position":[80.0 + layer * 150.0, 90.0 + vertical_ratio * 360.0],
-				"challenge":challenge,
+				"challenge":challenge, "plan":node_plan,
 			})
 			ids.append(node_id)
 		layer_ids.append(ids)
@@ -59,8 +59,8 @@ static func generate(run_seed: int, sector: int, recent_signatures: Array = []) 
 			if not has_incoming:
 				var source: String = String(current[mini(target_index, current.size() - 1)])
 				edges.append([source, target_id])
-	var theme: Dictionary = ChallengeContent.sector_theme(run_seed, sector)
-	return {"version":3, "seed":run_seed, "sector":sector, "theme":theme, "nodes":nodes, "edges":edges}
+	var theme: Dictionary = sector_plan.get("theme", ChallengeContent.sector_theme(run_seed, sector))
+	return {"version":4, "seed":run_seed, "sector":sector, "theme":theme, "sector_plan":sector_plan, "nodes":nodes, "edges":edges}
 
 static func validate(map_data: Dictionary) -> Dictionary:
 	var errors: Array[String] = []
@@ -76,7 +76,7 @@ static func validate(map_data: Dictionary) -> Dictionary:
 		if node_id.is_empty() or ids.has(node_id):
 			errors.append("duplicate_node")
 		ids[node_id] = true
-		if String(node.get("kind", "")) != "reward":
+		if String(node.get("kind", "")) != "recovery":
 			var validation: Dictionary = ChallengeValidator.validate(node.get("challenge", {}))
 			if not bool(validation.get("valid", false)):
 				errors.append("invalid_challenge:%s" % node_id)
@@ -89,6 +89,6 @@ static func validate(map_data: Dictionary) -> Dictionary:
 		if node_value is Dictionary:
 			layer_zero += 1 if int(Dictionary(node_value).get("layer", -1)) == 0 else 0
 			bosses += 1 if String(Dictionary(node_value).get("kind", "")) == "boss" else 0
-	if layer_zero != 1 or bosses != 1:
+	if layer_zero != LAYER_COUNTS[0] or bosses != 1:
 		errors.append("invalid_structure")
 	return {"valid":errors.is_empty(), "errors":errors}

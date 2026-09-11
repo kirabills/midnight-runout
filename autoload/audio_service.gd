@@ -34,13 +34,16 @@ var _pocket_stream: AudioStream = preload(_PATH_POCKET)
 var _music_stream: AudioStream
 var _foul_stream: AudioStreamWAV
 var _ui_stream: AudioStreamWAV
+var _tick_stream: AudioStream = preload("res://assets/audio/timer_tick.wav")
 var _cue_player: AudioStreamPlayer
 var _music_player: AudioStreamPlayer
 var _cue_time_remaining: float = 0.0
 var _cue_base_volume: float = -6.0
 var _configured_music_volume: float = MUSIC_DEFAULT_VOLUME
 var _music_playback_allowed: bool = true
+var _effects_playback_allowed: bool = true
 var _music_enabled: bool = true
+var _tick_player: AudioStreamPlayer
 var _music_rng := RandomNumberGenerator.new()
 var _music_order: Array[int] = []
 var _music_order_cursor: int = 0
@@ -49,6 +52,8 @@ var _music_pending_index: int = -1
 var _music_pending_path: String = ""
 
 func _ready() -> void:
+	var is_headless := DisplayServer.get_name() == "headless"
+	_effects_playback_allowed = not is_headless
 	_cue_player = AudioStreamPlayer.new()
 	_cue_player.name = "CueStrike"
 	_cue_player.stream = _cue_stream
@@ -57,6 +62,11 @@ func _ready() -> void:
 	_music_player.name = "BackgroundMusic"
 	_music_player.finished.connect(_on_music_finished)
 	add_child(_music_player)
+	_tick_player = AudioStreamPlayer.new()
+	_tick_player.name = "TimerTick"
+	_tick_player.stream = _tick_stream
+	_tick_player.volume_db = -8.0
+	add_child(_tick_player)
 	_music_rng.randomize()
 	for index in range(PLAYER_COUNT):
 		var player := AudioStreamPlayer.new()
@@ -66,7 +76,7 @@ func _ready() -> void:
 	# Sons sintetizados gerados proceduralmente (leves, sem I/O de arquivo)
 	_foul_stream = _make_impact(0.34, 310.0, 116.0, 0.08, 5.5, 0.16)
 	_ui_stream = _make_impact(0.045, 980.0, 490.0, 0.04, 48.0, 0.04)
-	_music_playback_allowed = DisplayServer.get_name() != "headless"
+	_music_playback_allowed = not is_headless
 	var initial_settings: Dictionary = {}
 	var save_service: Node = get_node_or_null("/root/SaveService") if is_inside_tree() else null
 	if save_service != null:
@@ -132,6 +142,8 @@ func _exit_tree() -> void:
 	_music_stream = null
 
 func play_cue(intensity: float = 1.0) -> void:
+	if not _effects_playback_allowed or _cue_player == null:
+		return
 	var amount := clampf(intensity, 0.0, 1.0)
 	_cue_player.stop()
 	_cue_base_volume = lerpf(-13.0, -3.5, amount)
@@ -250,6 +262,18 @@ func play_foul(_intensity: float = 1.0) -> void:
 func play_ui(_intensity: float = 1.0) -> void:
 	_play(_ui_stream, -13.0, randf_range(0.98, 1.04))
 
+func start_tick(seconds_remaining: int) -> void:
+	if not _effects_playback_allowed or _tick_player == null:
+		return
+	if not _tick_player.playing:
+		var pitch = 1.0 + (5 - seconds_remaining) * 0.1
+		_tick_player.pitch_scale = pitch
+		_tick_player.play()
+
+func stop_tick() -> void:
+	if _tick_player != null and _tick_player.playing:
+		_tick_player.stop()
+
 func update_roll(_intensity: float = 0.0) -> void:
 	# A antiga rolagem sintetizada contaminava o ataque da tacada. Mantemos a
 	# entrada por compatibilidade com a simulação, mas sem gerar som artificial.
@@ -261,7 +285,7 @@ func stop_all(_intensity: float = 0.0) -> void:
 		player.stop()
 
 func _play(stream: AudioStream, volume_db: float, pitch: float) -> AudioStreamPlayer:
-	if _players.is_empty() or stream == null:
+	if not _effects_playback_allowed or _players.is_empty() or stream == null:
 		return null
 	var player := _players[_cursor]
 	_cursor = (_cursor + 1) % _players.size()

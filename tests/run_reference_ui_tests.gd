@@ -10,7 +10,7 @@ func _run() -> void:
 	root.add_child(app)
 	await process_frame
 	await process_frame
-	var fixture := {"type":"pocket_target", "name":"Caçapa marcada", "target_numbers":[2], "blocker_numbers":[], "modifiers":[], "required_pocket":2, "shot_limit":1, "time_limit":0, "objective":"Encaçape a bola 2 na caçapa superior direita.", "layout":{"cue":[650.0, 350.0], "balls":[{"number":2, "target":true, "position":[850.0, 150.0]}]}}
+	var fixture := {"type":"pocket_target", "name":"Caçapa marcada", "target_numbers":[2], "modifiers":[], "required_pocket":2, "shot_limit":1, "time_limit":0, "objective":"Encaçape a bola 2 na caçapa superior direita.", "layout":{"cue":[650.0, 350.0], "balls":[{"number":2, "target":true, "position":[850.0, 150.0]}], "obstacles":[]}}
 	var manager: Node = root.get_node("ChallengeModeManager")
 	manager.start_run(424242, 1)
 	var saved_run: Dictionary = manager.snapshot()
@@ -22,14 +22,14 @@ func _run() -> void:
 	if tutorial_button != null:
 		tutorial_button.pressed.emit()
 		await process_frame
-	app.challenge_training_failures = 4
+	app.challenge_training_failures = 2
 	app.game.aim_angle = PI
 	app.game.set_power(0.16)
 	_expect(app.game.shoot(), "O controle normal deve iniciar a tacada de treino")
 	await _wait_for_result(app)
-	_expect(app.challenge_training_failures == 5, "Uma falha física deve ativar a ajuda na quinta tentativa")
+	_expect(app.challenge_training_failures == 3, "A terceira falha física deve liberar a demonstração")
 	var demo_button: Button = _find_button(app.modal, "DEMONSTRAR UMA TACADA")
-	_expect(demo_button != null, "A quinta falha deve oferecer demonstração")
+	_expect(demo_button != null, "A terceira falha deve oferecer demonstração")
 	if demo_button != null:
 		demo_button.pressed.emit()
 		await _wait_for_result(app)
@@ -43,7 +43,7 @@ func _run() -> void:
 	for message: String in failures:
 		push_error(message)
 	if failures.is_empty():
-		print("REFERENCE UI TESTS: PASS • treino físico, quinta falha, demonstração validada, carteira e run preservadas")
+		print("REFERENCE UI TESTS: PASS • treino físico, terceira falha, demonstração validada, carteira e run preservadas")
 	quit(0 if failures.is_empty() else 1)
 
 func _wait_for_result(app: Control) -> void:

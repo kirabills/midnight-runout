@@ -124,7 +124,14 @@ func send_state(state: Dictionary) -> void:
 	_last_state_packet = packet
 	_last_state_hash = PoolStateCodec.packet_hash(packet)
 	match_state = MatchState.SHOT_IN_PROGRESS if bool(state.get("shot_active", false)) else (MatchState.FINISHED if bool(state.get("finished", false)) else MatchState.PLAYING)
-	_send_last_state_reliably()
+	if state_requires_reliable_delivery(state):
+		_send_last_state_reliably()
+	else:
+		# Motion snapshots supersede one another. Ordered-unreliable delivery keeps
+		# a lost frame from blocking every newer position on a jittery mobile link.
+		_awaiting_state_ack = true
+		_state_ack_accumulator = 0.0
+		EOSLobbyManager.send_packet(_last_state_packet, false)
 
 func send_shot(angle: float, power: float, spin: Vector2, cue_id: String = "aurora") -> void:
 	if not active or is_host or not _valid_shot(angle, power, spin):
@@ -153,7 +160,10 @@ func send_cue_pose(angle: float, power: float, spin: Vector2, phase: int, cosmet
 	if not active or not _valid_shot(angle, power, spin):
 		return
 	_cue_pose_sequence += 1
-	EOSLobbyManager.send_packet(PoolStateCodec.encode_cue_pose(_cue_pose_sequence, angle, power, spin.limit_length(1.0), phase, cosmetic_cue_id))
+	EOSLobbyManager.send_packet(
+		PoolStateCodec.encode_cue_pose(_cue_pose_sequence, angle, power, spin.limit_length(1.0), phase, cosmetic_cue_id),
+		cue_pose_requires_reliable_delivery(phase)
+	)
 
 func reject_remote_action() -> void:
 	if not active or not is_host:
@@ -273,7 +283,7 @@ func _on_packet_received(packet: PackedByteArray) -> void:
 		PoolStateCodec.PacketType.STATE_ACK:
 			_handle_state_ack(message)
 		PoolStateCodec.PacketType.PING:
-			EOSLobbyManager.send_packet(PoolStateCodec.encode_latency_probe(PoolStateCodec.PacketType.PONG, int(message.probe_id)))
+			EOSLobbyManager.send_packet(PoolStateCodec.encode_latency_probe(PoolStateCodec.PacketType.PONG, int(message.probe_id)), false)
 		PoolStateCodec.PacketType.PONG:
 			if int(message.probe_id) == _pending_ping_id:
 				latency_updated.emit(maxi(0, Time.get_ticks_msec() - _pending_ping_started))
@@ -284,7 +294,7 @@ func _handle_state_packet(message: Dictionary) -> void:
 	var sequence := int(message.get("sequence", 0))
 	if sequence <= _last_received_state_sequence:
 		if sequence == _last_received_state_sequence:
-			EOSLobbyManager.send_packet(PoolStateCodec.encode_state_ack(sequence, int(message.hash)))
+			EOSLobbyManager.send_packet(PoolStateCodec.encode_state_ack(sequence, int(message.hash)), false)
 		return
 	_last_received_state_sequence = sequence
 	_awaiting_initial_state = false
@@ -292,7 +302,9 @@ func _handle_state_packet(message: Dictionary) -> void:
 	var state: Dictionary = message.get("state", {})
 	match_state = MatchState.SHOT_IN_PROGRESS if bool(state.get("shot_active", false)) else (MatchState.FINISHED if bool(state.get("finished", false)) else MatchState.PLAYING)
 	state_received.emit(state)
-	EOSLobbyManager.send_packet(PoolStateCodec.encode_state_ack(sequence, int(message.hash)))
+	# Only the newest ACK matters; a lost ACK is requested again by the host's
+	# reliable settled-state retry without blocking newer client traffic.
+	EOSLobbyManager.send_packet(PoolStateCodec.encode_state_ack(sequence, int(message.hash)), false)
 
 func _handle_shot_packet(message: Dictionary) -> void:
 	var shot_id := int(message.get("shot_id", 0))
@@ -400,6 +412,12 @@ func _request_state_sync() -> void:
 	if not active or is_host:
 		return
 	EOSLobbyManager.send_packet(PoolStateCodec.encode_sync_request(_last_received_state_sequence))
+
+static func state_requires_reliable_delivery(state: Dictionary) -> bool:
+	return not bool(state.get("shot_active", false))
+
+static func cue_pose_requires_reliable_delivery(phase: int) -> bool:
+	return phase in [PoolStateCodec.CuePhase.PREPARE, PoolStateCodec.CuePhase.END, PoolStateCodec.CuePhase.STRIKE]
 
 func _send_last_state_reliably() -> void:
 	if not active or not is_host or _last_state_packet.is_empty():

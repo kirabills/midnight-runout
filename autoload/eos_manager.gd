@@ -12,12 +12,16 @@ const CLIENT_ID_SETTING := "eos/client_id"
 const CLIENT_SECRET_SETTING := "eos/client_secret"
 const ENCRYPTION_KEY_SETTING := "eos/encryption_key"
 const NETWORK_TIMEOUT_SETTING := "eos/network_timeout_seconds"
+const LOCAL_CREDENTIALS_PATH := "res://eos_credentials.local.cfg"
 
 enum ServiceState { OFFLINE, INITIALIZING, AUTHENTICATING, READY, ERROR }
 
 var state: ServiceState = ServiceState.OFFLINE
 var last_error: String = ""
 var _setup_started := false
+var _platform_created := false
+var _local_credentials := ConfigFile.new()
+var _local_credentials_loaded := false
 
 func is_ready() -> bool:
 	return state == ServiceState.READY and not HAuth.product_user_id.is_empty()
@@ -32,7 +36,7 @@ func is_configured() -> bool:
 func configuration_error() -> String:
 	if is_configured():
 		return ""
-	return "EOS ainda não foi configurado. Preencha eos/product_id, sandbox_id, deployment_id, client_id e client_secret."
+	return "EOS ainda não foi configurado. Execute tools/provision_eos_credentials.ps1 antes de iniciar ou exportar o jogo."
 
 func ensure_ready() -> bool:
 	if is_ready():
@@ -67,6 +71,7 @@ func ensure_ready() -> bool:
 		_setup_started = false
 		_fail("Não foi possível inicializar o Epic Online Services.")
 		return false
+	_platform_created = true
 
 	state = ServiceState.AUTHENTICATING
 	status_changed.emit("Autenticando jogador no EOS…", false)
@@ -108,10 +113,33 @@ func _device_display_name() -> String:
 	return "Jogador%04d" % (absi(hash(stable_id)) % 10000)
 
 func _credential(setting_name: String, environment_name: String) -> String:
+	var environment_value := OS.get_environment(environment_name).strip_edges()
+	if not environment_value.is_empty():
+		return environment_value
 	var configured := String(ProjectSettings.get_setting(setting_name, "")).strip_edges()
 	if not configured.is_empty():
 		return configured
-	return OS.get_environment(environment_name).strip_edges()
+	_load_local_credentials()
+	var key := setting_name.trim_prefix("eos/")
+	return String(_local_credentials.get_value("eos", key, "")).strip_edges()
+
+func _load_local_credentials() -> void:
+	if _local_credentials_loaded:
+		return
+	_local_credentials_loaded = true
+	_local_credentials.load(LOCAL_CREDENTIALS_PATH)
+
+func shutdown() -> void:
+	if not _platform_created:
+		return
+	EOS.Platform.PlatformInterface.release()
+	EOS.Platform.PlatformInterface.shutdown()
+	_platform_created = false
+	_setup_started = false
+	state = ServiceState.OFFLINE
+
+func _exit_tree() -> void:
+	shutdown()
 
 func _fail(message: String) -> void:
 	state = ServiceState.ERROR

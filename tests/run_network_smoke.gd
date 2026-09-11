@@ -35,6 +35,12 @@ func _run() -> void:
 	if int(cue_message.get("sequence", 0)) != 9 or String(cue_message.get("cosmetic_cue_id", "")) != "cue_28":
 		_fail("cue preparation event lost its sequence")
 		return
+	if service.state_requires_reliable_delivery({"shot_active": true}) or not service.state_requires_reliable_delivery({"shot_active": false}):
+		_fail("moving snapshots must avoid reliable head-of-line blocking while settled states stay reliable")
+		return
+	if service.cue_pose_requires_reliable_delivery(PoolStateCodec.CuePhase.POWER) or not service.cue_pose_requires_reliable_delivery(PoolStateCodec.CuePhase.END):
+		_fail("continuous cue power updates must not delay the reliable release event")
+		return
 	service.active = true
 	service.is_host = false
 	service._awaiting_initial_state = true
