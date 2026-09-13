@@ -42,6 +42,8 @@ static func icon_id_for_text(value: String) -> StringName:
 		"−": return &"zoom-out"
 		"+": return &"zoom-in"
 	var label := value.to_upper()
+	if label == "INÍCIO" or label == "INICIO":
+		return &"house"
 	if label.begins_with("‹") or "VOLTAR" in label:
 		return &"arrow-left"
 	if "MENU PRINCIPAL" in label or label == "MENU":
@@ -62,7 +64,13 @@ static func icon_id_for_text(value: String) -> StringName:
 		return &"book-open"
 	if "TORNEIO" in label:
 		return &"trophy"
+	if "TROFÉU" in label or "TROFEU" in label or "MEDALHA" in label or "CONQUISTA" in label:
+		return &"trophy"
+	if "COMPET" in label:
+		return &"trophy"
 	if "LIGA" in label or "CLASSIFICA" in label:
+		return &"chart-no-axes-column-increasing"
+	if "CARREIRA" in label:
 		return &"chart-no-axes-column-increasing"
 	if "RANKING" in label:
 		return &"chart-no-axes-column-increasing"
@@ -70,6 +78,10 @@ static func icon_id_for_text(value: String) -> StringName:
 		return &"calendar-days"
 	if "HISTÓRICO" in label or "HISTORICO" in label:
 		return &"history"
+	if "MISSÃO" in label or "MISSAO" in label or "MISSÕES" in label or "MISSOES" in label:
+		return &"target"
+	if "ROLETA" in label:
+		return &"rotate-ccw"
 	if "EDITAR" in label:
 		return &"user-round"
 	if "PROGRESS" in label or "PERFIL" in label or "SAVE" in label:

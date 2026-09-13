@@ -10,7 +10,7 @@ func _run() -> void:
 	root.add_child(app)
 	await create_timer(1.8).timeout
 	var max_build_us := 0
-	for dimensions: Vector2i in [Vector2i(1280, 720), Vector2i(800, 480), Vector2i(390, 844)]:
+	for dimensions: Vector2i in [Vector2i(1280, 720), Vector2i(800, 480), Vector2i(844, 390)]:
 		root.size = dimensions
 		root.content_scale_size = dimensions
 		app.show_missions()
@@ -27,7 +27,10 @@ func _run() -> void:
 			for key: String in view.tab_buttons:
 				check(view.tab_buttons[key].size.y >= 48.0, "Touch target is too small")
 		await create_timer(0.4).timeout
-		var scroll: ScrollContainer = view.get_parent().get_parent()
+		var scroll := _find_scroll_ancestor(view)
+		check(scroll != null, "Mission content must remain inside a touch scroll container")
+		if scroll == null:
+			continue
 		check(scroll.get_v_scroll_bar().max_value > scroll.get_v_scroll_bar().page, "Achievements must scroll")
 		var start: Vector2 = scroll.get_global_rect().get_center()
 		var touch := InputEventScreenTouch.new()
@@ -57,6 +60,14 @@ func check(value: bool, message: String) -> void:
 	if not value:
 		failures.append(message)
 		push_error(message)
+
+func _find_scroll_ancestor(node: Node) -> ScrollContainer:
+	var ancestor := node.get_parent()
+	while ancestor != null:
+		if ancestor is ScrollContainer:
+			return ancestor as ScrollContainer
+		ancestor = ancestor.get_parent()
+	return null
 
 func _find_view(node: Node) -> Node:
 	if node.get_script() != null and node.get_script().resource_path == "res://ui/mission_screen.gd":

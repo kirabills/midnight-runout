@@ -10,7 +10,7 @@ signal latency_updated(milliseconds: int)
 signal state_received(state: Dictionary)
 signal remote_shot_received(angle: float, power: float, spin: Vector2, cue_id: String)
 signal authoritative_shot_received(angle: float, power: float, spin: Vector2, cue_id: String)
-signal remote_cue_placement_received(placement_position: Vector2)
+signal remote_cue_placement_received(placement_position: Vector2, committed: bool)
 signal remote_cue_pose_received(angle: float, power: float, spin: Vector2, phase: int, cosmetic_cue_id: String)
 signal desync_detected()
 
@@ -127,8 +127,9 @@ func send_state(state: Dictionary) -> void:
 	if state_requires_reliable_delivery(state):
 		_send_last_state_reliably()
 	else:
-		# Motion snapshots supersede one another. Ordered-unreliable delivery keeps
-		# a lost frame from blocking every newer position on a jittery mobile link.
+		# Motion snapshots supersede one another. Unreliable delivery keeps a lost
+		# frame from blocking every newer position on a jittery mobile link. Packet
+		# sequence numbers discard late snapshots because EOSG has no ordered mode.
 		_awaiting_state_ack = true
 		_state_ack_accumulator = 0.0
 		EOSLobbyManager.send_packet(_last_state_packet, false)
@@ -150,11 +151,11 @@ func send_authoritative_shot_started(angle: float, power: float, spin: Vector2, 
 	match_state = MatchState.SHOT_IN_PROGRESS
 	EOSLobbyManager.send_packet(PoolStateCodec.encode_shot(_shot_id, angle, power, spin.limit_length(1.0), cue_id, true))
 
-func send_cue_placement(placement_position: Vector2) -> void:
-	if not active or is_host or not is_finite(placement_position.x) or not is_finite(placement_position.y):
+func send_cue_placement(placement_position: Vector2, committed: bool = true) -> void:
+	if not active or not is_finite(placement_position.x) or not is_finite(placement_position.y):
 		return
 	_placement_id += 1
-	EOSLobbyManager.send_packet(PoolStateCodec.encode_cue_placement(_placement_id, placement_position))
+	EOSLobbyManager.send_packet(PoolStateCodec.encode_cue_placement(_placement_id, placement_position, committed), committed)
 
 func send_cue_pose(angle: float, power: float, spin: Vector2, phase: int, cosmetic_cue_id: String = "") -> void:
 	if not active or not _valid_shot(angle, power, spin):
@@ -329,8 +330,6 @@ func _handle_shot_packet(message: Dictionary) -> void:
 	remote_shot_received.emit(angle, power, spin, cue_id)
 
 func _handle_placement_packet(message: Dictionary) -> void:
-	if not is_host:
-		return
 	var request_id := int(message.get("request_id", 0))
 	if request_id <= _last_remote_placement_id:
 		return
@@ -338,7 +337,7 @@ func _handle_placement_packet(message: Dictionary) -> void:
 	if not is_finite(position.x) or not is_finite(position.y):
 		return
 	_last_remote_placement_id = request_id
-	remote_cue_placement_received.emit(position)
+	remote_cue_placement_received.emit(position, bool(message.get("committed", true)))
 
 func _handle_cue_pose_packet(message: Dictionary) -> void:
 	var sequence := int(message.get("sequence", 0))

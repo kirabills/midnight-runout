@@ -27,6 +27,9 @@ func _ready() -> void:
 func add_ball(number: int) -> void:
 	if number <= 0 or number >= COLORS.size():
 		return
+	for entry: Dictionary in _entries:
+		if int(entry.number) == number:
+			return
 	_entries.append({"number":number, "progress":0.0})
 	_pulse = 1.0
 	set_process(true)

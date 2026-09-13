@@ -173,7 +173,7 @@ func send_packet(packet: PackedByteArray, reliable: bool = true) -> bool:
 	_p2p_peer.set_transfer_mode(
 		MultiplayerPeer.TRANSFER_MODE_RELIABLE
 		if reliable
-		else MultiplayerPeer.TRANSFER_MODE_UNRELIABLE_ORDERED
+		else MultiplayerPeer.TRANSFER_MODE_UNRELIABLE
 	)
 	_p2p_peer.set_target_peer(0)
 	return _p2p_peer.put_packet(packet) == OK

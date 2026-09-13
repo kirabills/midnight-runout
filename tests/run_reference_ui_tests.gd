@@ -8,8 +8,12 @@ func _init() -> void:
 func _run() -> void:
 	var app: Control = load("res://ui/main.tscn").instantiate()
 	root.add_child(app)
-	await process_frame
-	await process_frame
+	# A abertura inclui preload e uma tela temporizada. O sinal `ready` é emitido
+	# antes de a continuação assíncrona terminar, então aguarde o menu estável.
+	var startup_deadline := Time.get_ticks_msec() + 5000
+	while app.screen != &"menu" and Time.get_ticks_msec() < startup_deadline:
+		await process_frame
+	_expect(app.screen == &"menu", "A inicialização deve chegar ao menu dentro do prazo")
 	var fixture := {"type":"pocket_target", "name":"Caçapa marcada", "target_numbers":[2], "modifiers":[], "required_pocket":2, "shot_limit":1, "time_limit":0, "objective":"Encaçape a bola 2 na caçapa superior direita.", "layout":{"cue":[650.0, 350.0], "balls":[{"number":2, "target":true, "position":[850.0, 150.0]}], "obstacles":[]}}
 	var manager: Node = root.get_node("ChallengeModeManager")
 	manager.start_run(424242, 1)

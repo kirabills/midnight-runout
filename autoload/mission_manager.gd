@@ -210,9 +210,9 @@ func _pick_diverse(candidates: Array[Dictionary], selected: Array[Dictionary], l
 			continue
 		selected.append(candidate.duplicate(true))
 
-func _sort_deterministic(values: Array[Dictionary], seed: String) -> void:
+func _sort_deterministic(values: Array[Dictionary], order_seed: String) -> void:
 	values.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return posmod((seed + String(a.id)).hash(), 2147483647) < posmod((seed + String(b.id)).hash(), 2147483647)
+		return posmod((order_seed + String(a.id)).hash(), 2147483647) < posmod((order_seed + String(b.id)).hash(), 2147483647)
 	)
 
 func _recent_values(category: String, key: String) -> Array:

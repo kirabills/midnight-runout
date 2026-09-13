@@ -32,7 +32,7 @@ func _profile_online_client() -> Dictionary:
 	moving_state.shot_active = true
 	var moving_samples: Array[float] = []
 	for frame_index in range(600):
-		if frame_index % 6 == 0:
+		if frame_index % 4 == 0:
 			for ball_value: Variant in moving_state.balls:
 				var moving_ball: Dictionary = ball_value
 				if not bool(moving_ball.pocketed):
@@ -56,7 +56,7 @@ func _profile_online_client() -> Dictionary:
 	var result := {
 		"moving": _sample_summary(moving_samples),
 		"idle": _sample_summary(idle_samples),
-		"snapshot_hz": 10,
+		"snapshot_hz": 15,
 		"balls": client.balls.size(),
 	}
 	host.free()

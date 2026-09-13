@@ -23,7 +23,8 @@
 | Primeiro taco pago | 2.977 |
 | Último taco lendário | 657.988 |
 | Partida rápida Mestre | 1.000 moedas por vitória, mais bolas |
-| Anúncio premiado | 300 moedas |
+| Anúncio premiado da loja | 300 moedas |
+| Anúncio da roleta | média de 265,875 moedas diretas em 3 giros |
 
 ## Curva da história
 

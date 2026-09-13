@@ -34,6 +34,7 @@ var _pocket_stream: AudioStream = preload(_PATH_POCKET)
 var _music_stream: AudioStream
 var _foul_stream: AudioStreamWAV
 var _ui_stream: AudioStreamWAV
+var _roulette_tick_stream: AudioStreamWAV
 var _tick_stream: AudioStream = preload("res://assets/audio/timer_tick.wav")
 var _cue_player: AudioStreamPlayer
 var _music_player: AudioStreamPlayer
@@ -43,7 +44,11 @@ var _configured_music_volume: float = MUSIC_DEFAULT_VOLUME
 var _music_playback_allowed: bool = true
 var _effects_playback_allowed: bool = true
 var _music_enabled: bool = true
+var _effects_enabled: bool = true
+var _effects_volume: float = 0.8
+var _ui_volume: float = 0.75
 var _tick_player: AudioStreamPlayer
+var _roulette_tick_player: AudioStreamPlayer
 var _music_rng := RandomNumberGenerator.new()
 var _music_order: Array[int] = []
 var _music_order_cursor: int = 0
@@ -67,6 +72,11 @@ func _ready() -> void:
 	_tick_player.stream = _tick_stream
 	_tick_player.volume_db = -8.0
 	add_child(_tick_player)
+	_roulette_tick_stream = _make_impact(0.028, 1520.0, 680.0, 0.12, 72.0, 0.2)
+	_roulette_tick_player = AudioStreamPlayer.new()
+	_roulette_tick_player.name = "RouletteTick"
+	_roulette_tick_player.stream = _roulette_tick_stream
+	add_child(_roulette_tick_player)
 	_music_rng.randomize()
 	for index in range(PLAYER_COUNT):
 		var player := AudioStreamPlayer.new()
@@ -83,7 +93,18 @@ func _ready() -> void:
 		var save_data: Variant = save_service.get("data")
 		if save_data is Dictionary:
 			initial_settings = Dictionary(Dictionary(save_data).get("settings", {}))
-	apply_music_settings(initial_settings)
+	apply_audio_settings(initial_settings)
+
+func apply_audio_settings(settings: Dictionary) -> void:
+	_effects_enabled = bool(settings.get("effects_enabled", true))
+	_effects_volume = clampf(float(settings.get("effects_volume", 0.8)), 0.0, 1.0)
+	_ui_volume = clampf(float(settings.get("ui_volume", 0.75)), 0.0, 1.0)
+	if not _effects_enabled or _effects_volume <= 0.0:
+		stop_all()
+		stop_tick()
+		if _roulette_tick_player != null:
+			_roulette_tick_player.stop()
+	apply_music_settings(settings)
 
 func apply_music_settings(settings: Dictionary) -> void:
 	_music_enabled = bool(settings.get("music_enabled", true))
@@ -142,12 +163,12 @@ func _exit_tree() -> void:
 	_music_stream = null
 
 func play_cue(intensity: float = 1.0) -> void:
-	if not _effects_playback_allowed or _cue_player == null:
+	if not _effects_playback_allowed or not _effects_enabled or _effects_volume <= 0.0 or _cue_player == null:
 		return
 	var amount := clampf(intensity, 0.0, 1.0)
 	_cue_player.stop()
 	_cue_base_volume = lerpf(-13.0, -3.5, amount)
-	_cue_player.volume_db = _cue_base_volume
+	_cue_player.volume_db = _cue_base_volume + linear_to_db(_effects_volume)
 	_cue_player.pitch_scale = 1.0
 	_cue_player.play()
 	# Somente o ataque do taco: a longa cauda de rolamento da gravação não
@@ -163,7 +184,7 @@ func _process(delta: float) -> void:
 		stop_cue()
 	elif _cue_time_remaining < CUE_FADE_DURATION:
 		var fade := _cue_time_remaining / CUE_FADE_DURATION
-		_cue_player.volume_db = lerpf(-42.0, _cue_base_volume, fade)
+		_cue_player.volume_db = lerpf(-42.0, _cue_base_volume + linear_to_db(_effects_volume), fade)
 
 func _request_next_music() -> void:
 	if MUSIC_PATHS.is_empty() or not _music_playback_allowed or not _music_enabled or _configured_music_volume <= 0.0:
@@ -248,26 +269,36 @@ func stop_cue(_intensity: float = 0.0) -> void:
 		_cue_player.stop()
 
 func play_ball_collision(intensity: float = 1.0) -> void:
-	_play(_ball_stream, lerpf(-20.0, -5.5, clampf(intensity, 0.0, 1.0)), randf_range(0.96, 1.045))
+	_play_effect(_ball_stream, lerpf(-20.0, -5.5, clampf(intensity, 0.0, 1.0)), randf_range(0.96, 1.045))
 
 func play_cushion(intensity: float = 1.0) -> void:
-	_play(_cushion_stream, lerpf(-21.0, -8.0, clampf(intensity, 0.0, 1.0)), randf_range(0.97, 1.025))
+	_play_effect(_cushion_stream, lerpf(-21.0, -8.0, clampf(intensity, 0.0, 1.0)), randf_range(0.97, 1.025))
 
 func play_pocket(intensity: float = 1.0) -> void:
-	_play(_pocket_stream, lerpf(-16.0, -6.0, clampf(intensity, 0.0, 1.0)), randf_range(0.985, 1.015))
+	_play_effect(_pocket_stream, lerpf(-16.0, -6.0, clampf(intensity, 0.0, 1.0)), randf_range(0.985, 1.015))
 
 func play_foul(_intensity: float = 1.0) -> void:
-	_play(_foul_stream, -8.0, 1.0)
+	_play_effect(_foul_stream, -8.0, 1.0)
 
 func play_ui(_intensity: float = 1.0) -> void:
-	_play(_ui_stream, -13.0, randf_range(0.98, 1.04))
+	_play(_ui_stream, -13.0, randf_range(0.98, 1.04), _ui_volume)
+
+func play_roulette_tick(speed_factor: float) -> void:
+	if not _effects_playback_allowed or not _effects_enabled or _effects_volume <= 0.0 or _roulette_tick_player == null:
+		return
+	var speed := clampf(speed_factor, 0.0, 1.0)
+	_roulette_tick_player.stop()
+	_roulette_tick_player.volume_db = lerpf(-15.0, -9.0, speed) + linear_to_db(_effects_volume)
+	_roulette_tick_player.pitch_scale = lerpf(0.82, 1.16, speed)
+	_roulette_tick_player.play()
 
 func start_tick(seconds_remaining: int) -> void:
-	if not _effects_playback_allowed or _tick_player == null:
+	if not _effects_playback_allowed or not _effects_enabled or _effects_volume <= 0.0 or _tick_player == null:
 		return
 	if not _tick_player.playing:
 		var pitch = 1.0 + (5 - seconds_remaining) * 0.1
 		_tick_player.pitch_scale = pitch
+		_tick_player.volume_db = -8.0 + linear_to_db(_effects_volume)
 		_tick_player.play()
 
 func stop_tick() -> void:
@@ -284,14 +315,19 @@ func stop_all(_intensity: float = 0.0) -> void:
 	for player in _players:
 		player.stop()
 
-func _play(stream: AudioStream, volume_db: float, pitch: float) -> AudioStreamPlayer:
-	if not _effects_playback_allowed or _players.is_empty() or stream == null:
+func _play_effect(stream: AudioStream, volume_db: float, pitch: float) -> AudioStreamPlayer:
+	if not _effects_enabled:
+		return null
+	return _play(stream, volume_db, pitch, _effects_volume)
+
+func _play(stream: AudioStream, volume_db: float, pitch: float, linear_volume: float) -> AudioStreamPlayer:
+	if not _effects_playback_allowed or _players.is_empty() or stream == null or linear_volume <= 0.0:
 		return null
 	var player := _players[_cursor]
 	_cursor = (_cursor + 1) % _players.size()
 	player.stop()
 	player.stream = stream
-	player.volume_db = volume_db
+	player.volume_db = volume_db + linear_to_db(linear_volume)
 	player.pitch_scale = pitch
 	player.play()
 	return player

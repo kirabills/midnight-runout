@@ -32,6 +32,26 @@ Prefira cache, reutilização de dados, sleeping, processamento somente quando n
 - **IA:** nunca congelar a thread principal. Trabalho pesado deve usar threads seguras, processamento assíncrono ou execução incremental entre frames.
 - **Gráficos:** oferecer escalabilidade `LOW`, `MEDIUM` e `HIGH` quando necessário. Reduzir primeiro sombras, partículas, efeitos secundários e qualidade de shaders. Não reduzir precisão dos controles, da mira, da física ou o tamanho mínimo das áreas de toque.
 
+## Regra absoluta: assets e previews fiéis à implementação
+
+Esta regra é obrigatória em toda alteração visual ou funcional:
+
+- Antes de gerar, pesquisar, escolher ou reutilizar qualquer asset, inspecione a implementação real afetada, os dados consumidos pelo gameplay e o resultado visual em execução.
+- Todo preview deve representar o item específico e os mesmos parâmetros visuais ou funcionais usados no jogo. É proibido usar a mesma imagem genérica para itens cujas alterações sejam diferentes.
+- Previews de mesas, tecidos, bolas, tacos, efeitos e power-ups devem evidenciar sua alteração real; cor, material, emissão, estilo, evento de ativação e função não podem ser inventados ou ignorados.
+- Se um asset não consegue representar fielmente o comportamento implementado, não o use. Prefira renderização derivada dos dados reais ou produza um asset individual somente depois da inspeção.
+- Nunca remova ou esconda o preview para contornar falta de fidelidade. Corrija o preview na origem.
+- É proibido concluir com diagramas esquemáticos, placeholders, wireframes ou elementos com aparência de protótipo quando a interface final exigir apresentação profissional.
+- Quando o preview promete mostrar o resultado no jogo, ele deve reutilizar o renderer, os materiais, os shaders, a geometria e o loadout reais sempre que tecnicamente possível; uma aproximação desenhada à parte não é considerada fiel.
+- Depois de implementar, abra e compare em execução real todas as categorias e variações afetadas antes de concluir.
+
+## Regra absoluta: APK e AAB somente sob solicitação
+
+- Nunca gere, exporte, assine, substitua ou atualize um arquivo APK ou AAB sem uma solicitação explícita do usuário para produzir esse artefato.
+- Pedidos para implementar, testar ou validar recursos Android não autorizam a geração de APK ou AAB.
+- Sem essa autorização, valide o comportamento com testes, execução local, configurações do projeto e inspeções que não produzam pacotes Android.
+- Se uma exportação for iniciada por engano, interrompa-a e remova somente o artefato criado por essa tentativa.
+
 ## Critérios de aceite e testes
 
 Meta de frame time:

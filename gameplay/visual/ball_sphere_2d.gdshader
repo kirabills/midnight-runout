@@ -8,6 +8,8 @@ uniform float ball_index = 0.0;
 uniform vec4 cosmetic_tint : source_color = vec4(1.0, 1.0, 1.0, 0.0);
 uniform float cosmetic_metallic : hint_range(0.0, 1.0) = 0.0;
 uniform float cosmetic_emission : hint_range(0.0, 0.45) = 0.0;
+// 0 clássico, 1 metal, 2 neon, 3 fogo, 4 gelo, 5 cósmico.
+uniform float cosmetic_skin : hint_range(0.0, 5.0) = 0.0;
 
 vec3 rotate_inverse_quaternion(vec4 quaternion, vec3 vector) {
 	vec3 inverse_axis = -quaternion.xyz;
@@ -58,6 +60,37 @@ void fragment() {
 	float surface_lod = clamp(0.5 * log2(max(footprint_squared, 1.0)), 0.0, 4.0);
 	vec3 base = textureLod(TEXTURE, atlas_uv, surface_lod).rgb;
 	base = mix(base, base * cosmetic_tint.rgb, cosmetic_tint.a);
+	float skin = floor(cosmetic_skin + 0.5);
+	vec3 skin_light = vec3(0.0);
+	if (skin > 0.5 && skin < 1.5) {
+		// Metal escovado: menos saturação e uma faixa fria refletida.
+		float luminance = dot(base, vec3(0.299, 0.587, 0.114));
+		base = mix(base, vec3(luminance) * vec3(0.82, 0.94, 1.08), 0.46);
+		float brushed = 0.5 + 0.5 * sin(surface_uv.y * 92.0);
+		skin_light += vec3(0.55, 0.76, 0.92) * brushed * 0.13;
+	} else if (skin > 1.5 && skin < 2.5) {
+		// Neon: corpo mais escuro e aro ciano emissivo.
+		base = mix(base, base * vec3(0.50, 0.82, 0.96), 0.38);
+		skin_light += vec3(0.18, 1.00, 1.00) * pow(1.0 - height, 2.05) * 0.72;
+	} else if (skin > 2.5 && skin < 3.5) {
+		// Fogo: reflexos âmbar ondulados, mantendo número e faixa legíveis.
+		float flame = 0.5 + 0.5 * sin(surface_uv.x * 31.0 + surface_uv.y * 17.0);
+		base = mix(base, base * vec3(1.30, 0.64, 0.30), 0.30);
+		skin_light += vec3(1.00, 0.24, 0.025) * (0.22 + flame * 0.32) * pow(1.0 - height, 1.65);
+	} else if (skin > 3.5 && skin < 4.5) {
+		// Gelo: facetas frias simples, sem textura extra nem custo de memória.
+		float facet = abs(fract((surface_uv.x + surface_uv.y * 1.7) * 7.0) - 0.5) * 2.0;
+		base = mix(base, base * vec3(0.62, 1.08, 1.34), 0.42);
+		skin_light += vec3(0.48, 0.88, 1.00) * (0.12 + facet * 0.18) * pow(1.0 - height, 1.9);
+	} else if (skin > 4.5) {
+		// Cósmico: tonalidade violeta e pontos estelares determinísticos.
+		vec2 star_cell = floor(surface_uv * vec2(31.0, 17.0));
+		float star_seed = fract(sin(dot(star_cell, vec2(12.9898, 78.233))) * 43758.5453);
+		float star = step(0.94, star_seed);
+		base = mix(base, base * vec3(0.74, 0.43, 1.26), 0.43);
+		skin_light += vec3(0.72, 0.36, 1.00) * pow(1.0 - height, 1.8) * 0.48;
+		skin_light += vec3(0.72, 0.90, 1.00) * star * 0.55;
+	}
 
 	// Luz calculada no espaço da tela: permanece presa à mesa enquanto número
 	// e faixa giram com o quaternion, reproduzindo a leitura de uma esfera real.
@@ -76,5 +109,5 @@ void fragment() {
 	shaded = mix(shaded, vec3(0.79, 0.94, 1.0), cool_rim);
 	shaded += cosmetic_tint.rgb * cosmetic_emission * pow(1.0 - lighting_normal.z, 2.4);
 
-	COLOR = vec4(shaded, silhouette);
+	COLOR = vec4(shaded + skin_light, silhouette);
 }

@@ -38,8 +38,8 @@ static func button(text_value: String, action: Callable, primary: bool, minimum_
 	result.add_theme_color_override("font_hover_color", Color.WHITE)
 	result.add_theme_color_override("font_pressed_color", text_color)
 	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color("#126a77") if primary else Color("#211e3d")
-	normal.border_color = Color("#55e7ee") if primary else Color("#4b4966")
+	normal.bg_color = Color("#08723f") if primary else Color("#101c24")
+	normal.border_color = Color("#18df78") if primary else Color("#35525a")
 	normal.set_border_width_all(1)
 	normal.set_corner_radius_all(14)
 	normal.content_margin_left = 18
@@ -50,10 +50,10 @@ static func button(text_value: String, action: Callable, primary: bool, minimum_
 	normal.shadow_size = 6
 	normal.shadow_offset = Vector2(0, 3)
 	var hover := normal.duplicate() as StyleBoxFlat
-	hover.bg_color = Color("#168594") if primary else Color("#312d53")
+	hover.bg_color = Color("#0a8c4b") if primary else Color("#18313a")
 	hover.border_color = gold if primary else cyan
 	var pressed := normal.duplicate() as StyleBoxFlat
-	pressed.bg_color = Color("#0e535f") if primary else Color("#17152b")
+	pressed.bg_color = Color("#065630") if primary else Color("#08171c")
 	var focus := normal.duplicate() as StyleBoxFlat
 	focus.border_color = gold
 	focus.set_border_width_all(3)

@@ -767,9 +767,28 @@ func _test_direct_multiplayer_contract() -> void:
 	host_turn_state.shot_active = false
 	guest.apply_network_state(host_turn_state)
 	_expect(guest._pull_touch == -1 and not guest._power_control_pressed and is_zero_approx(guest.cue_pull), "An authoritative turn change must cancel stale client power input")
+	var guest_pocket_events: Array[int] = []
+	guest.ball_pocketed.connect(func(number: int) -> void: guest_pocket_events.append(number))
+	var pocketed_state := host_turn_state.duplicate(true)
+	pocketed_state.shot_active = true
+	for ball_state_value: Variant in pocketed_state.balls:
+		var ball_state: Dictionary = ball_state_value
+		if int(ball_state.number) == 1:
+			ball_state.position = Vector2.ZERO
+			ball_state.velocity = Vector2(-80.0, -45.0)
+			ball_state.pocketed = true
+	guest.apply_network_state(pocketed_state)
+	_expect(not guest._pocket_effects.is_empty() and guest_pocket_events.is_empty(), "A remote pocket must show its table fall before entering the drawer")
+	guest._update_visual_effects(PoolSimulation.NETWORK_POCKET_DRAWER_DELAY + 0.01)
+	_expect(guest_pocket_events == [1], "The remote pocket must reach the drawer after the fall animation starts")
 	host.rules.current_player = 1
 	host.controls_locked = true
+	_expect(host.perform_remote_cue_placement(Vector2(240, 245), false), "The host should accept a valid live cue-ball placement preview from the guest")
+	_expect(host.ball_in_hand and host._ball_by_number(0).position.is_equal_approx(Vector2(240, 245)), "A placement preview must move the authoritative cue ball without ending ball in hand")
 	_expect(host.perform_remote_cue_placement(Vector2(270, 250)), "The remote opening player should confirm free cue-ball placement through the host")
+	guest.ball_in_hand = true
+	guest.controls_locked = false
+	_expect(guest._cue_ball_uses_hand_visual(), "The local ball-in-hand glove must replace, not duplicate, the cue-ball sprite and shadow")
 	_expect(host.balls[0].position.x <= PoolSimulation.HEAD_STRING_X, "The host must enforce the opening kitchen limit on remote clients")
 	_expect(host.perform_remote_shot(0.0, 0.35, Vector2.ZERO, GameContent.cues()[-1]), "The authoritative host should accept the guest's legal turn with its equipped cue")
 	_expect(host._shot_active, "A remote request should start the authoritative simulation")
@@ -795,6 +814,10 @@ func _test_profiles() -> void:
 	_expect(String(fresh_service.defaults().settings.match_difficulty) == "normal", "New saves must persist a default difficulty for quick and special matches")
 	_expect(bool(fresh_service.defaults().settings.music_enabled), "New saves must enable background music by default")
 	_expect(is_equal_approx(float(fresh_service.defaults().settings.music_volume), 0.35), "New saves must use the restrained default music volume")
+	_expect(bool(fresh_service.defaults().settings.effects_enabled), "New saves must enable gameplay effects by default")
+	_expect(is_equal_approx(float(fresh_service.defaults().settings.effects_volume), 0.8), "New saves must persist an independent gameplay-effects volume")
+	_expect(is_equal_approx(float(fresh_service.defaults().settings.ui_volume), 0.75), "New saves must persist an independent interface volume")
+	_expect(bool(fresh_service.defaults().settings.notifications_enabled), "New saves must enable real in-game mission notices by default")
 	fresh_service.free()
 
 func _test_spherical_ball_physics() -> void:
@@ -1110,8 +1133,14 @@ func _test_touch_cue_shot() -> void:
 	simulation.free()
 
 func _test_android_interaction_contracts() -> void:
-	_expect(int(ProjectSettings.get_setting("display/window/handheld/orientation", -1)) == 0, "Android must be exported in landscape orientation")
+	_expect(int(ProjectSettings.get_setting("display/window/handheld/orientation", -1)) == 4, "Android must rotate between both landscape sides without allowing portrait")
 	_expect(String(ProjectSettings.get_setting("display/window/stretch/aspect", "")) == "expand", "Mobile aspect ratios must expand the viewport instead of drawing black bars")
+	var orientation_source := FileAccess.get_file_as_string("res://ui/app.gd")
+	_expect(orientation_source.contains("DisplayServer.SCREEN_SENSOR_LANDSCAPE"), "Runtime orientation must remain restricted to sensor landscape")
+	var left_cutout := MobileUIPolicy.display_safe_margins(Vector2(1280, 720), Vector2(2400, 1080), Rect2(80, 0, 2320, 1080), false)
+	var right_cutout := MobileUIPolicy.display_safe_margins(Vector2(1280, 720), Vector2(2400, 1080), Rect2(0, 0, 2320, 1080), false)
+	_expect(left_cutout.x > 0.0 and is_zero_approx(left_cutout.z), "Default landscape must reserve the left camera cutout")
+	_expect(right_cutout.z > 0.0 and is_zero_approx(right_cutout.x), "Reverse landscape must move the camera cutout margin to the right")
 	var simulation := PoolSimulation.new()
 	simulation.new_match()
 	simulation._table_origin = Vector2(80.0, 80.0)
@@ -1433,8 +1462,9 @@ func _test_edge_cue_and_ball_drawer() -> void:
 	drawer.size = Vector2(76, 440)
 	drawer.add_ball(3)
 	drawer.add_ball(10)
+	drawer.add_ball(10)
 	drawer.add_ball(0)
-	_expect(drawer._entries.size() == 2, "The drawer should retain object balls but not a respotted cue ball")
+	_expect(drawer._entries.size() == 2, "The drawer should retain one copy of each object ball but not a respotted cue ball")
 	_expect(int(drawer._entries[1].number) == 10 and drawer.ball_visual_kind(10) == &"stripe", "A pocketed stripe must preserve its number and striped identity in the drawer")
 	_expect(drawer.ball_visual_kind(3) == &"solid", "A pocketed solid must preserve its solid identity in the drawer")
 	drawer._process(0.1)

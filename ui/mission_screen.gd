@@ -47,30 +47,34 @@ func _select(key: String) -> void:
 	if category == "achievements":
 		_achievement_limit = 20
 	status_label.text = ""
-	_redraw()
+	_redraw(false)
 
 func _queue_refresh() -> void:
 	if not _refresh_queued:
 		_refresh_queued = true
 		_redraw.call_deferred()
 
-func _redraw() -> void:
+func _redraw(preserve_scroll: bool = true) -> void:
 	_refresh_queued = false
 	_build_revision += 1
 	var revision := _build_revision
+	var parent_scroll := _containing_scroll()
+	var previous_scroll := parent_scroll.scroll_vertical if preserve_scroll and parent_scroll != null else 0
 	MissionManager.refresh()
 	for key: String in tab_buttons:
 		tab_buttons[key].set_pressed_no_signal(key == category)
 	balance_label.text = "SALDO · %d MOEDAS" % int(SaveService.data.coins)
-	for child: Node in content.get_children():
-		content.remove_child(child)
-		child.queue_free()
+	# Constrói a próxima lista fora da árvore. A lista atual mantém sua altura e
+	# posição durante todo o trabalho, evitando o salto visível para o topo.
+	var next_content := VBoxContainer.new()
+	next_content.add_theme_constant_override("separation", 12)
 	var labels := {"daily": "DIÁRIO · Renova às 00h UTC", "weekly": "SEMANAL · Renova segunda às 00h UTC", "monthly": "MENSAL · Renova no dia 1 às 00h UTC", "achievements": "CONQUISTAS · Permanentes"}
 	var category_label: Label = app._label(labels[category], 20, app.COLOR_CYAN)
 	category_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	content.add_child(category_label)
+	next_content.add_child(category_label)
 	await get_tree().process_frame
 	if revision != _build_revision:
+		next_content.free()
 		return
 	var batch_count := 0
 	var definitions := MissionManager.entries(category)
@@ -82,10 +86,11 @@ func _redraw() -> void:
 			batch_count = 0
 			await get_tree().process_frame
 			if revision != _build_revision:
+				next_content.free()
 				return
 		batch_count += 1
 		var panel: PanelContainer = app._panel()
-		content.add_child(panel)
+		next_content.add_child(panel)
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 8)
 		panel.add_child(box)
@@ -127,7 +132,20 @@ func _redraw() -> void:
 	if category == "achievements" and _achievement_limit < MissionManager.entries(category).size():
 		var more_button: Button = app._button("MOSTRAR MAIS CONQUISTAS", _show_more_achievements, false)
 		more_button.custom_minimum_size.y = 56
-		content.add_child(more_button)
+		next_content.add_child(more_button)
+	var old_content := content
+	var content_index := old_content.get_index()
+	remove_child(old_content)
+	add_child(next_content)
+	move_child(next_content, content_index)
+	content = next_content
+	old_content.queue_free()
+	next_content.modulate.a = 0.72
+	create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT).tween_property(next_content, "modulate:a", 1.0, 0.12)
+	if preserve_scroll and parent_scroll != null:
+		await get_tree().process_frame
+		if revision == _build_revision and is_instance_valid(parent_scroll):
+			parent_scroll.scroll_vertical = previous_scroll
 
 func _claim(id: String, period: String) -> void:
 	var result: Dictionary = MissionManager.claim(id, period)
@@ -148,6 +166,14 @@ func _achievement_priority(a: Dictionary, b: Dictionary) -> bool:
 	if a_secret != b_secret:
 		return not a_secret
 	return String(a.title) < String(b.title)
+
+func _containing_scroll() -> ScrollContainer:
+	var ancestor := get_parent()
+	while ancestor != null:
+		if ancestor is ScrollContainer:
+			return ancestor as ScrollContainer
+		ancestor = ancestor.get_parent()
+	return null
 
 
 

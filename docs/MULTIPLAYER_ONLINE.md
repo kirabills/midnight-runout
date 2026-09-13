@@ -72,23 +72,31 @@ partida iniciada não aparece no matchmaking.
 
 ## Autoridade, sincronização e segurança
 
-O anfitrião continua sendo a única autoridade sobre física, regras, turnos e
-resultado. O convidado envia somente pedidos de tacada e posição confirmada da
-bola branca. Força, efeito, turno, estado da partida e posição são validados
-novamente pela simulação autoritativa.
+O anfitrião continua sendo a única autoridade sobre física, regras, turnos,
+relógio e resultado. Durante bola na mão, quem possui a vez envia prévias
+limitadas a 20 Hz e uma confirmação confiável da posição da branca; o receptor
+valida proprietário da vez, limites e colisões antes de aplicar. Força, efeito,
+turno, estado da partida e posição são validados novamente pela simulação
+autoritativa.
 
 - tacadas e movimento visual do taco são eventos com ID/ordem;
-- snapshots compactos são enviados a 10 Hz somente com bolas em movimento;
-- durante o movimento, snapshots e poses contínuas usam entrega ordenada sem
-  retransmissão para que uma perda não bloqueie posições novas; eventos de
-  início/fim, tacadas e estados parados continuam confiáveis;
+- snapshots compactos são enviados a 15 Hz somente com bolas em movimento;
+- durante o movimento, snapshots e poses contínuas usam entrega sem
+  retransmissão para que uma perda não bloqueie posições novas; a sequência do
+  protocolo descarta pacotes atrasados, enquanto eventos de início/fim, tacadas
+  e estados parados continuam confiáveis;
 - estados parados, início/fim de tacada e mudanças de turno são enviados por
   evento;
+- o relógio de 20–30 segundos avança somente no anfitrião e é replicado ao
+  convidado quando o segundo exibido muda, evitando duas expirações concorrentes;
 - snapshots atrasados são descartados por sequência;
 - hash e ACK detectam corrupção/divergência e provocam reenvio autoritativo;
 - ping é medido a cada três segundos, sem polling agressivo;
-- o cliente remoto interpola correções visuais e não executa uma segunda física
-  potencialmente diferente entre Android e desktop.
+- o cliente remoto interpola correções visuais, usa uma previsão curta e limitada
+  entre snapshots e não executa uma segunda física potencialmente diferente entre
+  Android e desktop;
+- ao encaçapar, o cliente conclui a queda visual na caçapa antes de iniciar a
+  animação da bola na gaveta.
 
 O resultado nunca é aceito como uma mensagem `eu ganhei`: ele existe apenas no
 snapshot produzido depois de a simulação do anfitrião avaliar a tacada.

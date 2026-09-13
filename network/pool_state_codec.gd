@@ -7,7 +7,7 @@ extends RefCounted
 
 const MAGIC_A := 0x4D # M
 const MAGIC_B := 0x52 # R
-const VERSION := 2
+const VERSION := 3
 const MAX_PACKET_BYTES := 1170
 const MAX_STATUS_BYTES := 160
 const ROOM_CODE_LENGTH := 6
@@ -49,6 +49,8 @@ static func encode_state(state: Dictionary, sequence: int) -> PackedByteArray:
 		flags |= 16
 	if bool(state.get("opening_draw_result_revealed", false)):
 		flags |= 32
+	if bool(state.get("turn_clock_active", false)):
+		flags |= 64
 	buffer.put_u8(flags)
 	buffer.put_u8(clampi(int(state.get("current_player", 0)), 0, 1))
 	var groups: Array = state.get("groups", [0, 0])
@@ -61,6 +63,9 @@ static func encode_state(state: Dictionary, sequence: int) -> PackedByteArray:
 	buffer.put_float(float(state.get("opening_draw_phase", 0.0)))
 	buffer.put_float(float(state.get("aim_angle", 0.0)))
 	buffer.put_float(clampf(float(state.get("cue_pull", 0.0)), 0.0, 1.0))
+	buffer.put_u8(clampi(int(state.get("turn_clock_seconds", 0)), 0, 255))
+	buffer.put_u8(clampi(int(state.get("turn_clock_limit", 0)), 0, 255))
+	buffer.put_u8(clampi(int(state.get("turn_clock_player", 0)), 0, 1))
 	buffer.put_u16(clampi(int(state.get("pocketed_count", 0)), 0, 65535))
 	_put_short_string(buffer, String(state.get("status", "")), MAX_STATUS_BYTES)
 
@@ -95,11 +100,12 @@ static func encode_shot(shot_id: int, angle: float, power: float, spin: Vector2,
 	_put_short_string(buffer, cue_id, 64)
 	return _finish_packet(buffer)
 
-static func encode_cue_placement(request_id: int, position: Vector2) -> PackedByteArray:
+static func encode_cue_placement(request_id: int, position: Vector2, committed: bool = true) -> PackedByteArray:
 	var buffer := _new_buffer(PacketType.CUE_PLACEMENT)
 	buffer.put_u32(request_id & 0xFFFFFFFF)
 	buffer.put_float(position.x)
 	buffer.put_float(position.y)
+	buffer.put_u8(1 if committed else 0)
 	return _finish_packet(buffer)
 
 static func encode_cue_pose(sequence: int, angle: float, power: float, spin: Vector2, phase: int, cosmetic_cue_id: String = "") -> PackedByteArray:
@@ -157,6 +163,7 @@ static func decode(packet: PackedByteArray) -> Dictionary:
 		PacketType.CUE_PLACEMENT:
 			decoded["request_id"] = buffer.get_u32()
 			decoded["position"] = Vector2(buffer.get_float(), buffer.get_float())
+			decoded["committed"] = buffer.get_u8() == 1
 		PacketType.CUE_POSE:
 			decoded["sequence"] = buffer.get_u32()
 			decoded["phase"] = buffer.get_u8()
@@ -203,6 +210,9 @@ static func _decode_state(buffer: StreamPeerBuffer) -> Dictionary:
 	var opening_draw_phase := buffer.get_float()
 	var aim_angle := buffer.get_float()
 	var cue_pull := buffer.get_float()
+	var turn_clock_seconds := buffer.get_u8()
+	var turn_clock_limit := buffer.get_u8()
+	var turn_clock_player := buffer.get_u8()
 	var pocketed_count := buffer.get_u16()
 	var status := _get_short_string(buffer, MAX_STATUS_BYTES)
 	var ball_count := mini(buffer.get_u8(), 16)
@@ -245,6 +255,10 @@ static func _decode_state(buffer: StreamPeerBuffer) -> Dictionary:
 			"opening_draw_phase": opening_draw_phase,
 			"aim_angle": aim_angle,
 			"cue_pull": cue_pull,
+			"turn_clock_active": (flags & 64) != 0,
+			"turn_clock_seconds": turn_clock_seconds if (flags & 64) != 0 else -1,
+			"turn_clock_limit": turn_clock_limit,
+			"turn_clock_player": turn_clock_player,
 			"status": status,
 			"pocketed_count": pocketed_count,
 		},

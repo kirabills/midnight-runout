@@ -9,6 +9,18 @@ const WIN_BALL_BONUS := 4
 const LOSS_BALL_BONUS := 2
 const REMATCH_REWARD_RATE := 0.25
 
+# Roleta recompensada: com os pesos atuais, a média direta é 88,625 moedas por
+# giro (265,875 por anúncio). Isso mantém a roleta útil sem substituir partidas,
+# história ou a progressão longa dos equipamentos.
+const ROULETTE_COIN_1 := 25
+const ROULETTE_COIN_2 := 50
+const ROULETTE_COIN_3 := 100
+const ROULETTE_COIN_4 := 150
+const ROULETTE_COIN_5 := 300
+const ROULETTE_COIN_6 := 750
+const ROULETTE_JACKPOT := 2500
+const ROULETTE_DUPLICATE_COSMETIC_COINS := 250
+
 const DISTRICT_COMPLETION_BONUSES: Array[int] = [300, 450, 650, 900, 1250, 1800]
 
 const QUICK_MATCH_REWARDS := {

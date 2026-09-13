@@ -31,7 +31,7 @@ func _apply_scrollbar_visibility() -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
-		if touch.pressed and _touch_index == -1 and get_global_rect().has_point(touch.position):
+		if touch.pressed and _touch_index == -1 and get_global_rect().has_point(touch.position) and not _is_over_interactive_range(touch.position):
 			_touch_index = touch.index
 			_touch_start = touch.position
 			_dragging = false
@@ -63,7 +63,7 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton:
 		var mouse_button := event as InputEventMouseButton
 		if mouse_button.button_index == MOUSE_BUTTON_LEFT:
-			if mouse_button.pressed and get_global_rect().has_point(mouse_button.position) and not _is_over_visible_scrollbar(mouse_button.position):
+			if mouse_button.pressed and get_global_rect().has_point(mouse_button.position) and not _is_over_visible_scrollbar(mouse_button.position) and not _is_over_interactive_range(mouse_button.position):
 				_mouse_pressed = true
 				_mouse_start = mouse_button.position
 				_mouse_dragging = false
@@ -112,5 +112,18 @@ func _is_over_visible_scrollbar(screen_position: Vector2) -> bool:
 		return false
 	for scrollbar: ScrollBar in [get_h_scroll_bar(), get_v_scroll_bar()]:
 		if scrollbar.visible and scrollbar.get_global_rect().has_point(screen_position):
+			return true
+	return false
+
+func _is_over_interactive_range(screen_position: Vector2) -> bool:
+	return _range_at_position(self, screen_position)
+
+func _range_at_position(node: Node, screen_position: Vector2) -> bool:
+	for child: Node in node.get_children():
+		var control := child as Control
+		if control != null and control.visible and control.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+			if control is Range and not control is ScrollBar and control.get_global_rect().has_point(screen_position):
+				return true
+		if _range_at_position(child, screen_position):
 			return true
 	return false

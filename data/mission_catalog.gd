@@ -99,13 +99,13 @@ static func generated_valid_combination_count() -> int:
 					count += 3
 	return count
 
-static func reward_for(category: String, difficulty: String, seed: int) -> Dictionary:
+static func reward_for(category: String, difficulty: String, reward_seed: int) -> Dictionary:
 	var tier: int = int({"easy":0, "medium":1, "hard":2, "master":3}.get(difficulty, 1))
 	var coin_table: Array = {"daily":[18, 25, 34, 42], "weekly":[90, 125, 170, 220], "monthly":[260, 360, 480, 650], "achievements":[40, 75, 130, 220]}.get(category, [20, 30, 40, 50])
 	var xp_table: Array = {"daily":[8, 12, 18, 24], "weekly":[35, 55, 80, 110], "monthly":[100, 150, 220, 320], "achievements":[20, 35, 60, 100]}.get(category, [10, 20, 30, 40])
 	var base_coins := int(coin_table[tier])
 	var base_xp := int(xp_table[tier])
-	match posmod(seed, 3):
+	match posmod(reward_seed, 3):
 		0: return {"type":"coins", "amount":base_coins, "label":"%d moedas" % base_coins}
 		1: return {"type":"xp", "amount":base_xp, "label":"%d XP" % base_xp}
 		_: return {"type":"bundle", "coins":roundi(base_coins * 0.65), "xp":roundi(base_xp * 0.65), "label":"%d moedas + %d XP" % [roundi(base_coins * 0.65), roundi(base_xp * 0.65)]}

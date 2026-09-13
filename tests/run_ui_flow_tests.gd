@@ -11,21 +11,74 @@ func _run() -> void:
 	var main_scene: PackedScene = load("res://ui/main.tscn")
 	var app: Control = main_scene.instantiate()
 	root.add_child(app)
-	await process_frame
-	await process_frame
+	var startup_deadline := Time.get_ticks_msec() + 5000
+	while app.get("screen") != &"menu" and Time.get_ticks_msec() < startup_deadline:
+		await process_frame
+	_expect(app.get("screen") == &"menu", "The application must finish startup before UI flow validation")
 	app.call(&"show_settings")
 	await process_frame
 	var modal: Control = app.get("modal")
 	_expect(modal != null, "Opening settings must create a modal")
 	if modal != null:
 		var scroll := _find_first(modal, ScrollContainer) as ScrollContainer
-		_expect(scroll != null and scroll.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED, "Settings must remain vertically scrollable on short Android screens")
+		_expect(scroll != null and scroll.name == "SettingsContentScroll" and scroll.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED, "Only the settings content panel must scroll while the header, tabs and footer remain fixed")
+		var audio_tab := modal.find_child("SettingsTabAudio", true, false) as Button
+		_expect(audio_tab != null, "Settings must expose the Audio side tab")
+		if audio_tab != null:
+			audio_tab.pressed.emit()
+			await process_frame
 		var music_toggle := modal.find_child("MusicEnabledToggle", true, false) as CheckButton
 		var music_slider := modal.find_child("MusicVolumeSlider", true, false) as HSlider
 		_expect(music_toggle != null, "Settings must expose a background music on/off option")
 		_expect(music_slider != null and music_slider.min_value == 0.0 and music_slider.max_value == 100.0, "Settings must expose an adjustable music volume")
-		var save_button := _find_button(modal, String(TranslationServer.translate(&"save_close")))
+		if music_slider != null:
+			music_slider.value = 15.0
+			await process_frame
+			var slider_rect := music_slider.get_global_rect()
+			_expect(bool(scroll.call("_is_over_interactive_range", slider_rect.get_center())), "Touch scrolling must yield gestures that start over an interactive slider")
+			var slider_start := Vector2(slider_rect.size.x * 0.2, slider_rect.size.y * 0.5)
+			var slider_end := Vector2(slider_rect.size.x * 0.8, slider_rect.size.y * 0.5)
+			var touch_down := InputEventScreenTouch.new()
+			touch_down.index = 7
+			touch_down.position = slider_start
+			touch_down.pressed = true
+			music_slider.call("_gui_input", touch_down)
+			var slider_drag := InputEventScreenDrag.new()
+			slider_drag.index = 7
+			slider_drag.position = slider_end
+			slider_drag.relative = slider_end - slider_start
+			music_slider.call("_gui_input", slider_drag)
+			var touch_up := InputEventScreenTouch.new()
+			touch_up.index = 7
+			touch_up.position = slider_end
+			touch_up.pressed = false
+			music_slider.call("_gui_input", touch_up)
+			await process_frame
+			_expect(music_slider.value > 50.0, "Dragging the volume slider on Android must adjust its value instead of scrolling the content")
+		var close_button := modal.find_child("SettingsCloseButton", true, false) as Button
+		_expect(close_button != null, "Settings must expose the fixed close button")
+		if close_button != null:
+			close_button.pressed.emit()
+			await process_frame
+			_expect(modal.find_child("SettingsConfirmation", true, false) != null, "Closing with unsaved changes must ask whether to discard them")
+			var cancel_discard := _find_button(modal, "CANCELAR")
+			if cancel_discard != null:
+				cancel_discard.pressed.emit()
+				await process_frame
+		var about_tab := modal.find_child("SettingsTabAbout", true, false) as Button
+		_expect(about_tab != null, "Settings must expose the About side tab")
+		if about_tab != null:
+			about_tab.pressed.emit()
+			await process_frame
+		var save_button := modal.find_child("SettingsSaveButton", true, false) as Button
 		_expect(save_button != null, "The settings flow must expose a save-and-close action")
+		_expect(_find_button(modal, "CRÉDITOS") != null, "Credits must remain accessible from settings")
+		_expect(_find_button(modal, "SAIR DO JOGO") != null, "Exit must remain accessible from settings")
+		if audio_tab != null:
+			audio_tab.pressed.emit()
+			await process_frame
+			var restored_slider := modal.find_child("MusicVolumeSlider", true, false) as HSlider
+			_expect(restored_slider != null and restored_slider.value > 50.0, "Unsaved settings must survive side-tab changes until the user saves or discards")
 		if save_button != null:
 			save_button.pressed.emit()
 			await process_frame
@@ -51,22 +104,80 @@ func _run() -> void:
 	_expect(main_menu_grid != null, "The main menu grid must exist")
 	if main_menu_grid != null:
 		var main_menu_root := main_menu_grid.get_parent() as VBoxContainer
-		_expect(main_menu_root != null and main_menu_root.alignment == BoxContainer.ALIGNMENT_CENTER and main_menu_root.size_flags_vertical == Control.SIZE_EXPAND_FILL, "Short full-screen menus must be vertically centered")
+		_expect(main_menu_root != null and main_menu_root.alignment == BoxContainer.ALIGNMENT_BEGIN and main_menu_root.size_flags_vertical == Control.SIZE_EXPAND_FILL, "The main menu must distribute actions from the top to the bottom safe edges")
+		_expect(main_menu_grid.size_flags_vertical == Control.SIZE_EXPAND_FILL, "The main menu grid must absorb unused vertical space")
 		for menu_node: Node in main_menu_grid.get_children():
 			var menu_button := menu_node as Button
 			_expect(menu_button != null and menu_button.icon != null, "Every main menu destination must use a meaningful vector icon")
 			if menu_button != null:
 				_expect(not menu_button.text.contains("›") and not menu_button.text.contains("→"), "Menu labels must not use text arrows as substitute icons")
-	var main_menu_scroll := _find_first(app, ScrollContainer) as ScrollContainer
-	_expect(main_menu_scroll != null and main_menu_scroll.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED, "The main menu must never pan horizontally on Android")
-	if main_menu_scroll != null:
-		var horizontal_start := main_menu_scroll.scroll_horizontal
-		var horizontal_drag := InputEventScreenDrag.new()
-		horizontal_drag.index = 0
-		horizontal_drag.position = main_menu_scroll.get_global_rect().get_center()
-		horizontal_drag.relative = Vector2(-180, 0)
-		main_menu_scroll.call(&"_apply_drag_delta", horizontal_drag.relative)
-		_expect(main_menu_scroll.scroll_horizontal == horizontal_start, "Horizontal drags must not move the main menu")
+	var home_navigation := app.find_child("MainMenuNavigation", true, false) as GridContainer
+	_expect(home_navigation != null and home_navigation.columns == 7, "The main menu must expose the seven primary destinations without hiding missions or roulette")
+	if home_navigation != null:
+		_expect(_find_button(home_navigation, "COMPETIR") != null and _find_button(home_navigation, "LOJA") != null, "Competition and shop must be reachable from the fixed bottom navigation")
+		_expect(_find_button(home_navigation, "MISSÕES") != null and _find_button(home_navigation, "ROLETA") != null, "Missions and roulette must be direct bottom-navigation destinations")
+		_expect(_find_button(home_navigation, "CLUBE") == null and _find_button(home_navigation, "CARREIRA") == null, "Club and career destinations must not return to the redesigned navigation")
+	var main_story_button := app.find_child("MainStoryButton", true, false) as Button
+	_expect(main_story_button != null and main_story_button.icon != null, "The main story must be visible and directly reachable from the home menu")
+	if main_story_button != null:
+		main_story_button.pressed.emit()
+		await process_frame
+		await process_frame
+		_expect(app.get("screen") == &"story_entry", "The main story button must open the existing story save flow")
+		app.call(&"show_main_menu")
+		await process_frame
+		await process_frame
+	var unowned_cue_id := ""
+	var save_service := root.get_node_or_null("SaveService")
+	var save_data: Dictionary = save_service.get("data") if save_service != null else {}
+	for cue_data: Dictionary in GameContent.cues():
+		if not Array(save_data.get("unlocked_cues", [])).has(String(cue_data.id)):
+			unowned_cue_id = String(cue_data.id)
+			break
+	if not unowned_cue_id.is_empty():
+		app.call(&"show_shop", unowned_cue_id, "cues")
+		for _shop_wait_frame in range(4):
+			await process_frame
+		var shop_product_grid := app.find_child("ShopProductGrid", true, false) as GridContainer
+		var shop_count_label := app.find_child("ShopCatalogCountLabel", true, false) as Label
+		var shop_next_button := app.find_child("ShopNextPageButton", true, false) as Button
+		_expect(shop_product_grid != null and shop_product_grid.get_child_count() > 5, "The shop must show more than the previous five-item catalog limit")
+		_expect(shop_count_label != null and shop_count_label.text.contains("DE %d ITENS" % GameContent.cues().size()), "The cue shop must expose the complete real catalog count")
+		_expect(shop_next_button != null and not shop_next_button.disabled, "Large shop categories must expose pagination without allocating the full catalog at once")
+		var coins_before_confirmation := int(save_data.get("coins", 0))
+		var purchase_button := _find_button(app, "COMPRAR")
+		_expect(purchase_button != null, "An unowned shop item must expose its purchase action")
+		if purchase_button != null:
+			purchase_button.pressed.emit()
+			await process_frame
+			var purchase_modal: Control = app.get("modal")
+			_expect(purchase_modal != null and _find_button(purchase_modal, "CANCELAR") != null, "Purchases must open an explicit confirmation before changing the economy")
+			_expect(int(save_data.get("coins", 0)) == coins_before_confirmation, "Opening purchase confirmation must not spend coins")
+			app.call(&"_close_modal")
+	var cosmetic_shop_total := 0
+	for cosmetic_data: Dictionary in CosmeticData.ITEMS:
+		if String(cosmetic_data.get("category", "")) in ["cloth", "shot_effect", "ball_effect", "pocket_effect", "trajectory"]:
+			cosmetic_shop_total += 1
+	var category_totals := {
+		"featured": mini(9, GameContent.cues().size()),
+		"cues": GameContent.cues().size(),
+		"cosmetics": cosmetic_shop_total,
+		"table": CosmeticData.items_for("table").size(),
+		"balls": CosmeticData.items_for("balls").size(),
+		"others": GameContent.POWERUPS.size(),
+	}
+	for shop_category: String in category_totals:
+		app.call(&"show_shop", "", shop_category)
+		for _category_wait_frame in range(4):
+			await process_frame
+		var category_grid := app.find_child("ShopProductGrid", true, false) as GridContainer
+		var category_count := app.find_child("ShopCatalogCountLabel", true, false) as Label
+		var expected_total := int(category_totals[shop_category])
+		_expect(category_grid != null and category_grid.get_child_count() == mini(15, expected_total), "Shop category %s must expose its first complete catalog page" % shop_category)
+		_expect(category_count != null and category_count.text.contains("DE %d ITENS" % expected_total), "Shop category %s must report its complete catalog size" % shop_category)
+		var category_navigation := app.find_child("MainMenuNavigation", true, false) as GridContainer
+		var category_viewport_size := app.get_viewport_rect().size
+		_expect(category_navigation != null and category_navigation.get_global_rect().end.y <= category_viewport_size.y + 0.5, "Shop navigation must never be cut off in category %s" % shop_category)
 	app.call(&"show_profile_editor")
 	await process_frame
 	await process_frame
@@ -77,6 +188,22 @@ func _run() -> void:
 		app.call(&"_request_android_text_keyboard", player_name_input)
 		await process_frame
 		_expect(player_name_input.has_focus(), "Touching the player name input must give it focus before opening the Android keyboard")
+	app.call(&"show_progression")
+	await process_frame
+	await process_frame
+	var trophy_room_button := app.find_child("TrophyRoomButton", true, false) as Button
+	_expect(trophy_room_button != null and trophy_room_button.icon != null, "Progression must expose the medal and trophy room with a semantic icon")
+	if trophy_room_button != null:
+		trophy_room_button.pressed.emit()
+		await process_frame
+		await process_frame
+		var trophy_grid := app.find_child("TrophyGrid", true, false) as GridContainer
+		var medal_grid := app.find_child("MedalGrid", true, false) as GridContainer
+		var trophy_scroll := _find_first(app, ScrollContainer) as ScrollContainer
+		_expect(app.get("screen") == &"trophy_room", "The trophy room must open directly from progression")
+		_expect(trophy_grid != null and trophy_grid.get_child_count() == 6, "The trophy showcase must contain all six persistent trophy objects")
+		_expect(medal_grid != null and medal_grid.get_child_count() == 10, "The medal wall must contain all ten persistent medal objects")
+		_expect(trophy_scroll != null and trophy_scroll.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED, "The trophy room must remain vertically scrollable on Android")
 	app.call(&"show_lan_lobby")
 	await process_frame
 	await process_frame
@@ -190,6 +317,7 @@ func _run() -> void:
 	var right_arrow: Button = app.get("aim_right_button")
 	var player_ring: Control = app.get("_player_turn_ring")
 	var rival_ring: Control = app.get("_rival_turn_ring")
+	var clock_label: Label = app.get("_match_clock_label")
 	_expect(match_game != null and left_arrow != null and right_arrow != null, "A real match must create both aim arrows")
 	_expect(player_ring != null and rival_ring != null, "A competitive match must show its shot clock rings on the avatars")
 	if match_game != null and player_ring != null:
@@ -198,6 +326,15 @@ func _run() -> void:
 		match_game.turn_clock_changed.emit(5, 24, 0)
 		await process_frame
 		_expect(app.get("_match_clock_seconds") == 5, "The shot clock HUD must sync remaining seconds")
+		_expect(clock_label != null and clock_label.visible and clock_label.text.contains("05 s"), "The shot clock must show explicit remaining seconds, not only an avatar ring")
+		app.set("current_mode", &"lan_versus")
+		match_game.local_player = 1
+		app.call(&"_on_turn_clock_changed", 18, 24, 1)
+		_expect(clock_label.text.begins_with("SUA TACADA"), "The online guest must see its own synchronized turn clock")
+		app.call(&"_on_turn_clock_changed", 17, 24, 0)
+		_expect(clock_label.text.begins_with("TACADA DO ADVERSÁRIO"), "The online guest must see the host's synchronized turn clock")
+		app.set("current_mode", &"quick_match")
+		match_game.local_player = 0
 		match_game._lag_active = false
 		match_game._opening_draw_visible = false
 		match_game._shot_active = false

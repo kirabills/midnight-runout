@@ -111,6 +111,11 @@ func defaults() -> Dictionary:
 			"sensitivity": 1.0,
 			"music_enabled": true,
 			"music_volume": 0.35,
+			"effects_enabled": true,
+			"effects_volume": 0.8,
+			"ui_volume": 0.75,
+			"notifications_enabled": true,
+			"cloud_settings_enabled": false,
 			"text_scale": 1.0,
 			"high_contrast": false
 		}
