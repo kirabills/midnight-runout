@@ -42,7 +42,6 @@ var _toast_tween: Tween
 func build(back_action: Callable, compact: bool) -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
-	add_theme_constant_override("separation", 12)
 	_build_header(back_action)
 	_build_body(compact)
 	_build_overlays()
@@ -73,35 +72,15 @@ func _setup_services() -> void:
 	_restore_pending_spin()
 
 func _build_header(back_action: Callable) -> void:
-	var top := HBoxContainer.new()
-	top.custom_minimum_size.y = 58
-	top.add_theme_constant_override("separation", 12)
-	add_child(top)
 	back_button = _button("‹  VOLTAR", back_action, false, 135)
 	back_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	top.add_child(back_button)
-	var title_box := VBoxContainer.new()
-	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(title_box)
-	title_box.add_child(_label("ROLETA PREMIADA", 30, COLOR_TEXT))
-	title_box.add_child(_label("Clube exclusivo • recompensas diárias", 13, COLOR_MUTED))
-	coins_label = _label("◉  0 MOEDAS", 18, COLOR_GOLD, HORIZONTAL_ALIGNMENT_RIGHT)
-	coins_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	top.add_child(coins_label)
+	var back_slot := get_node("Header/BackSlot") as Control
+	back_slot.add_child(back_button)
+	coins_label = get_node("Header/CoinsLabel") as Label
 
 func _build_body(compact: bool) -> void:
-	var scroll: ScrollContainer = TOUCH_SCROLL.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.follow_focus = true
-	add_child(scroll)
-	var grid := GridContainer.new()
+	var grid := get_node("ContentScroll/ContentGrid") as GridContainer
 	grid.columns = 1 if compact else 3
-	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 14)
-	grid.add_theme_constant_override("v_separation", 14)
-	scroll.add_child(grid)
 	grid.add_child(_build_status_card())
 	grid.add_child(_build_wheel_card(compact))
 	grid.add_child(_build_prizes_card())

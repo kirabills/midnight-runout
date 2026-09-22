@@ -1,0 +1,56 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://ui/roulette/roulette_screen.gd" id="1_script"]
+[ext_resource type="Script" path="res://ui/touch_scroll_container.gd" id="2_touch_scroll"]
+
+[node name="RouletteScreen" type="VBoxContainer"]
+layout_mode = 2
+theme_override_constants/separation = 12
+script = ExtResource("1_script")
+
+[node name="Header" type="HBoxContainer" parent="."]
+custom_minimum_size = Vector2(0, 58)
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="BackSlot" type="CenterContainer" parent="Header"]
+custom_minimum_size = Vector2(135, 0)
+layout_mode = 2
+
+[node name="Titles" type="VBoxContainer" parent="Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Title" type="Label" parent="Header/Titles"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.941176, 0.94902, 0.972549, 1)
+theme_override_font_sizes/font_size = 30
+text = "ROLETA PREMIADA"
+
+[node name="Subtitle" type="Label" parent="Header/Titles"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.662745, 0.658824, 0.74902, 1)
+theme_override_font_sizes/font_size = 13
+text = "Clube exclusivo • recompensas diárias"
+
+[node name="CoinsLabel" type="Label" parent="Header"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.843137, 0.658824, 0.290196, 1)
+theme_override_font_sizes/font_size = 18
+text = "◉  0 MOEDAS"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="ContentScroll" type="ScrollContainer" parent="."]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 2
+follow_focus = true
+script = ExtResource("2_touch_scroll")
+
+[node name="ContentGrid" type="GridContainer" parent="ContentScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/h_separation = 14
+theme_override_constants/v_separation = 14

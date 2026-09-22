@@ -105,9 +105,10 @@ func _test_network_id() -> void:
 	_expect(packet.size() < 96, "ID cosmético não deve inflar desnecessariamente o pacote de pose")
 
 func _test_official_store_integration() -> void:
-	var app_source := FileAccess.get_file_as_string("res://ui/app.gd")
-	_expect(app_source.contains("EQUIPAMENTOS • TACOS") and app_source.contains("EQUIPAMENTOS • VISUAIS"), "Tacos atuais e demais visuais devem existir na área Equipamentos")
-	_expect(app_source.contains("game.configure_cosmetics(CosmeticManager.match_loadout()"), "Partidas devem usar o loadout global")
+	var shop_source := FileAccess.get_file_as_string("res://ui/premium/shop_screen.gd")
+	var coordinator_source := FileAccess.get_file_as_string("res://ui/app/match_coordinator.gd")
+	_expect(shop_source.contains('"label":"TACOS"') and shop_source.contains('"label":"COSMÉTICOS"'), "Tacos atuais e demais visuais devem existir na área Equipamentos")
+	_expect(coordinator_source.contains("CosmeticManager.match_loadout()"), "Partidas devem usar o loadout global")
 
 func _expect(condition: bool, message: String) -> void:
 	if condition:

@@ -1,0 +1,65 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://ui/screens/coin_store_screen.gd" id="1_script"]
+[ext_resource type="Script" path="res://ui/touch_scroll_container.gd" id="2_touch_scroll"]
+
+[node name="CoinStoreScreen" type="VBoxContainer"]
+layout_mode = 2
+theme_override_constants/separation = 14
+script = ExtResource("1_script")
+
+[node name="Header" type="HBoxContainer" parent="."]
+layout_mode = 2
+
+[node name="BackSlot" type="CenterContainer" parent="Header"]
+custom_minimum_size = Vector2(140, 0)
+layout_mode = 2
+
+[node name="Heading" type="Label" parent="Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.941176, 0.94902, 0.972549, 1)
+theme_override_font_sizes/font_size = 32
+text = "COFRE DE MOEDAS"
+horizontal_alignment = 1
+
+[node name="CurrencySlot" type="CenterContainer" parent="Header"]
+custom_minimum_size = Vector2(140, 0)
+layout_mode = 2
+
+[node name="Subtitle" type="Label" parent="."]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.662745, 0.658824, 0.74902, 1)
+theme_override_font_sizes/font_size = 15
+text = "Pacotes consumíveis vendidos pela Google Play • preço final localizado na sua conta"
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="ContentScroll" type="ScrollContainer" parent="."]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 2
+follow_focus = true
+script = ExtResource("2_touch_scroll")
+
+[node name="ContentBox" type="VBoxContainer" parent="ContentScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 14
+
+[node name="ProductGrid" type="GridContainer" parent="ContentScroll/ContentBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/h_separation = 16
+theme_override_constants/v_separation = 16
+
+[node name="StoreStatus" type="Label" parent="ContentScroll/ContentBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.211765, 0.847059, 0.909804, 1)
+theme_override_font_sizes/font_size = 13
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="RestoreSlot" type="CenterContainer" parent="ContentScroll/ContentBox"]
+layout_mode = 2

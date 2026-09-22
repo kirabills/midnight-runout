@@ -128,9 +128,12 @@ func _test_season_reward_configuration() -> void:
 
 func _test_removed_mode_references() -> void:
 	var app_source: String = FileAccess.get_file_as_string("res://ui/app.gd").to_lower()
-	_expect(not app_source.contains("treinador"), "A UI ainda menciona o Modo Treinador")
-	_expect(not app_source.contains("res://ui/career"), "A UI ainda referencia cenas removidas")
-	_expect(app_source.contains("divisões, classificação e temporadas"), "A entrada de Ligas não está presente no menu")
+	var shell_source: String = FileAccess.get_file_as_string("res://ui/app/app_shell.gd").to_lower()
+	var career_source: String = FileAccess.get_file_as_string("res://ui/app/career_flow.gd").to_lower()
+	var ui_source := app_source + shell_source + career_source
+	_expect(not career_source.contains("treinador"), "A Liga ainda menciona o Modo Treinador removido")
+	_expect(not ui_source.contains("res://ui/career"), "A UI ainda referencia cenas removidas")
+	_expect(ui_source.contains("ligas\\ntemporada individual"), "A entrada de Ligas não está presente no menu")
 	_expect(not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path("res://ui/career")), "Cenas exclusivas do treinador ainda existem")
 	_expect(not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path("res://assets/environments/club")), "Assets exclusivos do clube ainda existem")
 

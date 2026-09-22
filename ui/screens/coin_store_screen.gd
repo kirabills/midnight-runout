@@ -11,47 +11,26 @@ const COLOR_TEXT := Color("#f0f2f8")
 const COLOR_MUTED := Color("#a9a8bf")
 
 func build(back_action: Callable, columns: int) -> void:
-	add_theme_constant_override("separation", 14)
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var top := HBoxContainer.new()
-	add_child(top)
+	var back_slot := get_node("Header/BackSlot") as Control
 	var back_button := _button("‹  VOLTAR", back_action, false, 140)
 	back_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	top.add_child(back_button)
-	var heading := _label("COFRE DE MOEDAS", 32, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
-	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(heading)
-	top.add_child(_currency_chip())
-	add_child(_label("Pacotes consumíveis vendidos pela Google Play • preço final localizado na sua conta", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-
-	var content_scroll: ScrollContainer = TOUCH_SCROLL.new()
-	content_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	content_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	content_scroll.follow_focus = true
-	add_child(content_scroll)
-	var content_box := VBoxContainer.new()
-	content_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content_box.add_theme_constant_override("separation", 14)
-	content_scroll.add_child(content_box)
-	var content := GridContainer.new()
+	back_slot.add_child(back_button)
+	var currency_slot := get_node("Header/CurrencySlot") as Control
+	currency_slot.add_child(_currency_chip())
+	var content := get_node("ContentScroll/ContentBox/ProductGrid") as GridContainer
 	content.columns = columns
-	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("h_separation", 16)
-	content.add_theme_constant_override("v_separation", 16)
-	content_box.add_child(content)
 	for product: Dictionary in MonetizationService.PRODUCTS:
 		content.add_child(_product_card(product))
 	content.add_child(_reward_card())
 
-	var status := _label(MonetizationService.store_status(), 13, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER)
-	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	content_box.add_child(status)
+	var status := get_node("ContentScroll/ContentBox/StoreStatus") as Label
+	status.text = MonetizationService.store_status()
+	var restore_slot := get_node("ContentScroll/ContentBox/RestoreSlot") as CenterContainer
 	var restore_button := _button("RESTAURAR COMPRAS PENDENTES", MonetizationService.restore_purchases, false, 260)
 	restore_button.disabled = not MonetizationService.purchase_enabled()
-	restore_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	content_box.add_child(restore_button)
+	restore_slot.add_child(restore_button)
 	UI_POLICY.enforce_touch_targets(self)
 
 func _product_card(product: Dictionary) -> PanelContainer:

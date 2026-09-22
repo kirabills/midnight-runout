@@ -9,20 +9,15 @@ func build(host: Control) -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	alignment = BoxContainer.ALIGNMENT_BEGIN
-	add_theme_constant_override("separation", 8)
 	var compact := MOBILE_UI.is_compact(host.get_viewport_rect().size)
-	add_child(SHELL.header(host, compact))
-	var content := HBoxContainer.new()
-	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("separation", 10)
-	add_child(content)
+	(get_node("HeaderSlot") as Control).add_child(SHELL.header(host, compact))
+	var content := get_node("Content") as HBoxContainer
 	if host.get_viewport_rect().size.x >= 1040.0:
 		content.add_child(_competition_card(host))
 	content.add_child(_play_column(host, compact))
 	if host.get_viewport_rect().size.x >= 1040.0:
 		content.add_child(_event_card(host))
-	add_child(SHELL.bottom_navigation(host, &"home"))
+	(get_node("BottomNavigationSlot") as Control).add_child(SHELL.bottom_navigation(host, &"home"))
 	MOBILE_UI.enforce_touch_targets(self)
 
 func _competition_card(host: Control) -> PanelContainer:

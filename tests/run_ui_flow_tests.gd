@@ -154,6 +154,26 @@ func _run() -> void:
 			_expect(purchase_modal != null and _find_button(purchase_modal, "CANCELAR") != null, "Purchases must open an explicit confirmation before changing the economy")
 			_expect(int(save_data.get("coins", 0)) == coins_before_confirmation, "Opening purchase confirmation must not spend coins")
 			app.call(&"_close_modal")
+	var rose_cue := GameContent.cue("personal_rose_wings")
+	var rose_price := int(rose_cue.get("price", 0))
+	save_data.coins = rose_price
+	app.call(&"show_shop", "personal_rose_wings", "cues")
+	for _rose_shop_wait_frame in range(4):
+		await process_frame
+	var rose_purchase_button := _find_button(app, "COMPRAR")
+	_expect(rose_price > 0 and rose_purchase_button != null, "Asas de Rosa must be a purchasable cue in the public shop")
+	if rose_purchase_button != null:
+		rose_purchase_button.pressed.emit()
+		await process_frame
+		var rose_purchase_modal: Control = app.get("modal")
+		var rose_confirm_button := _find_button(rose_purchase_modal, "COMPRAR") if rose_purchase_modal != null else null
+		_expect(rose_confirm_button != null, "Asas de Rosa purchase must require explicit confirmation")
+		if rose_confirm_button != null:
+			rose_confirm_button.pressed.emit()
+			await process_frame
+			await process_frame
+			_expect(Array(save_data.get("unlocked_cues", [])).has("personal_rose_wings"), "Buying Asas de Rosa must unlock it only in the purchasing save")
+			_expect(int(save_data.get("coins", -1)) == 0, "Buying Asas de Rosa must charge its catalog price")
 	var cosmetic_shop_total := 0
 	for cosmetic_data: Dictionary in CosmeticData.ITEMS:
 		if String(cosmetic_data.get("category", "")) in ["cloth", "shot_effect", "ball_effect", "pocket_effect", "trajectory"]:
@@ -315,24 +335,36 @@ func _run() -> void:
 	var match_game: PoolSimulation = app.get("game")
 	var left_arrow: Button = app.get("aim_left_button")
 	var right_arrow: Button = app.get("aim_right_button")
-	var player_ring: Control = app.get("_player_turn_ring")
-	var rival_ring: Control = app.get("_rival_turn_ring")
-	var clock_label: Label = app.get("_match_clock_label")
+	var player_ring: Control = app.get("player_turn_ring")
+	var rival_ring: Control = app.get("rival_turn_ring")
+	var clock_label: Label = app.get("match_clock_label")
+	var pull_label: Label = app.get("pull_label")
+	var drawer: PocketedBallDrawer = app.get("ball_drawer")
+	var power_slot: Control = app.get("match_power_slot")
+	var table_slot: Control = app.get("match_table_slot")
 	_expect(match_game != null and left_arrow != null and right_arrow != null, "A real match must create both aim arrows")
 	_expect(player_ring != null and rival_ring != null, "A competitive match must show its shot clock rings on the avatars")
+	_expect(clock_label == null and pull_label == null, "The match HUD must not show a textual clock or pull/debug instructions")
+	if drawer != null and power_slot != null and table_slot != null:
+		var drawer_rect := drawer.get_global_rect()
+		var power_rect := power_slot.get_global_rect()
+		var table_rect := table_slot.get_global_rect()
+		_expect(power_rect.position.x < table_rect.position.x, "The pull cue should remain outside the table and its lower return")
+		_expect(absf(drawer_rect.position.x - table_rect.position.x) <= 2.0 and absf(drawer_rect.size.x - table_rect.size.x) <= 2.0, "The lower return must align across the table width")
+		_expect(absf(drawer_rect.position.y - table_rect.end.y) <= 2.0, "The three return connectors must meet the bottom edge of the table area")
 	if match_game != null and player_ring != null:
 		app.call(&"_close_modal")
 		match_game.paused = false
 		match_game.turn_clock_changed.emit(5, 24, 0)
 		await process_frame
-		_expect(app.get("_match_clock_seconds") == 5, "The shot clock HUD must sync remaining seconds")
-		_expect(clock_label != null and clock_label.visible and clock_label.text.contains("05 s"), "The shot clock must show explicit remaining seconds, not only an avatar ring")
+		_expect(app.get("match_clock_seconds") == 5, "The shot clock HUD must sync remaining seconds")
+		_expect(clock_label == null, "The shot clock must use only the avatar ring without duplicating remaining seconds as text")
 		app.set("current_mode", &"lan_versus")
 		match_game.local_player = 1
 		app.call(&"_on_turn_clock_changed", 18, 24, 1)
-		_expect(clock_label.text.begins_with("SUA TACADA"), "The online guest must see its own synchronized turn clock")
+		_expect(app.get("match_clock_seconds") == 18 and app.get("match_clock_player") == 1, "The online guest must synchronize its own graphical turn clock")
 		app.call(&"_on_turn_clock_changed", 17, 24, 0)
-		_expect(clock_label.text.begins_with("TACADA DO ADVERSÁRIO"), "The online guest must see the host's synchronized turn clock")
+		_expect(app.get("match_clock_seconds") == 17 and app.get("match_clock_player") == 0, "The online guest must synchronize the host's graphical turn clock")
 		app.set("current_mode", &"quick_match")
 		match_game.local_player = 0
 		match_game._lag_active = false
@@ -342,7 +374,7 @@ func _run() -> void:
 		match_game._start_turn_clock(0, 20)
 		match_game._process_turn_clock(20.1)
 		_expect(match_game.rules.current_player == 1 and match_game.controls_locked, "A real match timeout must immediately pass control from the player to the rival")
-		_expect(app.get("_match_clock_seconds") == 0, "The HUD must visibly reach zero when a shot expires")
+		_expect(app.get("match_clock_seconds") == 0, "The HUD must visibly reach zero when a shot expires")
 		match_game._ai_analysis_token += 1
 	if match_game != null and left_arrow != null and right_arrow != null:
 		app.call(&"_close_modal")

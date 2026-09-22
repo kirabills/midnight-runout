@@ -213,7 +213,9 @@ func _capture_real_gameplay(loadout: Dictionary) -> Texture2D:
 	await RenderingServer.frame_post_draw
 	var image := preview_viewport.get_texture().get_image()
 	image = _crop_for_product(image)
-	var result := ImageTexture.create_from_image(image) if not image.is_empty() else null
+	var result: ImageTexture
+	if not image.is_empty():
+		result = ImageTexture.create_from_image(image)
 	remove_child(preview_viewport)
 	preview_viewport.queue_free()
 	return result

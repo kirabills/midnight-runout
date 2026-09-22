@@ -26,5 +26,5 @@ func _gui_input(event: InputEvent) -> void:
 func _set_value_from_local_x(local_x: float) -> void:
 	if not editable or size.x <= 1.0:
 		return
-	var ratio := clampf(local_x / size.x, 0.0, 1.0)
-	value = lerpf(float(min_value), float(max_value), ratio)
+	var normalized_ratio := clampf(local_x / size.x, 0.0, 1.0)
+	value = lerpf(float(min_value), float(max_value), normalized_ratio)

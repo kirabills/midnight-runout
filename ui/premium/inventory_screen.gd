@@ -37,10 +37,7 @@ func build(host: Control, category: String = "cues", focus_id: String = "") -> v
 
 func _build_cues() -> void:
 	var owned_ids: Array = SaveService.data.get("unlocked_cues", [])
-	var owned_cues: Array[Dictionary] = []
-	for cue_data: Dictionary in GameContent.cues():
-		if owned_ids.has(String(cue_data.get("id", ""))):
-			owned_cues.append(cue_data)
+	var owned_cues: Array[Dictionary] = GameContent.owned_cues(owned_ids)
 	var selected_id := _focus_id if owned_ids.has(_focus_id) else String(SaveService.data.get("selected_cue", "aurora"))
 	if not owned_ids.has(selected_id) and not owned_cues.is_empty():
 		selected_id = String(owned_cues[0].get("id", ""))

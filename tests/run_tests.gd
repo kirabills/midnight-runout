@@ -768,7 +768,11 @@ func _test_direct_multiplayer_contract() -> void:
 	guest.apply_network_state(host_turn_state)
 	_expect(guest._pull_touch == -1 and not guest._power_control_pressed and is_zero_approx(guest.cue_pull), "An authoritative turn change must cancel stale client power input")
 	var guest_pocket_events: Array[int] = []
-	guest.ball_pocketed.connect(func(number: int) -> void: guest_pocket_events.append(number))
+	var guest_pocket_routes: Array[int] = []
+	guest.ball_pocketed.connect(func(number: int, pocket_index: int) -> void:
+		guest_pocket_events.append(number)
+		guest_pocket_routes.append(pocket_index)
+	)
 	var pocketed_state := host_turn_state.duplicate(true)
 	pocketed_state.shot_active = true
 	for ball_state_value: Variant in pocketed_state.balls:
@@ -780,7 +784,10 @@ func _test_direct_multiplayer_contract() -> void:
 	guest.apply_network_state(pocketed_state)
 	_expect(not guest._pocket_effects.is_empty() and guest_pocket_events.is_empty(), "A remote pocket must show its table fall before entering the drawer")
 	guest._update_visual_effects(PoolSimulation.NETWORK_POCKET_DRAWER_DELAY + 0.01)
-	_expect(guest_pocket_events == [1], "The remote pocket must reach the drawer after the fall animation starts")
+	_expect(guest_pocket_events.is_empty() and guest._ball_return_events.size() == 1, "A remote pocket must enter the continuous return route instead of teleporting into the drawer")
+	guest._update_visual_effects(1.1)
+	_expect(guest_pocket_events == [1], "The remote pocket must reach the drawer only after completing the rear return route")
+	_expect(guest_pocket_routes == [0], "The remote drawer event must preserve the real pocket route")
 	host.rules.current_player = 1
 	host.controls_locked = true
 	_expect(host.perform_remote_cue_placement(Vector2(240, 245), false), "The host should accept a valid live cue-ball placement preview from the guest")
@@ -978,7 +985,13 @@ func _test_simulation_settles() -> void:
 func _test_content_progression() -> void:
 	_expect(GameContent.REGIONS.size() == 6, "Story Mode should expose six playable districts")
 	_expect(GameContent.npcs().size() == 60, "Story Mode should expose sixty distinct NPCs")
-	_expect(GameContent.cues().size() == 65, "Shop should expose sixty-five distinct cues")
+	_expect(GameContent.cues().size() == 66, "Shop should expose sixty-six distinct cues")
+	var personal_cue := GameContent.cue("personal_rose_wings")
+	_expect(String(personal_cue.get("id", "")) == "personal_rose_wings", "The Asas de Rosa cue must resolve by its stable content ID")
+	_expect(GameContent.cues().any(func(cue_data: Dictionary) -> bool: return String(cue_data.id) == "personal_rose_wings"), "The Asas de Rosa cue must be available in the public shop catalog")
+	_expect(int(personal_cue.get("price", 0)) > 0, "The Asas de Rosa cue must have a real purchase price")
+	_expect(GameContent.owned_cues(["aurora"]).size() == 1, "A save that has not purchased Asas de Rosa must not see it in inventory")
+	_expect(GameContent.owned_cues(["aurora", "personal_rose_wings"]).size() == 2, "A save that owns Asas de Rosa must see it in inventory")
 	var defeated_npcs: Array = []
 	for region_index in range(GameContent.REGIONS.size()):
 		var region_data: Dictionary = GameContent.REGIONS[region_index]
@@ -1261,15 +1274,19 @@ func _test_android_interaction_contracts() -> void:
 	_expect(touch_scroll.has_method(&"_input"), "Mobile lists must expose direct touch-drag scrolling")
 	touch_scroll.free()
 	var app_source := FileAccess.get_file_as_string("res://ui/app.gd")
+	var match_hud_source := FileAccess.get_file_as_string("res://ui/app/match_hud.gd")
 	_expect(app_source.find("OptionButton.new()") == -1, "Android selectors must use touch-sized segmented controls instead of native popup OptionButtons")
 	_expect(app_source.find("cycle_camera") == -1 and app_source.find("_on_camera") == -1, "Match UI must not expose manual camera modes after automatic table fitting")
-	_expect(app_source.find("_match_table_slot.resized.connect") == -1, "Ordinary HUD changes must not continually resize the table during a match")
-	_expect(app_source.find("button_down.connect(Callable(self, \"_start_aim_hold\")") >= 0 and app_source.find("_aim_hold_ticks += 1") >= 0 and app_source.find("_aim_hold_timer.start(lerpf(0.050, 0.030") >= 0, "Holding either aim button must accelerate repeated aim adjustments without per-frame polling")
-	_expect(app_source.find("area.size.y = maxf(1.0, area.size.y - bottom_margin)") >= 0, "The table must reserve a lower margin instead of allowing controls to overlap it")
-	_expect(app_source.find("safe_root.z_index = 10") >= 0 and app_source.find("modal.z_index = 100") >= 0 and app_source.find("_group_notice.z_index = 100") >= 0, "Balls and cues must always remain below HUD controls, notices and modal dialogs")
-	_expect(app_source.find("CÓDIGO DE 6 CARACTERES") >= 0 and app_source.find("join_room(_lan_address_text)") >= 0 and app_source.find("IP, domínio") == -1, "The Android versus screen must use a visible room code instead of an IP address")
+	_expect(app_source.find("match_table_slot.resized.connect") == -1, "Ordinary HUD changes must not continually resize the table during a match")
+	_expect(match_hud_source.find("button.button_down.connect(Callable(_app_root, \"_start_aim_hold\")") >= 0 and match_hud_source.find("var ticks := int(_app_root.get(\"aim_hold_ticks\")) + 1") >= 0 and match_hud_source.find("aim_hold_timer.start(lerpf(0.050, 0.030") >= 0, "Holding either aim button must accelerate repeated aim adjustments without per-frame polling")
+	_expect(match_hud_source.find("table_return_stack.add_child(ball_drawer)") >= 0 and match_hud_source.find("table_return_stack.add_child(match_table_slot)") >= 0, "The ball return must own a dedicated row below the table instead of overlapping its play area")
+	var navigator_source := FileAccess.get_file_as_string("res://ui/app/app_navigator.gd")
+	var online_flow_source := FileAccess.get_file_as_string("res://ui/app/online_flow.gd")
+	_expect(navigator_source.find("safe_root.z_index = 10") >= 0 and navigator_source.find("modal.z_index = 100") >= 0 and match_hud_source.find("notice.z_index = 100") >= 0, "Balls and cues must always remain below HUD controls, notices and modal dialogs")
+	_expect(online_flow_source.find("CÓDIGO DE 6 CARACTERES") >= 0 and online_flow_source.find("MultiplayerManager.join_room(normalized_code)") >= 0 and online_flow_source.find("IP, domínio") == -1, "The Android versus screen must use a visible room code instead of an IP address")
 	var simulation_source := FileAccess.get_file_as_string("res://gameplay/physics/pool_simulation.gd")
 	_expect(simulation_source.find("size_changed.connect(_refresh_layout)") == -1, "Table fitting must be controlled by the settled match layout instead of reacting independently to every resize event")
+	_expect(simulation_source.find("_power_panel_style") == -1 and simulation_source.find('draw_string(font, Vector2(panel.position.x + 7.0') == -1, "The side pull control must render only the equipped cue while keeping its invisible touch area")
 	_expect(simulation_source.find("_draw_opening_draw()") >= 0, "The animated opening draw interface must remain visible before the first turn")
 	_expect(simulation_source.find("IA POSICIONANDO") == -1 and simulation_source.find("duration := clampf(0.88 + distance / 650.0") >= 0, "AI ball-in-hand placement must be a smooth visible ball movement without text or target graphics")
 	_expect(simulation_source.find("SubViewport.new()") == -1 and simulation_source.find("BALL_SPRITE_ATLAS") >= 0 and simulation_source.find("frame_for_angle") >= 0, "Android ball rendering must use only the pre-rendered 64-frame 2D atlas")
@@ -1295,13 +1312,14 @@ func _test_android_interaction_contracts() -> void:
 
 func _test_editor_admin_unlock() -> void:
 	var app_source := FileAccess.get_file_as_string("res://ui/app.gd").replace("\r\n", "\n")
+	var match_result_source := FileAccess.get_file_as_string("res://ui/app/match_result_flow.gd").replace("\r\n", "\n")
 	_expect(app_source.find("OS.has_feature(\"editor\")") >= 0, "The administrative unlock must be restricted to editor-enabled Godot runs")
 	var handler_start := app_source.find("func _apply_editor_admin_code")
 	var handler_end := app_source.find("\nfunc ", handler_start + 1)
 	var handler_source := app_source.substr(handler_start, handler_end - handler_start)
 	_expect(handler_start >= 0 and handler_source.find("_editor_story_unlock_all = true") >= 0, "The administrative unlock must use an in-memory session flag")
 	_expect(handler_source.find("SaveService") == -1 and handler_source.find("save_now") == -1, "The administrative unlock handler must never touch the persistent save service")
-	_expect(app_source.find("if editor_story_test:\n\t\tpass") >= 0, "Story match results must skip persistent progression during an editor test session")
+	_expect(match_result_source.find("if editor_story_test:\n\t\tpass") >= 0, "Story match results must skip persistent progression during an editor test session")
 
 func _test_secure_monetization_contract() -> void:
 	var monetization_source := FileAccess.get_file_as_string("res://autoload/monetization_service.gd").replace("\r\n", "\n")
@@ -1389,6 +1407,18 @@ func _test_special_modes() -> void:
 		_expect(not simulation.get_mode_summary().is_empty(), "%s should expose live objective counters" % mode)
 		_expect(simulation._is_special_mode(), "%s should use the special-mode rule path" % mode)
 		simulation.free()
+	for mode: StringName in [&"time_attack", &"precision", &"trick_shot", &"arcade"]:
+		var rival_starter := PoolSimulation.new()
+		rival_starter.configure_mode(mode)
+		rival_starter.configure_rival("Rival", &"normal")
+		rival_starter.new_match()
+		rival_starter.rules.current_player = 1
+		rival_starter.controls_locked = true
+		rival_starter._special_rival_active = true
+		rival_starter._rack_shot_number = 1
+		rival_starter._finish_special_rival_shot()
+		_expect(rival_starter.rules.current_player == 0 and rival_starter._is_local_turn() and not rival_starter.controls_locked, "%s must return control and the table cue to the player after the rival's opening shot" % mode)
+		rival_starter.free()
 
 func _test_npc_story_dialogues() -> void:
 	var intros := {}
@@ -1431,9 +1461,17 @@ func _test_edge_cue_and_ball_drawer() -> void:
 	simulation._table_origin = Vector2.ZERO
 	simulation._render_scale = 1.0
 	var cue: Variant = simulation.balls[0]
+	cue.position = Vector2(450.0, 250.0)
+	var centered_segment := simulation._cue_screen_segment(cue, Vector2.RIGHT)
+	_expect(not bool(centered_segment.clipped), "A fully visible cue should not show an edge-handle indicator behind its butt")
+	simulation._play_area = Rect2(Vector2(180.0, 80.0), Vector2(920.0, 520.0))
+	var hud_safe_segment := simulation._cue_screen_segment(cue, Vector2.RIGHT)
+	_expect(Vector2(hud_safe_segment.end).x >= simulation._play_area.position.x - 0.01, "The table cue should stop at the real play-area boundary instead of overlapping the side pull control")
+	simulation._play_area = Rect2()
 	cue.position = Vector2(PoolSimulation.BALL_RADIUS, 250.0)
 	simulation.aim_angle = 0.0
 	var segment := simulation._cue_screen_segment(cue, Vector2.RIGHT)
+	_expect(bool(segment.clipped), "A cue cut by the viewport should expose its compact edge-handle indicator")
 	_expect(simulation._is_touching_cue(segment.handle), "An edge handle should keep an off-screen cue draggable")
 	_expect(segment.handle.x >= 24.0, "The edge cue handle should remain inside the PC viewport")
 	var edge_press := InputEventScreenTouch.new()
@@ -1457,27 +1495,70 @@ func _test_edge_cue_and_ball_drawer() -> void:
 	simulation._power_control_area = Rect2(100, 80, 82, 420)
 	var compact_power_panel := simulation._side_cue_handle_rect()
 	_expect(compact_power_panel.size == Vector2(62, 420), "The compact PUXE panel should match the compact drawer width and height")
+	simulation.set_ball_return_geometry(Rect2(0, 600, 820, 62))
+	var return_start := simulation._ball_return_visual_state(1, 0.0)
+	var return_middle := simulation._ball_return_visual_state(1, 0.60)
+	var return_finish := simulation._ball_return_visual_state(1, 1.0)
+	_expect(Vector2(return_start.center).is_equal_approx(simulation._table_to_screen(simulation._pocket_positions()[1])), "A return animation must begin at the exact pocket where the ball fell")
+	_expect(Vector2(return_middle.center).y > Vector2(return_start.center).y and Vector2(return_middle.center).y < Vector2(return_finish.center).y, "A top-pocket ball must follow a continuous path behind the table")
+	_expect(is_equal_approx(Vector2(return_finish.center).x, simulation._table_to_screen(simulation._pocket_positions()[4]).x), "A top-middle pocket must connect to the lower-middle rear tube")
 	simulation.free()
 	var drawer := PocketedBallDrawer.new()
-	drawer.size = Vector2(76, 440)
-	drawer.add_ball(3)
-	drawer.add_ball(10)
+	drawer.size = Vector2(820, 62)
+	drawer.configure_pocket_screen_positions(PackedVector2Array([
+		Vector2(24, -400), Vector2(410, -400), Vector2(796, -400),
+		Vector2(24, -20), Vector2(410, -20), Vector2(796, -20),
+	]))
+	drawer.add_ball(3, 0)
+	drawer.add_ball(10, 4)
 	drawer.add_ball(10)
 	drawer.add_ball(0)
 	_expect(drawer._entries.size() == 2, "The drawer should retain one copy of each object ball but not a respotted cue ball")
 	_expect(int(drawer._entries[1].number) == 10 and drawer.ball_visual_kind(10) == &"stripe", "A pocketed stripe must preserve its number and striped identity in the drawer")
 	_expect(drawer.ball_visual_kind(3) == &"solid", "A pocketed solid must preserve its solid identity in the drawer")
-	drawer._process(0.1)
+	drawer._process(0.8)
 	_expect(float(drawer._entries[0].progress) > 0.0 and float(drawer._entries[0].progress) < 1.0, "A pocketed ball should visibly travel through the drawer chute")
-	var entering_state := drawer._entry_visual_state(0, 0.08)
-	_expect(Vector2(entering_state.center).x > drawer.size.x * 0.5, "The drawer ball should enter laterally before reaching the return chute")
-	var falling_state := drawer._entry_visual_state(0, 0.32)
-	_expect(Vector2(falling_state.center).y > 60.0, "After the lateral entrance, the drawer ball should descend through the chute")
-	var resting_state := drawer._entry_visual_state(0, 1.0)
-	_expect(Vector2(resting_state.center).y >= drawer.size.y - 25.0, "The first pocketed ball should rest at the bottom of the return drawer")
+	_expect(is_zero_approx(float(drawer._entries[1].progress)), "The drawer must serialize arrivals instead of animating multiple balls through each other")
+	var entering_state := drawer._entry_visual_state(0.08, 0)
+	_expect(Vector2(entering_state.center).x < drawer.size.x * 0.15, "A top-left pocket must feed the matching lower-left return outlet")
+	_expect(absf(float(entering_state.rotation)) > 0.01, "A ball travelling inside the return must rotate its numbered texture")
+	var right_entry_state := drawer._entry_visual_state(0.08, 5)
+	_expect(Vector2(right_entry_state.center).x > drawer.size.x * 0.85, "A bottom-right pocket must feed the matching lower-right return outlet")
+	var resting_state := drawer._entry_visual_state(1.0)
+	_expect(Vector2(resting_state.center).y > 20.0 and Vector2(resting_state.center).y < drawer.size.y - 8.0, "A pocketed ball should rest inside the horizontal return channel")
+	_expect(absf(float(resting_state.rotation) - float(entering_state.rotation)) > 0.5, "The drawer ball rotation must follow the full distance rolled before stopping")
+	drawer._process(0.9)
+	drawer._process(0.8)
+	drawer._process(0.3)
+	drawer._process(0.2)
+	_expect(absf(float(drawer._entries[0].x) - drawer._outlet_x(1)) >= PocketedBallDrawer.BALL_SPACING - 0.1 and is_equal_approx(float(drawer._entries[1].target_x), drawer._outlet_x(1)), "A newly arriving center ball must push the previous ball aside instead of passing behind it")
+	_expect(absf(float(drawer._entries[0].push_rotation)) > 0.01, "A ball displaced by another ball must rotate while being pushed")
 	drawer.remove_ball(3)
 	_expect(drawer._entries.size() == 1 and int(drawer._entries[0].number) == 10, "A spotted object ball should leave the pocket drawer without changing another ball")
 	drawer.free()
+	var six_ball_drawer := PocketedBallDrawer.new()
+	six_ball_drawer.size = Vector2(820, 62)
+	var observed_balls: Array[int] = [1, 9, 3, 11, 8, 14]
+	for pocket_index in range(observed_balls.size()):
+		six_ball_drawer.add_ball(observed_balls[pocket_index], pocket_index)
+	for frame_index in range(900):
+		six_ball_drawer._process(1.0 / 60.0)
+	var settled_positions: Array[float] = []
+	for entry: Dictionary in six_ball_drawer._entries:
+		_expect(is_equal_approx(float(entry.progress), 1.0), "All six balls should complete the return route")
+		settled_positions.append(float(entry.x))
+	settled_positions.sort()
+	for position_index in range(1, settled_positions.size()):
+		_expect(is_equal_approx(settled_positions[position_index] - settled_positions[position_index - 1], PocketedBallDrawer.BALL_SPACING), "A center arrival should push one side without leaving gaps or overlapping balls")
+	_expect(float(six_ball_drawer._entries[3].x) < float(six_ball_drawer._entries[0].x), "A new left-pocket ball must not cross an earlier left-pocket ball")
+	_expect(float(six_ball_drawer._entries[5].x) > float(six_ball_drawer._entries[2].x), "A new right-pocket ball must not cross an earlier right-pocket ball")
+	six_ball_drawer.free()
+	var center_speed_drawer := PocketedBallDrawer.new()
+	center_speed_drawer.size = Vector2(820, 62)
+	center_speed_drawer.add_ball(4, 1)
+	center_speed_drawer._process(0.7)
+	_expect(is_equal_approx(float(center_speed_drawer._entries[0].progress), 1.0), "A center-pocket ball should complete its short drop in less than 0.7 seconds")
+	center_speed_drawer.free()
 	var audio_script: Script = load("res://autoload/audio_service.gd")
 	var audio_service: Node = audio_script.new()
 	audio_service._ready()
@@ -1590,6 +1671,7 @@ func _test_trajectory_and_rival_duels() -> void:
 	var target: Variant = simulation.balls[1]
 	var direction: Vector2 = cue.position.direction_to(target.position)
 	var hit := simulation._predict_first_hit(cue.position, direction)
+	_expect(simulation._aim_hits_ball(hit), "Aim assistance should enable its continuation only when the primary line contacts a ball")
 	var route := simulation._predict_object_route(int(hit.number), hit.position, direction)
 	_expect(not route.is_empty(), "Aim assistance should calculate the object-ball route after contact")
 	_expect(Vector2(route.finish).distance_to(Vector2(route.start)) > PoolSimulation.BALL_RADIUS, "Predicted object route should advance beyond the collision point")
@@ -1598,6 +1680,14 @@ func _test_trajectory_and_rival_duels() -> void:
 	_expect(bool(corner_route.pocket), "A cue-ball line aimed directly into a corner should predict the scratch instead of a false rebound")
 	var rail_route := simulation._predict_cue_cushion_route(cue.position, Vector2(0.35, -1.0).normalized())
 	_expect(not bool(rail_route.pocket) and Vector2(rail_route.direction).y > 0.0, "A cue-ball line aimed at a rail should calculate the reflected white-ball path")
+	_expect(not simulation._aim_hits_ball({"number":-1, "position":Vector2.ZERO}), "A cushion contact should remain distinct from the ball-contact continuation")
+	simulation.cue_power_preview_width_ratio = 0.19
+	simulation.cue_visual_cross_center_ratio = 0.0058
+	var pull_panel := Rect2(Vector2.ZERO, Vector2(74.0, 580.0))
+	_expect(simulation._side_cue_visual_length(pull_panel) <= (pull_panel.size.x - 6.0) / 0.19 + 0.01, "A wide decorative cue should fit inside the pull-control slot without being distorted")
+	_expect(simulation._side_cue_visual_length(pull_panel) > (pull_panel.size.x - 14.0) / 0.19, "The text-free pull cue should be slightly larger than the previous framed version")
+	var corrected_center := simulation._centered_cue_sprite_position(Vector2(37.0, 290.0), Vector2.UP, 300.0)
+	_expect(corrected_center.x < 37.0 and is_equal_approx(corrected_center.y, 290.0), "The pull-control cue should compensate the artwork's visual center without changing its longitudinal position")
 	simulation.free()
 
 func _test_ball_in_hand_placement() -> void:

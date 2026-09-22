@@ -27,7 +27,7 @@ signal match_finished(player_won: bool, pocketed_count: int)
 signal motion_changed(moving: bool)
 signal pull_changed(value: float)
 signal mode_stats_changed(summary: String)
-signal ball_pocketed(ball_number: int)
+signal ball_pocketed(ball_number: int, pocket_index: int)
 signal ball_respotted(ball_number: int)
 signal group_assigned(player: int, group_key: StringName)
 signal ball_in_hand_changed(active: bool)
@@ -187,6 +187,9 @@ var cue_aim_multiplier: float = 1.0
 var cue_control_multiplier: float = 1.0
 var cue_design_index: int = 0
 var cue_content_id: String = "aurora"
+var cue_texture_path: String = ""
+var cue_power_preview_width_ratio: float = 0.0
+var cue_visual_cross_center_ratio: float = 0.0
 var rival_cue_content_id: String = "cue_01"
 var rival_cue_name: String = "Taco do rival"
 var rival_cue_design_index: int = 1
@@ -231,11 +234,13 @@ var _pull_start := Vector2.ZERO
 var _last_drag := Vector2.ZERO
 var _play_area := Rect2()
 var _power_control_area := Rect2()
+var _ball_return_rect := Rect2()
 var _table_origin := Vector2.ZERO
 var _render_scale: float = 1.0
 var _mode_finished: bool = false
 var _required_ball_at_shot_start: int = -1
 var _pocket_effects: Array[Dictionary] = []
+var _ball_return_events: Array[Dictionary] = []
 var _impact_effects: Array[Dictionary] = []
 var _mouse_restore_position := Vector2.ZERO
 var _pull_inverted: bool = false
@@ -243,6 +248,8 @@ var _pull_from_side_control: bool = false
 var _power_control_pressed: bool = false
 var _cue_sprite: Sprite2D
 var _power_cue_sprite: Sprite2D
+var _power_cue_hint_tween: Tween
+var _power_cue_hint_origin := Vector2(INF, INF)
 var _rival_cue_sprite: Sprite2D
 var _remote_cue_sprite: Sprite2D
 var _ball_sphere_sprites: Array[Sprite2D] = []
@@ -323,9 +330,6 @@ var _turn_clock_active: bool = false
 var _turn_clock_display_second: int = -1
 var _turn_clock_revision: int = 0
 var _turn_clock_rng := RandomNumberGenerator.new()
-var _power_panel_style := StyleBoxFlat.new()
-var _power_track_style := StyleBoxFlat.new()
-var _power_fill_style := StyleBoxFlat.new()
 
 func _ready() -> void:
 	_worker_lifecycle = get_node("/root/AIWorkerLifecycle")
@@ -334,7 +338,6 @@ func _ready() -> void:
 	set_process_input(true)
 	_starter_rng.randomize()
 	_audio_service = get_tree().root.get_node_or_null("AudioService")
-	_configure_power_control_styles()
 	ai.configure_quality(ai_quality)
 	ai.configure(ai_difficulty, ai_personality)
 	if OS.is_debug_build():
@@ -360,7 +363,6 @@ func configure_content(cue_data: Dictionary, region_data: Dictionary) -> void:
 	table_accent = Color(String(region_data.accent))
 	cue_color = Color(String(cue_data.color))
 	cue_accent = Color(String(cue_data.accent))
-	_configure_power_control_styles()
 	_assign_cue_attributes(cue_data)
 	cue_design_index = int(cue_data.get("sprite_index", 0))
 	_setup_equipped_cue_sprite(true)
@@ -369,6 +371,9 @@ func configure_content(cue_data: Dictionary, region_data: Dictionary) -> void:
 
 func _assign_cue_attributes(cue_data: Dictionary) -> void:
 	cue_content_id = String(cue_data.get("id", "aurora"))
+	cue_texture_path = String(cue_data.get("texture_path", ""))
+	cue_power_preview_width_ratio = maxf(0.0, float(cue_data.get("power_preview_width_ratio", 0.0)))
+	cue_visual_cross_center_ratio = float(cue_data.get("visual_cross_center_ratio", 0.0))
 	cue_power_multiplier = float(cue_data.get("power", 0.90))
 	cue_spin_multiplier = float(cue_data.get("spin", 0.82))
 	cue_aim_multiplier = float(cue_data.get("aim", 0.92))
@@ -561,6 +566,7 @@ func new_match() -> void:
 	_network_snapshot_age = 0.0
 	_network_pending_pocket_events.clear()
 	_pocket_effects.clear()
+	_ball_return_events.clear()
 	_network_cue_pose_last_msec = 0
 	_network_cue_placement_last_msec = 0
 	_remote_cue_visible = false
@@ -934,6 +940,12 @@ func set_power_control_area(area: Rect2) -> void:
 	_power_control_area = area
 	queue_redraw()
 
+func set_ball_return_geometry(area: Rect2) -> void:
+	if _ball_return_rect.is_equal_approx(area):
+		return
+	_ball_return_rect = area
+	queue_redraw()
+
 func adjust_aim(delta_radians: float) -> void:
 	if controls_locked or paused or ball_in_hand or not _is_local_turn() or rules.is_finished or _mode_finished:
 		return
@@ -995,7 +1007,6 @@ func configure_cosmetics(loadout: Dictionary, effect_quality: StringName) -> voi
 	ball_effect_cosmetic_visual = Dictionary(Dictionary(loadout.get("ball_effect", {})).get("visual", {})).duplicate(true)
 	pocket_cosmetic_visual = Dictionary(Dictionary(loadout.get("pocket_effect", {})).get("visual", {})).duplicate(true)
 	_apply_ball_cosmetic_materials()
-	_configure_power_control_styles()
 	queue_redraw()
 
 func set_power(value: float) -> void:
@@ -1049,6 +1060,7 @@ func perform_remote_shot(angle: float, power: float, spin: Vector2, remote_cue_d
 		return false
 	var local_cue_attributes := {
 		"id": cue_content_id,
+		"texture_path": cue_texture_path,
 		"power": cue_power_multiplier,
 		"spin": cue_spin_multiplier,
 		"aim": cue_aim_multiplier,
@@ -1073,15 +1085,16 @@ func perform_remote_cue_pose(angle: float, power: float, spin: Vector2, phase: i
 		if String(remote_item.get("category", "")) == "cue":
 			_remote_cosmetic_cue_visual = Dictionary(remote_item.get("visual", {})).duplicate(true)
 		else:
-			for existing_cue in GameContent.cues():
-				if String(existing_cue.id) == remote_cosmetic_cue_id:
-					_remote_cosmetic_cue_visual = {
-						"cue_index":int(existing_cue.sprite_index),
-						"color":String(existing_cue.color),
-						"accent":String(existing_cue.accent),
-					}
-					_setup_remote_cue_sprite(int(existing_cue.sprite_index))
-					break
+			var existing_cue := GameContent.cue(remote_cosmetic_cue_id)
+			if String(existing_cue.id) == remote_cosmetic_cue_id:
+				var remote_texture_path := String(existing_cue.get("texture_path", ""))
+				_remote_cosmetic_cue_visual = {
+					"cue_index":int(existing_cue.sprite_index),
+					"texture_path":remote_texture_path,
+					"color":String(existing_cue.color),
+					"accent":String(existing_cue.accent),
+				}
+				_setup_remote_cue_sprite(int(existing_cue.sprite_index), remote_texture_path)
 	_remote_cue_visible = phase != PoolStateCodec.CuePhase.END and phase != PoolStateCodec.CuePhase.STRIKE
 	queue_redraw()
 
@@ -1197,6 +1210,7 @@ func _process(delta: float) -> void:
 			or not _impact_effects.is_empty()
 			or not _pocket_effects.is_empty()
 			or not _network_pending_pocket_events.is_empty()
+			or not _ball_return_events.is_empty()
 			or _cosmetic_effect_pool.has_active()
 			or _opening_draw_visible
 		)
@@ -1397,11 +1411,19 @@ func _turn_group_label(player: int) -> StringName:
 	return &"group_open"
 
 func _update_visual_effects(delta: float) -> void:
+	# Processar primeiro os trajetos já ativos impede que um evento de rede
+	# recém-enfileirado consuma todo o tempo no mesmo frame.
+	for return_index in range(_ball_return_events.size() - 1, -1, -1):
+		var return_event: Dictionary = _ball_return_events[return_index]
+		return_event.time = float(return_event.time) + delta
+		if float(return_event.time) >= float(return_event.duration):
+			ball_pocketed.emit(int(return_event.number), int(return_event.pocket_index))
+			_ball_return_events.remove_at(return_index)
 	for event_index in range(_network_pending_pocket_events.size() - 1, -1, -1):
 		var pending_event: Dictionary = _network_pending_pocket_events[event_index]
 		pending_event.time = float(pending_event.time) + delta
 		if float(pending_event.time) >= float(pending_event.delay):
-			ball_pocketed.emit(int(pending_event.number))
+			_queue_ball_return(int(pending_event.number), int(pending_event.pocket_index))
 			_network_pending_pocket_events.remove_at(event_index)
 	for i in range(_pocket_effects.size() - 1, -1, -1):
 		_pocket_effects[i].time = float(_pocket_effects[i].time) + delta
@@ -1412,6 +1434,19 @@ func _update_visual_effects(delta: float) -> void:
 		if float(_impact_effects[i].time) >= 0.16:
 			_impact_effects.remove_at(i)
 	_cosmetic_effect_pool.advance(delta)
+
+func _queue_ball_return(number: int, pocket_index: int) -> void:
+	for return_event: Dictionary in _ball_return_events:
+		if int(return_event.number) == number:
+			return
+	var route_duration := 1.05 if pocket_index in [0, 1, 2] else 0.62
+	_ball_return_events.append({
+		"number":number,
+		"pocket_index":pocket_index,
+		"time":0.0,
+		"duration":route_duration,
+	})
+	queue_redraw()
 
 func _cosmetic_effect_density() -> int:
 	match cosmetic_effect_quality:
@@ -1489,7 +1524,9 @@ func _integrate_ball_orientation(ball: BallState, delta: float, visual_travel_di
 	MOTION_KERNEL.integrate_orientation(ball, delta, visual_travel_distance, BALL_RADIUS)
 
 func _check_pocket_or_cushion(ball: BallState, delta: float = FIXED_STEP) -> void:
-	for pocket in _pocket_positions():
+	var pocket_positions := _pocket_positions()
+	for pocket_index in range(pocket_positions.size()):
+		var pocket := pocket_positions[pocket_index]
 		var capture_radius: float = _pocket_capture_radius(pocket)
 		var assist_radius: float = capture_radius * profile.pocket_assist_radius
 		var pocket_delta: Vector2 = pocket - ball.position
@@ -1507,7 +1544,7 @@ func _check_pocket_or_cushion(ball: BallState, delta: float = FIXED_STEP) -> voi
 				ball.velocity += inward * capture_strength * profile.pocket_funnel_acceleration * delta
 		if pocket_distance <= capture_radius:
 			if game_mode in [&"challenge", &"trick_shot"] and _shot_active:
-				challenge_shot.pocket(ball.number, _pocket_positions().find(pocket))
+				challenge_shot.pocket(ball.number, pocket_index)
 			var pocket_speed := ball.velocity.length()
 			ball.pocketed = true
 			ball.velocity = Vector2.ZERO
@@ -1530,7 +1567,7 @@ func _check_pocket_or_cushion(ball: BallState, delta: float = FIXED_STEP) -> voi
 				"sprite_rotation": 0.0,
 			})
 			_spawn_cosmetic_effect(pocket_cosmetic_visual, pocket, ball.velocity.normalized(), 0.48, POCKET_COSMETIC_VISUAL_SIZE)
-			ball_pocketed.emit(ball.number)
+			_queue_ball_return(ball.number, pocket_index)
 			return
 	var speed_before_cushion := ball.velocity.length()
 	var bounced := _resolve_cushion_collision(ball)
@@ -1993,6 +2030,8 @@ func _emit_odd_even_group_changes(previous_groups: Array) -> void:
 func _start_special_rival_turn(final_turn: bool = false) -> void:
 	if not is_inside_tree() or _mode_finished or _special_rival_active:
 		return
+	if game_mode in [&"time_attack", &"precision", &"trick_shot", &"arcade"]:
+		rules.current_player = 1
 	_special_rival_active = true
 	_ai_analysis_token += 1
 	var analysis_token := _ai_analysis_token
@@ -2181,9 +2220,11 @@ func _finish_special_rival_shot() -> void:
 	if _special_rival_final_turn:
 		_finish_special_mode(mode_score > rival_score)
 		return
+	rules.current_player = 0
 	controls_locked = false
 	turn_changed.emit(0, &"group_open")
 	status_changed.emit("BOLA NA MÃO • arraste a branca e solte" if ball_in_hand else "Sua vez • você %d × %s %d" % [mode_score, rival_name, rival_score])
+	queue_redraw()
 
 func _finish_point_race_rival_shot(scratch: bool) -> void:
 	var is_break: bool = _rack_shot_number == 0
@@ -2534,7 +2575,8 @@ func _begin_network_pocket_transition(ball: BallState, captured_position: Vector
 	_network_orientation_targets.erase(ball.number)
 	_network_visual_rotation_targets.erase(ball.number)
 	_network_visual_axis_targets.erase(ball.number)
-	var pocket := _nearest_pocket_position(captured_position)
+	var pocket_index := _nearest_pocket_index(captured_position)
+	var pocket := _pocket_positions()[pocket_index]
 	_pocket_effects.append({
 		"position": pocket,
 		"color": COLORS[ball.number],
@@ -2547,6 +2589,7 @@ func _begin_network_pocket_transition(ball: BallState, captured_position: Vector
 	_play_audio(&"play_pocket", 0.45)
 	_network_pending_pocket_events.append({
 		"number": ball.number,
+		"pocket_index": pocket_index,
 		"time": 0.0,
 		"delay": NETWORK_POCKET_DRAWER_DELAY + float(_network_pending_pocket_events.size()) * 0.06,
 	})
@@ -2555,19 +2598,23 @@ func _cancel_network_pocket_event(number: int) -> void:
 	for event_index in range(_network_pending_pocket_events.size() - 1, -1, -1):
 		if int(_network_pending_pocket_events[event_index].number) == number:
 			_network_pending_pocket_events.remove_at(event_index)
+	for return_index in range(_ball_return_events.size() - 1, -1, -1):
+		if int(_ball_return_events[return_index].number) == number:
+			_ball_return_events.remove_at(return_index)
 	for effect_index in range(_pocket_effects.size() - 1, -1, -1):
 		if int(_pocket_effects[effect_index].number) == number:
 			_pocket_effects.remove_at(effect_index)
 
-func _nearest_pocket_position(ball_position: Vector2) -> Vector2:
-	var nearest := _pocket_positions()[0]
-	var nearest_distance_squared := ball_position.distance_squared_to(nearest)
-	for pocket in _pocket_positions():
-		var distance_squared := ball_position.distance_squared_to(pocket)
+func _nearest_pocket_index(ball_position: Vector2) -> int:
+	var pocket_positions := _pocket_positions()
+	var nearest_index := 0
+	var nearest_distance_squared := ball_position.distance_squared_to(pocket_positions[0])
+	for pocket_index in range(1, pocket_positions.size()):
+		var distance_squared := ball_position.distance_squared_to(pocket_positions[pocket_index])
 		if distance_squared < nearest_distance_squared:
-			nearest = pocket
+			nearest_index = pocket_index
 			nearest_distance_squared = distance_squared
-	return nearest
+	return nearest_index
 
 func _apply_special_rival_result(force_scored: int = -1) -> void:
 	rival_turns += 1
@@ -2629,7 +2676,9 @@ func _apply_point_race_penalty_ball(number: int) -> void:
 	ball.spin = Vector2.ZERO
 	ball.angular_velocity = Vector3.ZERO
 	ball.motion_state = &"pocketed"
-	ball_pocketed.emit(number)
+	# Penalidades do modo 61 não atravessam uma caçapa física. A canaleta usa
+	# a saída central como fallback sem inventar uma origem na mesa.
+	ball_pocketed.emit(number, -1)
 	queue_redraw()
 
 func _maximum_ball_speed() -> float:
@@ -3277,6 +3326,12 @@ func _ball_by_number(number: int) -> BallState:
 func _pocket_positions() -> Array[Vector2]:
 	return _cached_pockets if not _cached_pockets.is_empty() else TABLE_GEOMETRY.pocket_positions()
 
+func get_pocket_screen_positions() -> PackedVector2Array:
+	var result := PackedVector2Array()
+	for pocket: Vector2 in _pocket_positions():
+		result.append(_table_to_screen(pocket))
+	return result
+
 func _pocket_capture_radius(pocket: Vector2) -> float:
 	return TABLE_GEOMETRY.pocket_capture_radius(pocket)
 
@@ -3557,8 +3612,8 @@ func _is_touching_cue(screen_position: Vector2) -> bool:
 func _side_cue_handle_rect() -> Rect2:
 	if _power_control_area.size.x > 1.0 and _power_control_area.size.y > 1.0:
 		# A gaveta e o controle de força ocupam a mesma linha do HUD. Usar toda
-		# a altura do slot deixa o PUXE exatamente do tamanho visual da gaveta,
-		# sem alterar o trilho, o cálculo da força ou sua área de toque.
+		# a altura do slot mantém a hitbox invisível e o percurso do taco alinhados
+		# à gaveta, sem alterar o cálculo da força ou sua área de toque.
 		var responsive_width := 62.0 if _power_control_area.size.x <= 86.0 else 76.0
 		var responsive_height := _power_control_area.size.y
 		return Rect2(
@@ -3790,9 +3845,66 @@ func _draw_ball_shadow(ball: BallState) -> void:
 	if _resolved_graphics_quality != &"low":
 		draw_circle(center + Vector2(1.5, 2.4) * _render_scale, radius * 1.02, Color(0, 0, 0, 0.29), true, -1.0, false)
 
+func _draw_ball_return_back_layer(table_scale: float) -> void:
+	if _ball_return_rect.size.x <= 1.0 or _ball_return_rect.size.y <= 1.0:
+		return
+	var pocket_positions := _pocket_positions()
+	var channel_y := _ball_return_rect.position.y + minf(35.0, _ball_return_rect.size.y - 20.0)
+	# Estes tubos são desenhados antes do chassi da mesa. A moldura cobre o
+	# trecho superior, portanto a conexão existe e fica realmente atrás dela.
+	for route_index in range(3):
+		var pocket_center := _table_to_screen(pocket_positions[route_index + 3])
+		var tube_end := Vector2(pocket_center.x, channel_y)
+		var tube_points := PackedVector2Array([
+			pocket_center,
+			Vector2(pocket_center.x, lerpf(pocket_center.y, channel_y, 0.62)),
+			tube_end,
+		])
+		draw_polyline(tube_points, Color(0, 0, 0, 0.66), 38.0, true)
+		draw_polyline(tube_points, rail_color.darkened(0.30), 32.0, true)
+		draw_polyline(tube_points, felt_color.darkened(0.80), 21.0, true)
+		draw_polyline(tube_points, Color(table_accent.lerp(Color.WHITE, 0.16), 0.52), 1.8, true)
+	for return_event: Dictionary in _ball_return_events:
+		var normalized_progress := clampf(float(return_event.time) / maxf(float(return_event.duration), 0.001), 0.0, 1.0)
+		var state := _ball_return_visual_state(int(return_event.pocket_index), normalized_progress)
+		var travel_distance := float(state.distance)
+		var visual_angle := travel_distance / maxf(BALL_RADIUS * table_scale, 1.0)
+		var frame := BallSpriteSheet.frame_for_angle(visual_angle)
+		_draw_ball_atlas(Vector2(state.center), BALL_RADIUS * 2.0 * table_scale, int(return_event.number), frame)
+
+func _ball_return_visual_state(pocket_index: int, progress: float) -> Dictionary:
+	var safe_pocket_index := clampi(pocket_index, 0, 5)
+	var route_index := posmod(safe_pocket_index, 3)
+	var pocket_positions := _pocket_positions()
+	var start := _table_to_screen(pocket_positions[safe_pocket_index])
+	var lower_pocket := _table_to_screen(pocket_positions[route_index + 3])
+	var channel_y := _ball_return_rect.position.y + minf(35.0, _ball_return_rect.size.y - 20.0)
+	var finish := Vector2(lower_pocket.x, channel_y - (22.0 if route_index == 1 else 0.0))
+	var clamped_progress := clampf(progress, 0.0, 1.0)
+	var center: Vector2
+	var distance: float
+	if safe_pocket_index < 3:
+		var internal_end := 0.72
+		if clamped_progress < internal_end:
+			var internal_progress := clamped_progress / internal_end
+			var internal_ease := internal_progress * internal_progress * (3.0 - 2.0 * internal_progress)
+			center = start.lerp(lower_pocket, internal_ease)
+			distance = start.distance_to(center)
+		else:
+			var exit_progress := (clamped_progress - internal_end) / (1.0 - internal_end)
+			var exit_ease := exit_progress * exit_progress * (3.0 - 2.0 * exit_progress)
+			center = lower_pocket.lerp(finish, exit_ease)
+			distance = start.distance_to(lower_pocket) + lower_pocket.distance_to(center)
+	else:
+		var exit_ease := clamped_progress * clamped_progress * (3.0 - 2.0 * clamped_progress)
+		center = start.lerp(finish, exit_ease)
+		distance = start.distance_to(center)
+	return {"center":center, "distance":distance}
+
 func _draw() -> void:
 	var table_rect := Rect2(_table_origin, TABLE_SIZE * _render_scale)
 	var table_scale := _render_scale
+	_draw_ball_return_back_layer(table_scale)
 	_draw_table_frame(table_rect, table_scale)
 	_draw_table_corner_blocks(table_scale)
 	_draw_table_cushions(table_rect, table_scale)
@@ -4254,10 +4366,7 @@ func _draw_aim() -> void:
 		draw_line(start, finish, Color(glow_color, trajectory_strength), maxf(7.0, 9.0 * _render_scale), true)
 	draw_line(start, finish, Color(0, 0, 0, 0.30), maxf(5.0, 6.0 * _render_scale), true)
 	draw_line(start, finish, aim_color.lerp(Color.WHITE, 0.52), maxf(3.0, 3.6 * _render_scale), true)
-	if hit.number >= 0:
-		draw_circle(finish, BALL_RADIUS * 2.0 * _render_scale, Color(aim_color, 0.10))
-		draw_arc(finish, BALL_RADIUS * 2.0 * _render_scale, 0, TAU, 20, aim_color, 2.0)
-		_draw_aim_target_indicator(int(hit.number), target_state, aim_color)
+	if _aim_hits_ball(hit):
 		var route := _predict_object_route(int(hit.number), hit.position, direction)
 		if not route.is_empty():
 			if not legendary_trajectory and _powerup_trajectory_shots <= 0:
@@ -4271,10 +4380,6 @@ func _draw_aim() -> void:
 			var object_route_color := aim_color if target_state in [EightBallRules.TARGET_OPPONENT, EightBallRules.TARGET_NOT_AVAILABLE, EightBallRules.TARGET_FINAL] else Color("#f4c85a")
 			draw_line(object_start, object_finish, Color(0, 0, 0, 0.26), maxf(4.4, 5.2 * _render_scale), true)
 			draw_line(object_start, object_finish, object_route_color.lerp(Color.WHITE, 0.34), maxf(2.6, 3.1 * _render_scale), true)
-			draw_circle(object_finish, BALL_RADIUS * _render_scale, Color(object_route_color, 0.12))
-			draw_arc(object_finish, BALL_RADIUS * _render_scale, 0, TAU, 16, object_route_color, 2.0, true)
-			if bool(route.get("pocket", false)):
-				draw_arc(object_finish, POCKET_RADIUS * _render_scale, 0, TAU, 16, Color("#62efbd"), 3.0, true)
 		var normal: Vector2 = Vector2(route.get("normal", Vector2.ZERO))
 		var deflection := direction - normal * direction.dot(normal)
 		if deflection.length_squared() > 0.025:
@@ -4282,19 +4387,15 @@ func _draw_aim() -> void:
 			var exit_limit := lerpf(80.0, 180.0, aim_quality)
 			var white_exit := Vector2(hit.position) + deflection.normalized() * minf(exit_limit, 70.0 + shot_power * 110.0)
 			draw_line(finish, _table_to_screen(white_exit), Color(0.72, 0.97, 1.0, 0.74), 1.3, true)
-	elif hit_obstacle:
-		draw_circle(finish, 5.0 * _render_scale, Color(aim_color, 0.30), true, -1.0, true)
-		draw_arc(finish, BALL_RADIUS * _render_scale, 0.0, TAU, 18, aim_color, maxf(2.0, 2.4 * _render_scale), true)
-	elif aim_assist_enabled:
+	elif aim_assist_enabled and not hit_obstacle:
 		var cue_route := _predict_cue_cushion_route(cue.position, direction)
 		if not cue_route.is_empty():
 			var route_finish := _table_to_screen(Vector2(cue_route.finish))
 			var route_color := Color("#ff8e91") if bool(cue_route.pocket) else Color(0.55, 0.94, 1.0, 0.72)
 			draw_line(finish, route_finish, route_color.lerp(Color.WHITE, 0.28), maxf(1.1, 1.4 * _render_scale), true)
-			draw_circle(route_finish, BALL_RADIUS * _render_scale, Color(route_color, 0.12))
-			draw_arc(route_finish, BALL_RADIUS * _render_scale, 0, TAU, 16, route_color, 1.8 * _render_scale, true)
-			if bool(cue_route.pocket):
-				draw_arc(route_finish, POCKET_RADIUS * _render_scale, 0, TAU, 16, Color("#ff6f76"), 3.0 * _render_scale, true)
+
+func _aim_hits_ball(hit: Dictionary) -> bool:
+	return int(hit.get("number", -1)) >= 0
 
 func _aim_target_state(ball_number: int) -> StringName:
 	if ball_number <= 0:
@@ -4321,74 +4422,23 @@ func _aim_target_color(target_state: StringName) -> Color:
 		EightBallRules.TARGET_FINAL: return Color("#f5ca59")
 		_: return Color("#76e9f5")
 
-func _draw_aim_target_indicator(ball_number: int, target_state: StringName, color: Color) -> void:
-	var target := _ball_by_number(ball_number)
-	if target == null or target.pocketed:
-		return
-	var center := _table_to_screen(target.position)
-	var radius := BALL_RADIUS * _render_scale
-	draw_arc(center, radius * 1.48 + 3.0, 0, TAU, 24, Color(color, 0.92), maxf(2.0, 2.5 * _render_scale), true)
-	if target_state == EightBallRules.TARGET_FINAL:
-		draw_arc(center, radius * 1.74 + 3.0, -PI * 0.72, PI * 0.12, 12, Color("#fff1a8"), maxf(1.5, 2.0 * _render_scale), true)
-	elif target_state in [EightBallRules.TARGET_OPPONENT, EightBallRules.TARGET_NOT_AVAILABLE]:
-		var badge_center := center + Vector2(radius * 1.18, -radius * 1.18)
-		var badge_radius := maxf(7.0, radius * 0.46)
-		draw_circle(badge_center, badge_radius, Color(0.08, 0.03, 0.05, 0.94), true, -1.0, true)
-		draw_arc(badge_center, badge_radius, 0, TAU, 16, color, 2.0, true)
-		draw_line(badge_center - Vector2(2.8, 2.8), badge_center + Vector2(2.8, 2.8), color, 2.0, true)
-		draw_line(badge_center + Vector2(-2.8, 2.8), badge_center + Vector2(2.8, -2.8), color, 2.0, true)
-
 func _draw_side_cue_handle() -> void:
 	var panel := _side_cue_handle_rect()
 	var center_x := panel.get_center().x
-	_power_panel_style.draw(get_canvas_item(), panel)
-	var font := ThemeDB.fallback_font
-	var title_size := 10 if panel.size.x < 76.0 else 11
-	draw_string(font, Vector2(panel.position.x + 7.0, panel.position.y + 23.0), "PUXE", HORIZONTAL_ALIGNMENT_CENTER, panel.size.x - 14.0, title_size, Color("#b9f7fa"))
-	var track_rect := _side_power_track_rect()
-	# Controle inspirado nos jogos de sinuca mobile: o próprio taco se desloca
-	# para baixo, em vez de uma bolinha genérica de slider.
-	var groove := Rect2(Vector2(center_x - 12.0, track_rect.position.y - 6.0), Vector2(24.0, track_rect.size.y + 12.0))
-	draw_rect(groove, Color(0.006, 0.009, 0.017, 0.90), true)
-	draw_rect(groove, Color("#7a6338"), false, 1.5, true)
-	draw_line(Vector2(center_x - 8.0, groove.position.y + 5.0), Vector2(center_x - 8.0, groove.end.y - 5.0), Color(1, 1, 1, 0.08), 1.0, true)
-	draw_line(Vector2(center_x, track_rect.position.y), Vector2(center_x, track_rect.end.y), Color(1, 1, 1, 0.08), 2.0, true)
-	for tick_index in range(5):
-		var tick_y := track_rect.position.y + track_rect.size.y * float(tick_index) / 4.0
-		var tick_width := 8.0 if tick_index in [0, 4] else 5.0
-		draw_line(Vector2(center_x - 18.0, tick_y), Vector2(center_x - 18.0 - tick_width, tick_y), Color(1, 1, 1, 0.28), 1.0, true)
-	var cue_length := clampf(panel.size.y * 0.72, 156.0, 440.0)
+	var cue_length := _side_cue_visual_length(panel)
 	var travel := maxf(24.0, panel.size.y - cue_length - 72.0)
 	var cue_top := panel.position.y + 38.0 + travel * cue_pull
 	var cue_bottom := cue_top + cue_length
-	if cue_pull > 0.005:
-		draw_line(Vector2(center_x, track_rect.position.y), Vector2(center_x, cue_top - 7.0), Color("#e5b94f"), 4.0, true)
-		draw_line(Vector2(center_x, track_rect.position.y), Vector2(center_x, cue_top - 7.0), Color("#fff1a8"), 1.2, true)
-	# O puxador usa a textura real do taco equipado, não uma representação
-	# geométrica. A mesma textura já carregada para a mesa é reaproveitada.
-	draw_line(Vector2(center_x + 4.0, cue_top + 4.0), Vector2(center_x + 4.0, cue_bottom + 4.0), Color(0, 0, 0, 0.62), 13.0, true)
-	if _power_control_pressed:
-		draw_arc(Vector2(center_x, cue_bottom), 14.0, 0, TAU, 24, Color(cue_accent, 0.86), 2.4, true)
+	# Somente o taco real fica visível. O painel e o trilho continuam existindo
+	# como uma hitbox ampla e invisível para preservar o controle no Android.
 	_update_power_cue_sprite(cue_top, cue_bottom, center_x)
-	var percent_text := "%d%%" % roundi(cue_pull * 100.0)
-	var percent_width := font.get_string_size(percent_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
-	draw_string(font, Vector2(center_x - percent_width * 0.5, panel.end.y - 11.0), percent_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 
-func _configure_power_control_styles() -> void:
-	_power_panel_style.bg_color = Color(0.018, 0.024, 0.045, 0.97)
-	_power_panel_style.border_color = Color("#a88748")
-	_power_panel_style.set_border_width_all(2)
-	_power_panel_style.set_corner_radius_all(14)
-	_power_panel_style.corner_detail = 8
-	_power_panel_style.shadow_color = Color(0, 0, 0, 0.34)
-	_power_panel_style.shadow_size = 7
-	_power_panel_style.shadow_offset = Vector2(0, 3)
-	_power_track_style.bg_color = Color(0, 0, 0, 0.64)
-	_power_track_style.set_corner_radius_all(4)
-	_power_fill_style.bg_color = cue_accent.lerp(Color.WHITE, 0.18)
-	_power_fill_style.set_corner_radius_all(4)
-	_power_fill_style.shadow_color = Color(cue_accent, 0.25)
-	_power_fill_style.shadow_size = 4
+func _side_cue_visual_length(panel: Rect2) -> float:
+	var desired_length := clampf(panel.size.y * 0.72, 156.0, 440.0)
+	if cue_power_preview_width_ratio <= 0.0:
+		return desired_length
+	var available_width := maxf(28.0, panel.size.x - 6.0)
+	return minf(desired_length, available_width / cue_power_preview_width_ratio)
 
 func _draw_cue(cue: BallState, direction: Vector2) -> void:
 	var pull_distance := cue_pull * 115.0
@@ -4411,13 +4461,13 @@ func _draw_cue(cue: BallState, direction: Vector2) -> void:
 			draw_arc(edge_handle, 29.0, -PI * 0.5, -PI * 0.5 + TAU * cue_pull, 36, Color("#f2c451"), 5.0, true)
 		return
 	_update_equipped_cue_sprite(tip, end, direction)
-	if _cue_uses_edge_handle() and not _ai_cue_visible:
-		draw_circle(edge_handle, 18.0, Color(0.03, 0.05, 0.11, 0.88), true, -1.0, true)
-		draw_arc(edge_handle, 17.0, 0, TAU, 28, cue_accent, 2.5, true)
-		draw_line(edge_handle - direction * 8.0, edge_handle + direction * 8.0, Color.WHITE, 2.0, true)
+	# A área de toque continua ampla, mas o indicador só aparece quando a borda
+	# realmente corta o taco. Sem o disco escuro, coronhas decoradas não parecem
+	# ter uma sombra circular presa ao asset.
+	if bool(cue_points.get("clipped", false)) and _power_control_area.size.x <= 1.0 and _cue_uses_edge_handle() and not _ai_cue_visible:
+		draw_arc(edge_handle, 13.0, 0, TAU, 24, Color(cue_accent, 0.82), 2.0, true)
+		draw_circle(edge_handle, 2.5, Color(1, 1, 1, 0.86), true, -1.0, true)
 	if _cue_sprite != null:
-		# The sprite is the exact shop atlas cell. Keep only a soft grounding shadow here.
-		draw_line(end, tip, Color(0, 0, 0, 0.34), 12.0 * _render_scale, true)
 		if cue_pull > 0.02:
 			var sprite_meter_center := _table_to_screen(cue.position) - direction.orthogonal() * 46.0
 			draw_arc(sprite_meter_center, 25.0, -PI * 0.5, -PI * 0.5 + TAU * cue_pull, 32, Color("#f2c451"), 6.0)
@@ -4463,7 +4513,6 @@ func _draw_remote_cosmetic_cue(cue: BallState, direction: Vector2) -> void:
 		var texture_width := maxf(1.0, _remote_cue_sprite.texture.get_width())
 		var remote_scale := cue_end.distance_to(tip) / texture_width
 		_remote_cue_sprite.scale = Vector2(remote_scale, remote_scale)
-		draw_line(cue_end, tip, Color(0, 0, 0, 0.34), 12.0 * _render_scale, true)
 		return
 	var remote_color := Color(String(_remote_cosmetic_cue_visual.get("color", "#b67b3d")))
 	var remote_accent := Color(String(_remote_cosmetic_cue_visual.get("accent", "#54e4ef")))
@@ -4485,7 +4534,6 @@ func _draw_rival_cue(cue: BallState, direction: Vector2) -> void:
 		draw_line(handle - direction * 12.0, handle + direction * 8.0, rival_cue_color, 8.0, true)
 		return
 	_update_rival_cue_sprite(tip, cue_end, direction)
-	draw_line(cue_end, tip, Color(0, 0, 0, 0.34), 12.0 * _render_scale, true)
 	# Uma pequena assinatura colorida identifica o taco do NPC mesmo se o
 	# jogador tiver equipado por coincidência o mesmo modelo do catálogo.
 	var identity_band := cue_end.lerp(tip, 0.23)
@@ -4515,16 +4563,20 @@ func _cue_screen_segment(cue: BallState, direction: Vector2, pull_distance: floa
 	var back := -direction
 	var viewport_size := get_viewport_rect().size if is_inside_tree() else Vector2(1280, 720)
 	var margin := 24.0
-	var available := 325.0 * _render_scale
+	var visible_bounds := Rect2(Vector2(margin, margin), viewport_size - Vector2.ONE * margin * 2.0)
+	if _play_area.size.x > 1.0 and _play_area.size.y > 1.0:
+		visible_bounds = visible_bounds.intersection(_play_area)
+	var full_length := 325.0 * _render_scale
+	var available := full_length
 	if absf(back.x) > 0.0001:
-		var horizontal_limit := ((viewport_size.x - margin - tip.x) / back.x) if back.x > 0.0 else ((margin - tip.x) / back.x)
+		var horizontal_limit := ((visible_bounds.end.x - tip.x) / back.x) if back.x > 0.0 else ((visible_bounds.position.x - tip.x) / back.x)
 		available = minf(available, maxf(horizontal_limit, 0.0))
 	if absf(back.y) > 0.0001:
-		var vertical_limit := ((viewport_size.y - margin - tip.y) / back.y) if back.y > 0.0 else ((margin - tip.y) / back.y)
+		var vertical_limit := ((visible_bounds.end.y - tip.y) / back.y) if back.y > 0.0 else ((visible_bounds.position.y - tip.y) / back.y)
 		available = minf(available, maxf(vertical_limit, 0.0))
 	var end := tip + back * available
-	var handle := Vector2(clampf(end.x, margin, viewport_size.x - margin), clampf(end.y, margin, viewport_size.y - margin))
-	return {"tip":tip, "end":end, "handle":handle}
+	var handle := Vector2(clampf(end.x, visible_bounds.position.x, visible_bounds.end.x), clampf(end.y, visible_bounds.position.y, visible_bounds.end.y))
+	return {"tip":tip, "end":end, "handle":handle, "clipped":available < full_length - 0.5}
 
 func _predict_first_hit(origin: Vector2, direction: Vector2) -> Dictionary:
 	# A primeira linha sempre chega à almofada. Isso permite calcular o rebote
@@ -4689,17 +4741,7 @@ func _distance_to_playfield_edge(origin: Vector2, direction: Vector2) -> float:
 func _setup_equipped_cue_sprite(force_refresh: bool = false) -> void:
 	if _cue_sprite != null and not force_refresh:
 		return
-	var atlas := AtlasTexture.new()
-	var source: Texture2D = CUE_ATLAS if cue_design_index < 35 else CUE_ATLAS_PRO_2
-	var local_index := cue_design_index if cue_design_index < 35 else cue_design_index - 35
-	var rows := 7 if cue_design_index < 35 else 6
-	var cell := Vector2(source.get_width() / 5.0, source.get_height() / float(rows))
-	var cell_origin := Vector2(local_index % 5, floori(float(local_index) / 5.0)) * cell
-	atlas.atlas = source
-	# Recorte e filter_clip impedem que as linhas divisórias do atlas vazem
-	# para a mesa quando o taco é rotacionado e redimensionado.
-	atlas.region = Rect2(cell_origin + Vector2(7, 7), cell - Vector2(14, 14))
-	atlas.filter_clip = true
+	var cue_texture := _cue_texture(cue_design_index, cue_texture_path)
 	if _cue_sprite == null:
 		_cue_sprite = Sprite2D.new()
 		_cue_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
@@ -4714,12 +4756,28 @@ func _setup_equipped_cue_sprite(force_refresh: bool = false) -> void:
 		_power_cue_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		_power_cue_sprite.material = _cue_sprite.material
 		add_child(_power_cue_sprite)
-	_cue_sprite.texture = atlas
+	_cue_sprite.texture = cue_texture
 	_cue_sprite.visible = false
-	_power_cue_sprite.texture = atlas
+	_power_cue_sprite.texture = cue_texture
 	_power_cue_sprite.visible = false
 
-func _setup_remote_cue_sprite(design_index: int) -> void:
+func _setup_remote_cue_sprite(design_index: int, texture_path: String = "") -> void:
+	var safe_index := clampi(design_index, 0, 64)
+	var cue_texture := _cue_texture(safe_index, texture_path)
+	if _remote_cue_sprite == null:
+		_remote_cue_sprite = Sprite2D.new()
+		_remote_cue_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		_remote_cue_sprite.material = _cue_sprite.material if _cue_sprite != null else null
+		_remote_cue_sprite.z_index = 3
+		add_child(_remote_cue_sprite)
+	_remote_cue_sprite.texture = cue_texture
+	_remote_cue_sprite.visible = false
+
+func _cue_texture(design_index: int, texture_path: String = "") -> Texture2D:
+	if not texture_path.is_empty() and ResourceLoader.exists(texture_path):
+		var personal_texture := ResourceLoader.load(texture_path) as Texture2D
+		if personal_texture != null:
+			return personal_texture
 	var safe_index := clampi(design_index, 0, 64)
 	var atlas := AtlasTexture.new()
 	var source: Texture2D = CUE_ATLAS if safe_index < 35 else CUE_ATLAS_PRO_2
@@ -4727,16 +4785,11 @@ func _setup_remote_cue_sprite(design_index: int) -> void:
 	var rows := 7 if safe_index < 35 else 6
 	var cell := Vector2(source.get_width() / 5.0, source.get_height() / float(rows))
 	atlas.atlas = source
+	# Recorte e filter_clip impedem que as linhas divisórias do atlas vazem
+	# para a mesa quando o taco é rotacionado e redimensionado.
 	atlas.region = Rect2(Vector2(local_index % 5, floori(float(local_index) / 5.0)) * cell + Vector2(7, 7), cell - Vector2(14, 14))
 	atlas.filter_clip = true
-	if _remote_cue_sprite == null:
-		_remote_cue_sprite = Sprite2D.new()
-		_remote_cue_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-		_remote_cue_sprite.material = _cue_sprite.material if _cue_sprite != null else null
-		_remote_cue_sprite.z_index = 3
-		add_child(_remote_cue_sprite)
-	_remote_cue_sprite.texture = atlas
-	_remote_cue_sprite.visible = false
+	return atlas
 
 func _setup_rival_cue_sprite(force_refresh: bool = false) -> void:
 	if _rival_cue_sprite != null and not force_refresh:
@@ -4766,7 +4819,7 @@ func _update_equipped_cue_sprite(tip: Vector2, end: Vector2, direction: Vector2)
 	if _cue_sprite == null:
 		return
 	_cue_sprite.visible = true
-	_cue_sprite.position = end.lerp(tip, 0.5)
+	_cue_sprite.position = _centered_cue_sprite_position(end.lerp(tip, 0.5), direction, end.distance_to(tip))
 	_cue_sprite.rotation = direction.angle()
 	var texture_width := maxf(1.0, _cue_sprite.texture.get_width())
 	var cue_scale := end.distance_to(tip) / texture_width
@@ -4790,12 +4843,52 @@ func _update_power_cue_sprite(cue_top: float, cue_bottom: float, center_x: float
 	if _power_cue_sprite == null or _power_cue_sprite.texture == null:
 		return
 	_power_cue_sprite.visible = true
-	_power_cue_sprite.position = Vector2(center_x, (cue_top + cue_bottom) * 0.5)
+	var cue_length := cue_bottom - cue_top
+	var rest_position := _centered_cue_sprite_position(Vector2(center_x, (cue_top + cue_bottom) * 0.5), Vector2.UP, cue_length)
 	# A ponteira fica no topo do puxador, como no taco horizontal da mesa.
 	_power_cue_sprite.rotation = -PI * 0.5
 	var texture_width := maxf(1.0, _power_cue_sprite.texture.get_width())
-	var cue_scale := (cue_bottom - cue_top) / texture_width
+	var cue_scale := cue_length / texture_width
 	_power_cue_sprite.scale = Vector2(cue_scale, cue_scale)
+	if _should_animate_power_cue_hint():
+		_start_power_cue_hint(rest_position)
+	else:
+		_stop_power_cue_hint(rest_position)
+
+func _should_animate_power_cue_hint() -> bool:
+	return (
+		cue_pull <= 0.005
+		and not _power_control_pressed
+		and not _shot_active
+		and not controls_locked
+		and not paused
+		and not ball_in_hand
+		and not _opening_draw_visible
+		and not _lag_active
+		and _is_local_turn()
+	)
+
+func _start_power_cue_hint(rest_position: Vector2) -> void:
+	if _power_cue_hint_tween != null and _power_cue_hint_tween.is_valid() and _power_cue_hint_origin.is_equal_approx(rest_position):
+		return
+	_stop_power_cue_hint(rest_position)
+	_power_cue_hint_origin = rest_position
+	_power_cue_hint_tween = create_tween().set_loops()
+	_power_cue_hint_tween.tween_interval(0.9)
+	_power_cue_hint_tween.tween_property(_power_cue_sprite, "position", rest_position + Vector2(0.0, 13.0), 0.42).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_power_cue_hint_tween.tween_property(_power_cue_sprite, "position", rest_position, 0.34).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_power_cue_hint_tween.tween_interval(0.85)
+
+func _stop_power_cue_hint(rest_position: Vector2) -> void:
+	if _power_cue_hint_tween != null and _power_cue_hint_tween.is_valid():
+		_power_cue_hint_tween.kill()
+	_power_cue_hint_tween = null
+	_power_cue_hint_origin = Vector2(INF, INF)
+	if _power_cue_sprite != null:
+		_power_cue_sprite.position = rest_position
+
+func _centered_cue_sprite_position(center: Vector2, direction: Vector2, cue_length: float) -> Vector2:
+	return center + direction.orthogonal() * cue_length * cue_visual_cross_center_ratio
 
 func _haptic(milliseconds: int) -> void:
 	var setting := String(_setting(&"vibration", "reduced"))

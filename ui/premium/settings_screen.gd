@@ -352,7 +352,11 @@ func _add_option_card(icon_id: StringName, title_text: String, description_text:
 	if _compact:
 		card.custom_minimum_size.y = 108
 	_content.add_child(card)
-	var layout: BoxContainer = VBoxContainer.new() if _compact else HBoxContainer.new()
+	var layout: BoxContainer
+	if _compact:
+		layout = VBoxContainer.new()
+	else:
+		layout = HBoxContainer.new()
 	layout.add_theme_constant_override("separation", 7 if _compact else 13)
 	card.add_child(layout)
 	var info_host: Container = layout
@@ -434,7 +438,11 @@ func _add_slider_card(icon_id: StringName, title_text: String, description_text:
 	if _compact:
 		card.custom_minimum_size.y = 102
 	_content.add_child(card)
-	var layout: BoxContainer = VBoxContainer.new() if _compact else HBoxContainer.new()
+	var layout: BoxContainer
+	if _compact:
+		layout = VBoxContainer.new()
+	else:
+		layout = HBoxContainer.new()
 	layout.add_theme_constant_override("separation", 5 if _compact else 13)
 	card.add_child(layout)
 	var info_host: Container = layout

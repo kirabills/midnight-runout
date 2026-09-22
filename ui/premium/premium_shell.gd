@@ -183,12 +183,14 @@ static func bottom_navigation(host: Control, active: StringName) -> GridContaine
 	]
 	for destination: Dictionary in destinations:
 		var nav_button := button(String(destination.label), destination.action, StringName(destination.id) == active)
+		if StringName(destination.id) == &"home" and active != &"home":
+			nav_button.name = "FixedBackButton"
 		nav_button.custom_minimum_size.y = 66
 		nav_button.add_theme_font_size_override("font_size", MOBILE_UI.font_size(11, SaveService.data.settings))
 		result.add_child(nav_button)
 	return result
 
-static func tabs(host: Control, entries: Array[Dictionary], active: StringName) -> GridContainer:
+static func tabs(_host: Control, entries: Array[Dictionary], active: StringName) -> GridContainer:
 	var result := GridContainer.new()
 	result.columns = entries.size()
 	result.custom_minimum_size.y = 50
