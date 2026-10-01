@@ -64,6 +64,8 @@ func analyze(balls: Array, legal_numbers: Array[int], pockets: Array[Vector2], r
 		"is_break": bool(context.get("is_break", false)),
 		"point_scores": Array(context.get("point_scores", [0, 0])).duplicate(),
 		"target_score": int(context.get("target_score", 61)),
+		"lucky_target": int(context.get("lucky_target", -1)),
+		"avoid_wrong_pockets": bool(context.get("avoid_wrong_pockets", false)),
 	}
 
 func find_ball(table: Dictionary, number: int) -> Dictionary:

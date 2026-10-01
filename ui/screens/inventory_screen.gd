@@ -12,7 +12,6 @@ func build(owner_app: Control, back_action: Callable, category: String = "all") 
 	active_category = category
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
-	add_theme_constant_override("separation", 10)
 	_load_reward_sources()
 	_build_fixed_header(back_action)
 	_build_scrolling_collection()
@@ -23,35 +22,16 @@ func _load_reward_sources() -> void:
 	roulette_inventory = Dictionary(roulette_save.state.get("inventory", {})).duplicate(true)
 
 func _build_fixed_header(back_action: Callable) -> void:
-	var top := HBoxContainer.new()
-	top.name = "InventoryFixedHeader"
-	top.custom_minimum_size.y = 58
-	top.add_theme_constant_override("separation", 10)
-	add_child(top)
 	var back_button: Button = app._button("‹  VOLTAR", back_action, false, 135)
 	back_button.name = "InventoryBackButton"
 	back_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	top.add_child(back_button)
-	var titles := VBoxContainer.new()
-	titles.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(titles)
-	titles.add_child(app._label("MEU INVENTÁRIO", 29, app.COLOR_TEXT))
-	titles.add_child(app._label("Equipamentos e recompensas da sua conta", 13, app.COLOR_MUTED))
-	top.add_child(app._currency_chip())
+	var back_slot := get_node("Header/BackSlot") as Control
+	back_slot.add_child(back_button)
+	var currency_slot := get_node("Header/CurrencySlot") as Control
+	currency_slot.add_child(app._currency_chip())
 
 func _build_scrolling_collection() -> void:
-	var scroll: ScrollContainer = TOUCH_SCROLL.new()
-	scroll.name = "InventoryScroll"
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.follow_focus = true
-	add_child(scroll)
-	var body := VBoxContainer.new()
-	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation", 12)
-	scroll.add_child(body)
+	var body := get_node("InventoryScroll/Body") as VBoxContainer
 	body.add_child(_summary_panel())
 	body.add_child(_category_tabs())
 	var entries := _owned_entries()
@@ -116,9 +96,8 @@ func _category_tabs() -> GridContainer:
 func _owned_entries() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	if active_category in ["all", "cues"]:
-		for cue_data: Dictionary in GameContent.cues():
-			if Array(SaveService.data.get("unlocked_cues", [])).has(String(cue_data.id)):
-				result.append({"kind":"cue", "data":cue_data})
+		for cue_data: Dictionary in GameContent.owned_cues(Array(SaveService.data.get("unlocked_cues", []))):
+			result.append({"kind":"cue", "data":cue_data})
 	for item_data: Dictionary in CosmeticData.ITEMS:
 		var item_id := String(item_data.id)
 		if item_id == "cue_equipment" or not CosmeticManager.is_owned(item_id):

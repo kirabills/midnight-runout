@@ -8,6 +8,7 @@ var state: Dictionary = {}
 var persistence_enabled := true
 
 func _ready() -> void:
+	_connect_profile_reload()
 	var saved: Variant = SaveService.data.get("cosmetics", {})
 	var original: Dictionary = Dictionary(saved).duplicate(true) if saved is Dictionary else {}
 	state = normalize(saved if saved is Dictionary else {})
@@ -15,6 +16,21 @@ func _ready() -> void:
 	refresh_unlocks(false)
 	if persistence_enabled and original != state:
 		SaveService.save_now()
+
+func _connect_profile_reload() -> void:
+	if not is_inside_tree():
+		return
+	var profile_manager := get_node_or_null("/root/PlayerProfileManager")
+	var callback := Callable(self, "_reload_from_profile")
+	if profile_manager != null and not profile_manager.is_connected(&"runtime_profile_applied", callback):
+		profile_manager.connect(&"runtime_profile_applied", callback)
+
+func _reload_from_profile(_game_state: Dictionary) -> void:
+	var saved: Variant = SaveService.data.get("cosmetics", {})
+	state = normalize(saved if saved is Dictionary else {})
+	SaveService.data["cosmetics"] = state
+	refresh_unlocks(false)
+	cosmetics_changed.emit()
 
 func normalize(value: Dictionary) -> Dictionary:
 	var result := CosmeticData.defaults()
@@ -83,8 +99,14 @@ func purchase(item_id: String) -> Dictionary:
 		return {"ok":false, "reason":"Disponível somente por conquista"}
 	if int(SaveService.data.get("coins", 0)) < price:
 		return {"ok":false, "reason":"Moedas insuficientes"}
-	SaveService.data.coins = int(SaveService.data.coins) - price
+	if persistence_enabled:
+		if not SaveService.spend_coins(price, false):
+			return {"ok":false, "reason":"Não foi possível registrar o gasto"}
+	else:
+		SaveService.data.coins = int(SaveService.data.coins) - price
 	state.owned.append(item_id)
+	if persistence_enabled:
+		SaveService.record_inventory_change(item_id, 1, true, "SHOP", false)
 	_update_completed_sets(state)
 	_persist_changed()
 	return {"ok":true, "price":price, "item":item_data}
@@ -125,11 +147,28 @@ func effect_quality(graphics_quality: StringName = &"auto") -> StringName:
 	if not bool(state.get("effects_enabled", true)):
 		return &"off"
 	var selected := StringName(state.get("quality", "auto"))
-	if selected != &"auto":
-		return selected
-	if OS.has_feature("android"):
-		return &"low"
-	return &"medium" if graphics_quality == &"auto" else graphics_quality
+	return resolve_effect_quality(selected, graphics_quality, OS.has_feature("android"))
+
+static func resolve_effect_quality(selected: StringName, graphics_quality: StringName, android_device: bool) -> StringName:
+	var safe_selected := selected if selected in [&"auto", &"low", &"medium", &"high", &"ultra"] else &"auto"
+	var safe_graphics := graphics_quality if graphics_quality in [&"auto", &"low", &"medium", &"high"] else &"auto"
+	if not android_device:
+		return (&"medium" if safe_graphics == &"auto" else safe_graphics) if safe_selected == &"auto" else safe_selected
+	var android_cap: StringName = &"low"
+	if safe_graphics == &"medium":
+		android_cap = &"medium"
+	elif safe_graphics == &"high":
+		android_cap = &"high"
+	var resolved := android_cap if safe_selected == &"auto" else safe_selected
+	return android_cap if _effect_quality_rank(resolved) > _effect_quality_rank(android_cap) else resolved
+
+static func _effect_quality_rank(value: StringName) -> int:
+	match value:
+		&"low": return 1
+		&"medium": return 2
+		&"high": return 3
+		&"ultra": return 4
+		_: return 0
 
 func match_loadout() -> Dictionary:
 	var loadout := {"ids":Dictionary(state.get("equipped", {})).duplicate(true)}

@@ -170,6 +170,30 @@ const POWERUPS: Array[Dictionary] = [
 
 const CUE_COLORS: Array[String] = ["#b67b3d","#174f99","#682e55","#37207f","#111522","#9d382b","#d7cfb7","#186bb0","#9d6636","#6c3b8f","#b58a32","#87512e"]
 const CUE_ACCENTS: Array[String] = ["#54e4ef","#78e8ff","#e0ad52","#cf79ff","#36e3db","#ff9d58","#ffffff","#5cc8ff","#e6b96e","#ff71dc"]
+const SPECIAL_CUES: Array[Dictionary] = [
+	{
+		"id":"personal_rose_wings",
+		"name":"ASAS DE ROSA",
+		"sprite_index":64,
+		"texture_path":"res://assets/cues/personal_rose_wings.png",
+		# A largura visível das asas equivale a cerca de 19% do comprimento.
+		# O puxador usa este dado para encaixar a arte sem distorção.
+		"power_preview_width_ratio":0.19,
+		# O conteúdo visível fica 0,58% abaixo do centro geométrico do PNG.
+		# A compensação mantém a haste sobre o eixo da mira e do puxador.
+		"visual_cross_center_ratio":0.0058,
+		"rarity":"EXCLUSIVO",
+		"price":0,
+		"power":1.20,
+		"aim":1.25,
+		"spin":1.25,
+		"control":1.24,
+		"color":"#f49ab4",
+		"accent":"#59cfff",
+		"motif":"fitas de cetim, filigranas douradas, gemas azuis e asas rosadas",
+		"description":"Asas de Rosa apresenta fitas de cetim, filigranas douradas, gemas azuis e asas rosadas. Construção exclusiva com força, precisão, efeito e controle de nível máximo.",
+	}
+]
 
 static var _cue_cache: Array[Dictionary] = []
 static var _npc_cache: Array[Dictionary] = []
@@ -195,6 +219,10 @@ static func cues() -> Array[Dictionary]:
 			"motif":all_motifs[index],
 			"description":"%s apresenta %s. Construção %s com resposta %s." % [all_names[index], all_motifs[index], ["equilibrada","refinada","profissional","de elite","lendária"][tier], ["suave","estável","rápida"][index % 3]]
 		})
+	for special_cue: Dictionary in SPECIAL_CUES:
+		var shop_cue := special_cue.duplicate(true)
+		shop_cue.price = EconomyBalance.cue_price(_cue_cache.size())
+		_cue_cache.append(shop_cue)
 	return _cue_cache
 
 static func npcs() -> Array[Dictionary]:
@@ -258,6 +286,13 @@ static func cue(id: String) -> Dictionary:
 		if item.id == id:
 			return item
 	return cues()[0]
+
+static func owned_cues(unlocked_ids: Array) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for item in cues():
+		if unlocked_ids.has(String(item.id)):
+			result.append(item)
+	return result
 
 static func npc(id: String) -> Dictionary:
 	for item in npcs():

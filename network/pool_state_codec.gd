@@ -7,9 +7,13 @@ extends RefCounted
 
 const MAGIC_A := 0x4D # M
 const MAGIC_B := 0x52 # R
-const VERSION := 3
+const VERSION := 4
 const MAX_PACKET_BYTES := 1170
+## Deixa 270 bytes de folga para o envelope e futuras extensões do transporte.
+## Um estado completo com 16 bolas e status máximo precisa permanecer abaixo.
+const MAX_STATE_PACKET_BYTES := 900
 const MAX_STATUS_BYTES := 160
+const MAX_PROFILE_NAME_BYTES := 32
 const ROOM_CODE_LENGTH := 6
 const ROOM_ALPHABET := "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -22,6 +26,14 @@ enum PacketType {
 	STATE_ACK = 6,
 	PING = 7,
 	PONG = 8,
+	PROFILE = 9,
+	QUICK_CHAT = 10,
+	REMATCH = 11,
+}
+
+enum RematchAction {
+	REQUEST = 1,
+	START = 2,
 }
 
 enum CuePhase {
@@ -52,6 +64,7 @@ static func encode_state(state: Dictionary, sequence: int) -> PackedByteArray:
 	if bool(state.get("turn_clock_active", false)):
 		flags |= 64
 	buffer.put_u8(flags)
+	buffer.put_u8(_mode_to_wire(StringName(state.get("game_mode", &"eight_ball"))))
 	buffer.put_u8(clampi(int(state.get("current_player", 0)), 0, 1))
 	var groups: Array = state.get("groups", [0, 0])
 	buffer.put_u8(clampi(int(groups[0]) if groups.size() > 0 else 0, 0, 255))
@@ -67,6 +80,19 @@ static func encode_state(state: Dictionary, sequence: int) -> PackedByteArray:
 	buffer.put_u8(clampi(int(state.get("turn_clock_limit", 0)), 0, 255))
 	buffer.put_u8(clampi(int(state.get("turn_clock_player", 0)), 0, 1))
 	buffer.put_u16(clampi(int(state.get("pocketed_count", 0)), 0, 65535))
+	var point_scores: Array = state.get("point_scores", [0, 0])
+	var point_runs: Array = state.get("point_largest_runs", [0, 0])
+	var point_pocketed: Array = state.get("point_pocketed_counts", [0, 0])
+	var point_shots: Array = state.get("point_shot_counts", [0, 0])
+	buffer.put_u16(clampi(_array_int(point_scores, 0), 0, 65535))
+	buffer.put_u16(clampi(_array_int(point_scores, 1), 0, 65535))
+	buffer.put_u16(clampi(int(state.get("point_target", 61)), 1, 65535))
+	buffer.put_u16(clampi(_array_int(point_runs, 0), 0, 65535))
+	buffer.put_u16(clampi(_array_int(point_runs, 1), 0, 65535))
+	buffer.put_u8(clampi(_array_int(point_pocketed, 0), 0, 255))
+	buffer.put_u8(clampi(_array_int(point_pocketed, 1), 0, 255))
+	buffer.put_u16(clampi(_array_int(point_shots, 0), 0, 65535))
+	buffer.put_u16(clampi(_array_int(point_shots, 1), 0, 65535))
 	_put_short_string(buffer, String(state.get("status", "")), MAX_STATUS_BYTES)
 
 	var balls: Array = state.get("balls", [])
@@ -135,6 +161,25 @@ static func encode_latency_probe(packet_type: int, probe_id: int) -> PackedByteA
 	buffer.put_u32(probe_id & 0xFFFFFFFF)
 	return _finish_packet(buffer)
 
+static func encode_profile(player_name: String, avatar: int, level: int) -> PackedByteArray:
+	var buffer := _new_buffer(PacketType.PROFILE)
+	buffer.put_u8(clampi(avatar, 0, 255))
+	buffer.put_u16(clampi(level, 1, 65535))
+	_put_short_string(buffer, player_name.strip_edges(), MAX_PROFILE_NAME_BYTES)
+	return _finish_packet(buffer)
+
+static func encode_quick_chat(sequence: int, message_id: int) -> PackedByteArray:
+	var buffer := _new_buffer(PacketType.QUICK_CHAT)
+	buffer.put_u32(sequence & 0xFFFFFFFF)
+	buffer.put_u8(clampi(message_id, 0, 255))
+	return _finish_packet(buffer)
+
+static func encode_rematch(sequence: int, action: int) -> PackedByteArray:
+	var buffer := _new_buffer(PacketType.REMATCH)
+	buffer.put_u32(sequence & 0xFFFFFFFF)
+	buffer.put_u8(clampi(action, RematchAction.REQUEST, RematchAction.START))
+	return _finish_packet(buffer)
+
 static func decode(packet: PackedByteArray) -> Dictionary:
 	if packet.size() < 8 or packet.size() > MAX_PACKET_BYTES:
 		return {}
@@ -178,6 +223,16 @@ static func decode(packet: PackedByteArray) -> Dictionary:
 			decoded["state_hash"] = buffer.get_u32()
 		PacketType.PING, PacketType.PONG:
 			decoded["probe_id"] = buffer.get_u32()
+		PacketType.PROFILE:
+			decoded["avatar"] = buffer.get_u8()
+			decoded["level"] = buffer.get_u16()
+			decoded["player_name"] = _get_short_string(buffer, MAX_PROFILE_NAME_BYTES)
+		PacketType.QUICK_CHAT:
+			decoded["sequence"] = buffer.get_u32()
+			decoded["message_id"] = buffer.get_u8()
+		PacketType.REMATCH:
+			decoded["sequence"] = buffer.get_u32()
+			decoded["action"] = buffer.get_u8()
 		_:
 			return {}
 	return decoded
@@ -202,6 +257,7 @@ static func _decode_state(buffer: StreamPeerBuffer) -> Dictionary:
 	var sequence := buffer.get_u32()
 	var timestamp := buffer.get_u32()
 	var flags := buffer.get_u8()
+	var game_mode := _mode_from_wire(buffer.get_u8())
 	var current_player := buffer.get_u8()
 	var groups := [buffer.get_u8(), buffer.get_u8()]
 	var winner_encoded := buffer.get_u8()
@@ -214,6 +270,11 @@ static func _decode_state(buffer: StreamPeerBuffer) -> Dictionary:
 	var turn_clock_limit := buffer.get_u8()
 	var turn_clock_player := buffer.get_u8()
 	var pocketed_count := buffer.get_u16()
+	var point_scores: Array[int] = [buffer.get_u16(), buffer.get_u16()]
+	var point_target := buffer.get_u16()
+	var point_largest_runs: Array[int] = [buffer.get_u16(), buffer.get_u16()]
+	var point_pocketed_counts: Array[int] = [buffer.get_u8(), buffer.get_u8()]
+	var point_shot_counts: Array[int] = [buffer.get_u16(), buffer.get_u16()]
 	var status := _get_short_string(buffer, MAX_STATUS_BYTES)
 	var ball_count := mini(buffer.get_u8(), 16)
 	var balls: Array[Dictionary] = []
@@ -240,6 +301,7 @@ static func _decode_state(buffer: StreamPeerBuffer) -> Dictionary:
 		"sequence": sequence,
 		"timestamp": timestamp,
 		"state": {
+			"game_mode": game_mode,
 			"balls": balls,
 			"current_player": current_player,
 			"groups": groups,
@@ -261,8 +323,22 @@ static func _decode_state(buffer: StreamPeerBuffer) -> Dictionary:
 			"turn_clock_player": turn_clock_player,
 			"status": status,
 			"pocketed_count": pocketed_count,
+			"point_scores": point_scores,
+			"point_target": point_target,
+			"point_largest_runs": point_largest_runs,
+			"point_pocketed_counts": point_pocketed_counts,
+			"point_shot_counts": point_shot_counts,
 		},
 	}
+
+static func _mode_to_wire(mode: StringName) -> int:
+	return 1 if mode == &"mode_61" else 0
+
+static func _mode_from_wire(value: int) -> StringName:
+	return &"mode_61" if value == 1 else &"eight_ball"
+
+static func _array_int(values: Array, index: int) -> int:
+	return int(values[index]) if index >= 0 and index < values.size() else 0
 
 static func _new_buffer(packet_type: int) -> StreamPeerBuffer:
 	var buffer := StreamPeerBuffer.new()

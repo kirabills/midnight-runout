@@ -24,6 +24,7 @@ func _run() -> void:
 			await process_frame
 			check(view.category == category, "Tab navigation failed")
 			check(view.size.x <= dimensions.x, "Content overflows viewport")
+			check(view.find_child("RecommendedMissionCard", true, false) != null, "Recommended mission card is missing")
 			for key: String in view.tab_buttons:
 				check(view.tab_buttons[key].size.y >= 48.0, "Touch target is too small")
 		await create_timer(0.4).timeout
@@ -50,11 +51,38 @@ func _run() -> void:
 		check(scroll.scroll_vertical > 0, "Touch scrolling failed")
 		app.show_main_menu()
 		await process_frame
+	await _test_result_progress(app)
 	print("MISSION_UI: %d failures; max tab construction %.2f ms; memory %.1f MiB (desktop)" % [failures.size(), float(max_build_us) / 1000.0, float(Performance.get_monitor(Performance.MEMORY_STATIC)) / 1048576.0])
 	app.free()
 	await process_frame
 	await create_timer(0.1).timeout
 	quit(0 if failures.is_empty() else 1)
+
+func _test_result_progress(app: Control) -> void:
+	var result_panel: VBoxContainer = load("res://ui/premium/match_result_panel.tscn").instantiate()
+	root.add_child(result_panel)
+	result_panel.build(app, {
+		"won":true,
+		"opponent":"Teste",
+		"mode":"PARTIDA RÁPIDA",
+		"coins":20,
+		"xp":10,
+		"pocketed":4,
+		"mission_progress":[{
+			"id":"daily_test",
+			"category":"daily",
+			"title":"Missão de teste",
+			"before":0,
+			"after":1,
+			"target":1,
+			"completed":true,
+			"reward":"18 moedas",
+		}],
+	}, Callable(), Callable())
+	await process_frame
+	check(result_panel.find_child("MissionProgressSummary", true, false) != null, "Match result must show mission progress")
+	result_panel.queue_free()
+	await process_frame
 
 func check(value: bool, message: String) -> void:
 	if not value:

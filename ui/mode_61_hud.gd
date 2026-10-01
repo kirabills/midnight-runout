@@ -69,6 +69,13 @@ func set_status(message: String) -> void:
 	if not message.is_empty():
 		_feedback_label.text = message
 
+func set_rival_name(rival_name: String) -> void:
+	_rival_name = rival_name.strip_edges()
+	if _rival_name.is_empty():
+		_rival_name = "ADVERSÁRIO"
+	if _rival_name_label != null:
+		_rival_name_label.text = _rival_name
+
 func score_texts_for_test() -> PackedStringArray:
 	return PackedStringArray([_player_score_label.text, _rival_score_label.text])
 

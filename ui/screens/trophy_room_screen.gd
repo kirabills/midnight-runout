@@ -11,13 +11,12 @@ func build(owner_app: Control) -> void:
 	app = owner_app
 	name = "TrophyRoomContent"
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	add_theme_constant_override("separation", 14)
 	var context := collection_context()
 	var entries := TROPHY_CATALOG.evaluated(context)
-	var collection_summary := TROPHY_CATALOG.summary(context)
-	add_child(_room_intro(collection_summary))
-	add_child(_collection_section("PAREDE DE MEDALHAS", "Marcos permanentes da sua jornada no circuito.", entries, &"medal"))
-	add_child(_collection_section("VITRINE DE TROFÉUS", "Títulos máximos da Liga, torneios e progressão.", entries, &"trophy"))
+	var summary_data := TROPHY_CATALOG.summary(context)
+	(get_node("SummarySlot") as Control).add_child(_room_intro(summary_data))
+	(get_node("MedalsSlot") as Control).add_child(_collection_section("PAREDE DE MEDALHAS", "Marcos permanentes da sua jornada no circuito.", entries, &"medal"))
+	(get_node("TrophiesSlot") as Control).add_child(_collection_section("VITRINE DE TROFÉUS", "Títulos máximos da Liga, torneios e progressão.", entries, &"trophy"))
 	MOBILE_UI_POLICY.enforce_touch_targets(self)
 
 static func collection_context() -> Dictionary:
@@ -47,7 +46,7 @@ static func collection_context() -> Dictionary:
 static func collection_summary() -> Dictionary:
 	return TROPHY_CATALOG.summary(collection_context())
 
-func _room_intro(collection_summary: Dictionary) -> PanelContainer:
+func _room_intro(summary_data: Dictionary) -> PanelContainer:
 	var panel: PanelContainer = app._panel()
 	panel.name = "TrophyRoomSummary"
 	var row := HBoxContainer.new()
@@ -62,7 +61,7 @@ func _room_intro(collection_summary: Dictionary) -> PanelContainer:
 	title_box.add_child(description)
 	var counter := VBoxContainer.new()
 	row.add_child(counter)
-	counter.add_child(app._label("%d / %d" % [int(collection_summary.unlocked), int(collection_summary.total)], 30, app.COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	counter.add_child(app._label("%d / %d" % [int(summary_data.unlocked), int(summary_data.total)], 30, app.COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
 	counter.add_child(app._label("OBJETOS EXPOSTOS", 10, app.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 	return panel
 

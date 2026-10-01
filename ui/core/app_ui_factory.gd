@@ -1,5 +1,6 @@
 class_name AppUIFactory
 extends RefCounted
+const UI_TRANSLATIONS := preload("res://ui/core/ui_translations.gd")
 
 static func panel(panel_color: Color, high_contrast: bool = false) -> PanelContainer:
 	var result := PanelContainer.new()
@@ -20,7 +21,7 @@ static func panel(panel_color: Color, high_contrast: bool = false) -> PanelConta
 
 static func label(text_value: String, font_size: int, color: Color, alignment: HorizontalAlignment) -> Label:
 	var result := Label.new()
-	result.text = text_value
+	UI_TRANSLATIONS.bind_text(result, text_value)
 	result.add_theme_font_size_override("font_size", font_size)
 	result.add_theme_color_override("font_color", color)
 	result.horizontal_alignment = alignment
@@ -28,7 +29,7 @@ static func label(text_value: String, font_size: int, color: Color, alignment: H
 
 static func button(text_value: String, action: Callable, primary: bool, minimum_width: float, text_color: Color, cyan: Color, gold: Color) -> Button:
 	var result := Button.new()
-	result.text = text_value
+	UI_TRANSLATIONS.bind_text(result, text_value)
 	result.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	result.custom_minimum_size = Vector2(minimum_width, 54)
 	result.size_flags_horizontal = Control.SIZE_EXPAND_FILL

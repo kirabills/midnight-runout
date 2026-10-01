@@ -48,6 +48,11 @@ func active_entries() -> Array[Dictionary]:
 			result.append(entry)
 	return result
 
+func entries() -> Array[Dictionary]:
+	# Retorna a capacidade fixa para o renderer filtrar sem criar um Array novo
+	# em cada frame animado.
+	return _entries
+
 func clear() -> void:
 	for entry in _entries:
 		entry.active = false

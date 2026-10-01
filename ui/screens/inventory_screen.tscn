@@ -1,0 +1,52 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://ui/screens/inventory_screen.gd" id="1_script"]
+[ext_resource type="Script" path="res://ui/touch_scroll_container.gd" id="2_touch_scroll"]
+
+[node name="InventoryScreen" type="VBoxContainer"]
+layout_mode = 2
+theme_override_constants/separation = 10
+script = ExtResource("1_script")
+
+[node name="Header" type="HBoxContainer" parent="."]
+custom_minimum_size = Vector2(0, 58)
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="BackSlot" type="CenterContainer" parent="Header"]
+custom_minimum_size = Vector2(135, 0)
+layout_mode = 2
+
+[node name="Titles" type="VBoxContainer" parent="Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Title" type="Label" parent="Header/Titles"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.952941, 0.964706, 0.956863, 1)
+theme_override_font_sizes/font_size = 29
+text = "MEU INVENTÁRIO"
+
+[node name="Subtitle" type="Label" parent="Header/Titles"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.666667, 0.717647, 0.705882, 1)
+theme_override_font_sizes/font_size = 13
+text = "Equipamentos e recompensas da sua conta"
+
+[node name="CurrencySlot" type="CenterContainer" parent="Header"]
+custom_minimum_size = Vector2(140, 0)
+layout_mode = 2
+
+[node name="InventoryScroll" type="ScrollContainer" parent="."]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 2
+follow_focus = true
+script = ExtResource("2_touch_scroll")
+
+[node name="Body" type="VBoxContainer" parent="InventoryScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 12

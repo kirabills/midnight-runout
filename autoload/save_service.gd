@@ -4,13 +4,14 @@ const STORY_STATE := preload("res://data/story_state.gd")
 const COSMETIC_DATA := preload("res://data/cosmetic_data.gd")
 const PROGRESSION_CONFIG := preload("res://data/player_progression_config.gd")
 const CHALLENGE_SAVE_DATA := preload("res://challenge/challenge_save_data.gd")
+const RECENT_MATCH_HISTORY := preload("res://systems/player_profile/recent_match_history.gd")
 
 const SAVE_PATH := "user://midnight_runout_save.json"
 const TEMP_PATH := "user://midnight_runout_save.tmp"
 const BACKUP_PATH := "user://midnight_runout_save.backup.json"
 const LEGACY_SAVE_PATH := "user://neon_break_save.json"
 const LEGACY_BACKUP_PATH := "user://neon_break_save.backup.json"
-const CURRENT_VERSION := 15
+const CURRENT_VERSION := 17
 const STORY_SLOT_COUNT := 3
 const PLAYER_NAME_MAX_LENGTH := 18
 const PLAYER_AVATAR_COUNT := 60
@@ -33,7 +34,7 @@ func _configure_storage_scope() -> void:
 	var launch_args: Array = OS.get_cmdline_args() + OS.get_cmdline_user_args()
 	var test_script := false
 	for argument_value: Variant in launch_args:
-		if String(argument_value).replace("\\", "/").begins_with("res://tests/"):
+		if String(argument_value).replace("\\", "/").trim_prefix("res://").trim_prefix("./").begins_with("tests/"):
 			test_script = true
 			break
 	if test_script:
@@ -71,11 +72,13 @@ func defaults() -> Dictionary:
 		"xp": 0,
 		"progression": PROGRESSION_CONFIG.default_state(),
 		"missions": {},
+		"events": {"schema_version":1, "progress":{}},
 		"player_profile": {"name":"Jogador", "avatar":0},
 		"wins": 0,
 		"losses": 0,
 		"challenge_wins": 0,
 		"balls_pocketed": 0,
+		"recent_matches": [],
 		"tutorial_complete": false,
 		"mode_61_tutorial_complete": false,
 		"unlocked_cues": ["aurora"],
@@ -117,7 +120,8 @@ func defaults() -> Dictionary:
 			"notifications_enabled": true,
 			"cloud_settings_enabled": false,
 			"text_scale": 1.0,
-			"high_contrast": false
+			"high_contrast": false,
+			"rack_preparation_animation": true
 		}
 	}
 
@@ -164,6 +168,7 @@ func _migrate(candidate: Dictionary) -> Dictionary:
 	if not candidate.has("coins"):
 		merged.coins = int(candidate.get("credits", EconomyBalance.STARTING_COINS))
 	merged.progression = PROGRESSION_CONFIG.normalize(candidate.get("progression", {}), int(candidate.get("xp", 0)))
+	merged.recent_matches = RECENT_MATCH_HISTORY.normalize(candidate.get("recent_matches", []))
 	merged.xp = int(Dictionary(merged.progression).get("total_xp", 0))
 	merged.challenge_mode = CHALLENGE_SAVE_DATA.normalize(candidate.get("challenge_mode", {}))
 	var legacy_profile_name := "Jogador"
@@ -233,35 +238,87 @@ func save_now() -> bool:
 	if FileAccess.file_exists(_save_path):
 		DirAccess.copy_absolute(_save_path, _backup_path)
 	var result := DirAccess.rename_absolute(_temp_path, _save_path)
-	return result == OK
+	if result != OK:
+		return false
+	var profile_manager := get_node_or_null("/root/PlayerProfileManager")
+	if profile_manager != null and profile_manager.has_method("capture_game_state"):
+		profile_manager.call("capture_game_state", data)
+	return true
 
-func record_match(player_won: bool, pocketed: int, reward: int = 75, persist: bool = true) -> void:
+func record_match(player_won: bool, pocketed: int, reward: int = 75, persist: bool = true, history_details: Dictionary = {}) -> int:
 	data.balls_pocketed = int(data.balls_pocketed) + pocketed
+	var earned := EconomyBalance.earned_coins(player_won, pocketed, reward if player_won else 0)
+	earned = _apply_event_coin_multiplier(earned)
 	if player_won:
 		data.wins = int(data.wins) + 1
-		data.coins = int(data.coins) + EconomyBalance.earned_coins(true, pocketed, reward)
 	else:
 		data.losses = int(data.losses) + 1
-		data.coins = int(data.coins) + EconomyBalance.earned_coins(false, pocketed, 0)
+	data.coins = int(data.coins) + earned
+	_record_profile_transaction("MATCH_REWARD", "", earned, "MATCH", {
+		"won":player_won, "matches":1, "balls_pocketed":pocketed,
+	})
+	record_recent_match(player_won, pocketed, history_details.merged({"coins":earned}, true), false)
 	if persist:
 		save_now()
+	return earned
 
-func record_challenge(success: bool, pocketed: int, reward: int, persist: bool = true) -> void:
+func record_challenge(success: bool, pocketed: int, reward: int, persist: bool = true, history_details: Dictionary = {}) -> int:
 	data.balls_pocketed = int(data.balls_pocketed) + pocketed
+	var earned := EconomyBalance.earned_coins(success, pocketed, reward if success else 0)
+	earned = _apply_event_coin_multiplier(earned)
 	if success:
 		data.challenge_wins = int(data.challenge_wins) + 1
-		data.coins = int(data.coins) + EconomyBalance.earned_coins(true, pocketed, reward)
-	else:
-		data.coins = int(data.coins) + EconomyBalance.earned_coins(false, pocketed, 0)
+	data.coins = int(data.coins) + earned
+	_record_profile_transaction("MATCH_REWARD", "", earned, "CHALLENGE", {
+		"won":success, "matches":1, "balls_pocketed":pocketed,
+	})
+	record_recent_match(success, pocketed, history_details.merged({"coins":earned}, true), false)
 	if persist:
 		save_now()
+	return earned
 
-func spend_coins(amount: int) -> bool:
+func recent_matches() -> Array[Dictionary]:
+	data.recent_matches = RECENT_MATCH_HISTORY.normalize(data.get("recent_matches", []))
+	return Array(data.recent_matches).duplicate(true)
+
+func record_recent_match(player_won: bool, pocketed: int, details: Dictionary = {}, persist: bool = true) -> bool:
+	var event_id := String(details.get("event_id", "")).strip_edges()
+	if event_id.is_empty():
+		event_id = "match:%d:%d" % [Time.get_unix_time_from_system(), Time.get_ticks_usec()]
+	var entry := {
+		"event_id": event_id,
+		"timestamp": int(details.get("timestamp", Time.get_unix_time_from_system())),
+		"result": "DRAW" if bool(details.get("draw", false)) else ("WIN" if player_won else "LOSS"),
+		"mode_id": String(details.get("mode_id", "match")),
+		"mode_label": String(details.get("mode_label", "Partida")),
+		"opponent": String(details.get("opponent", "")),
+		"player_score": int(details.get("player_score", -1)),
+		"opponent_score": int(details.get("opponent_score", -1)),
+		"pocketed": maxi(0, pocketed),
+		"coins": maxi(0, int(details.get("coins", 0))),
+		"online": bool(details.get("online", false)),
+	}
+	data.recent_matches = RECENT_MATCH_HISTORY.append(data.get("recent_matches", []), entry)
+	return save_now() if persist else true
+
+func _apply_event_coin_multiplier(amount: int) -> int:
+	var event_manager := get_node_or_null("/root/EventManager")
+	if event_manager == null or not event_manager.has_method("apply_numeric_modifier"):
+		return amount
+	return maxi(0, roundi(float(event_manager.call("apply_numeric_modifier", "coin_multiplier", float(amount)))))
+
+func spend_coins(amount: int, persist: bool = true) -> bool:
 	if amount < 0 or int(data.coins) < amount:
 		return false
 	data.coins = int(data.coins) - amount
-	save_now()
-	return true
+	_record_profile_transaction("REMOVE_COINS", "", amount, "GAME")
+	return save_now() if persist else true
+
+func record_inventory_change(item_id: String, amount: int, added: bool, source: String = "GAME", persist: bool = true) -> bool:
+	if item_id.is_empty() or amount <= 0:
+		return false
+	_record_profile_transaction("ADD_ITEM" if added else "REMOVE_ITEM", item_id, amount, source)
+	return save_now() if persist else true
 
 func grant_coins(amount: int, source: String = "game", transaction_id: String = "") -> bool:
 	if amount <= 0:
@@ -269,6 +326,7 @@ func grant_coins(amount: int, source: String = "game", transaction_id: String = 
 	if not transaction_id.is_empty() and data.processed_transactions.has(transaction_id):
 		return false
 	data.coins = int(data.coins) + amount
+	_record_profile_transaction("ADD_COINS", "", amount, source.to_upper(), {}, transaction_id)
 	if not transaction_id.is_empty():
 		data.processed_transactions.append(transaction_id)
 		# Keep the local idempotency list bounded. Production receipts still belong on a server.
@@ -289,6 +347,8 @@ func grant_google_play_coins(amount: int, purchase_token: String) -> bool:
 		return false
 	data.coins = int(data.coins) + amount
 	data.processed_purchase_tokens.append(purchase_token)
+	var receipt_digest := purchase_token.sha256_text()
+	_record_profile_transaction("ADD_COINS", "", amount, "GOOGLE_PLAY", {"receipt_digest":receipt_digest}, "google-play:%s" % receipt_digest)
 	return save_now()
 
 func billing_profile_id() -> String:
@@ -306,6 +366,7 @@ func buy_cue(cue_id: String, price: int) -> bool:
 	if not spend_coins(price):
 		return false
 	data.unlocked_cues.append(cue_id)
+	_record_profile_transaction("ADD_ITEM", cue_id, 1, "SHOP")
 	save_now()
 	return true
 
@@ -320,6 +381,7 @@ func buy_powerup(powerup_id: String, price: int) -> bool:
 	if not data.powerups.has(powerup_id) or not spend_coins(price):
 		return false
 	data.powerups[powerup_id] = int(data.powerups[powerup_id]) + 1
+	_record_profile_transaction("ADD_ITEM", powerup_id, 1, "SHOP")
 	return save_now()
 
 func powerup_count(powerup_id: String) -> int:
@@ -329,7 +391,13 @@ func consume_powerup(powerup_id: String) -> bool:
 	if powerup_count(powerup_id) <= 0:
 		return false
 	data.powerups[powerup_id] = powerup_count(powerup_id) - 1
+	_record_profile_transaction("REMOVE_ITEM", powerup_id, 1, "MATCH")
 	return save_now()
+
+func _record_profile_transaction(operation: String, item_id: String, amount: int, source: String, payload: Dictionary = {}, transaction_id: String = "") -> void:
+	var profile_manager := get_node_or_null("/root/PlayerProfileManager")
+	if profile_manager != null and profile_manager.has_method("record_transaction"):
+		profile_manager.call("record_transaction", operation, item_id, amount, source, payload, transaction_id)
 
 func update_setting(key: String, value: Variant) -> void:
 	data.settings[key] = value
@@ -472,7 +540,15 @@ func _store_active_story_slot() -> void:
 		return
 	var slots := _normalize_story_slots(data.get("story_slots", []))
 	var index := clampi(int(data.get("active_story_slot", 0)), 0, STORY_SLOT_COUNT - 1)
-	slots[index] = _story_slot_from_data(data, true)
+	var stored_slot: Dictionary = slots[index]
+	var next_slot := _story_slot_from_data(data, true)
+	var stored_payload := stored_slot.duplicate(true)
+	var next_payload := next_slot.duplicate(true)
+	stored_payload.erase("updated_at")
+	next_payload.erase("updated_at")
+	if stored_payload == next_payload:
+		next_slot.updated_at = int(stored_slot.get("updated_at", 0))
+	slots[index] = next_slot
 	data.active_story_slot = index
 	data.story_slots = slots
 

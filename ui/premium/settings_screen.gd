@@ -7,6 +7,7 @@ signal quit_requested
 
 const ICONS := preload("res://ui/core/app_icon_library.gd")
 const MOBILE_UI := preload("res://ui/core/mobile_ui_policy.gd")
+const UI_TRANSLATIONS := preload("res://ui/core/ui_translations.gd")
 const TOUCH_SCROLL := preload("res://ui/touch_scroll_container.gd")
 const TOUCH_HSLIDER := preload("res://ui/touch_h_slider.gd")
 
@@ -57,6 +58,14 @@ func build(host_control: Control, match_was_playing: bool) -> void:
 	_build_shell()
 	_render_navigation()
 	_render_content()
+	PlayerProfileManager.identity_state_changed.connect(_on_identity_changed)
+
+func _on_identity_changed() -> void:
+	if _active_tab == &"general":
+		_render_content()
+
+func _cloud_settings_available() -> bool:
+	return PlayerProfileManager.auth_mode() in ["GOOGLE", "EPIC"] and PlayerProfileManager.can_synchronize_identity() and EOSManager.is_ready()
 
 func _fill_missing_defaults(settings_data: Dictionary) -> void:
 	var defaults_data: Dictionary = Dictionary(SaveService.defaults().settings)
@@ -257,8 +266,9 @@ func _build_general() -> void:
 		{"label":"Ativada", "value":"on"},
 		{"label":"Desativada", "value":"off"},
 	])
-	_add_switch_card(&"bell", "NOTIFICAÇÕES DO JOGO", "Receba avisos de missões, eventos e novidades", &"notifications_enabled")
-	_add_switch_card(&"cloud", "SALVAR CONFIGURAÇÕES NA NUVEM", "Indisponível: requer uma conta conectada", &"cloud_settings_enabled", false)
+	_add_switch_card(&"bell", "NOTIFICAÇÕES DO JOGO", "Avisos dentro do jogo de missões, conquistas e eventos", &"notifications_enabled")
+	var connected := _cloud_settings_available()
+	_add_switch_card(&"cloud", "SALVAR CONFIGURAÇÕES NA NUVEM", "Sincroniza preferências entre aparelhos; o progresso sempre é salvo" if connected else "Conecte uma conta Google ou Epic para sincronizar preferências", &"cloud_settings_enabled", connected)
 
 func _build_controls() -> void:
 	_add_option_card(&"gamepad-2", "ESQUEMA DE CONTROLE", "Simplificado prioriza resposta rápida; avançado amplia o ajuste fino", &"control_scheme", [
@@ -305,6 +315,7 @@ func _build_interface() -> void:
 	])
 	_add_switch_card(&"eye", "ALTO CONTRASTE", "Reforça textos secundários e contornos dos painéis", &"high_contrast")
 	_add_switch_card(&"target", "ELEMENTOS DE MIRA", "Exibe a previsão de contato e trajetória durante a tacada", &"aim_assist")
+	_add_switch_card(&"sparkles", "PREPARAÇÃO DO TRIÂNGULO", "Anima a montagem das bolas antes da primeira tacada", &"rack_preparation_animation")
 
 func _build_about() -> void:
 	_add_information_card(&"badge-info", "MIDNIGHT RUNOUT", "Versão %s\nSinuca original para Android e PC, construída com Godot Engine." % _project_version(), COLOR_GOLD)
@@ -352,7 +363,11 @@ func _add_option_card(icon_id: StringName, title_text: String, description_text:
 	if _compact:
 		card.custom_minimum_size.y = 108
 	_content.add_child(card)
-	var layout: BoxContainer = VBoxContainer.new() if _compact else HBoxContainer.new()
+	var layout: BoxContainer
+	if _compact:
+		layout = VBoxContainer.new()
+	else:
+		layout = HBoxContainer.new()
 	layout.add_theme_constant_override("separation", 7 if _compact else 13)
 	card.add_child(layout)
 	var info_host: Container = layout
@@ -434,7 +449,11 @@ func _add_slider_card(icon_id: StringName, title_text: String, description_text:
 	if _compact:
 		card.custom_minimum_size.y = 102
 	_content.add_child(card)
-	var layout: BoxContainer = VBoxContainer.new() if _compact else HBoxContainer.new()
+	var layout: BoxContainer
+	if _compact:
+		layout = VBoxContainer.new()
+	else:
+		layout = HBoxContainer.new()
 	layout.add_theme_constant_override("separation", 5 if _compact else 13)
 	card.add_child(layout)
 	var info_host: Container = layout
@@ -505,7 +524,7 @@ func _on_switch_toggled(pressed: bool, setting_key: StringName) -> void:
 	_draft[String(setting_key)] = pressed
 	AudioService.play_ui()
 	_preview_audio()
-	if setting_key in [&"music_enabled", &"effects_enabled"]:
+	if setting_key in [&"music_enabled", &"effects_enabled", &"high_contrast"]:
 		_render_content.call_deferred()
 
 func _on_slider_changed(slider_value: float, setting_key: StringName, percentage: Label) -> void:
@@ -522,6 +541,12 @@ func _request_close() -> void:
 	else:
 		_discard_and_close()
 
+func request_close() -> void:
+	if _confirmation_layer != null and is_instance_valid(_confirmation_layer):
+		_close_confirmation()
+	else:
+		_request_close()
+
 func _request_restore() -> void:
 	_show_confirmation("RESTAURAR CONFIGURAÇÕES?", "Todas as preferências voltarão aos valores originais. Você ainda precisará salvar.", "RESTAURAR", _restore_defaults)
 
@@ -534,13 +559,17 @@ func _restore_defaults() -> void:
 func _save_and_close() -> void:
 	for setting_key: Variant in _draft:
 		SaveService.data.settings[setting_key] = _draft[setting_key]
+	if not SaveService.save_now():
+		SaveService.data.settings = _original.duplicate(true)
+		_show_confirmation("NÃO FOI POSSÍVEL SALVAR", "Tente novamente. Suas alterações continuam nesta janela.", "OK", func() -> void: pass)
+		return
 	TranslationServer.set_locale(String(_draft.get("language", "pt_BR")))
 	AudioService.apply_audio_settings(SaveService.data.settings)
-	SaveService.save_now()
 	finished.emit(true)
 
 func _discard_and_close() -> void:
 	AudioService.apply_audio_settings(_original)
+	TranslationServer.set_locale(String(_original.get("language", "pt_BR")))
 	finished.emit(false)
 
 func _request_credits() -> void:
@@ -551,6 +580,7 @@ func _request_credits() -> void:
 
 func _emit_credits() -> void:
 	AudioService.apply_audio_settings(_original)
+	TranslationServer.set_locale(String(_original.get("language", "pt_BR")))
 	credits_requested.emit()
 
 func _request_quit() -> void:
@@ -561,6 +591,7 @@ func _request_quit() -> void:
 
 func _emit_quit() -> void:
 	AudioService.apply_audio_settings(_original)
+	TranslationServer.set_locale(String(_original.get("language", "pt_BR")))
 	quit_requested.emit()
 
 func _show_confirmation(title_text: String, description_text: String, confirm_text: String, confirm_action: Callable) -> void:
@@ -633,7 +664,7 @@ func _graphics_label(graphics_id: String) -> String:
 	return "Automático"
 
 func _project_version() -> String:
-	return String(ProjectSettings.get_setting("eos/product_version", "1.0.0"))
+	return String(ProjectSettings.get_setting("application/config/version", "0.2.1"))
 
 func _values_equal(left_value: Variant, right_value: Variant) -> bool:
 	if left_value is float or right_value is float:
@@ -660,11 +691,11 @@ func _panel_style(accent: Color, strong: bool, radius: int) -> StyleBoxFlat:
 	if strong:
 		style.shadow_color = Color(accent, 0.18)
 		style.shadow_size = 8
-	return style
+	return MOBILE_UI.contrast_style(style, _draft)
 
 func _button(text_value: String, action: Callable, primary: bool = false, minimum_width: float = 0.0, danger: bool = false) -> Button:
 	var result := Button.new()
-	result.text = text_value
+	UI_TRANSLATIONS.bind_text(result, text_value)
 	result.custom_minimum_size = Vector2(minimum_width, 52)
 	result.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	result.add_theme_font_size_override("font_size", _font_size(14))
@@ -743,11 +774,10 @@ func _icon(icon_id: StringName, edge: int, tint: Color) -> TextureRect:
 
 func _label(text_value: String, base_size: int, color: Color, alignment: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
 	var result := Label.new()
-	result.text = text_value
+	UI_TRANSLATIONS.bind_text(result, text_value)
 	result.horizontal_alignment = alignment
 	result.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	result.add_theme_font_size_override("font_size", _font_size(base_size))
-	result.add_theme_color_override("font_color", color)
+	MOBILE_UI.bind_font(result, base_size, _draft, color, COLOR_MUTED)
 	return result
 
 func _font_size(base_size: int) -> int:

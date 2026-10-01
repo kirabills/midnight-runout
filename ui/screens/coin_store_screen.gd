@@ -4,54 +4,42 @@ extends VBoxContainer
 const TOUCH_SCROLL := preload("res://ui/touch_scroll_container.gd")
 const UI_FACTORY := preload("res://ui/core/app_ui_factory.gd")
 const UI_POLICY := preload("res://ui/core/mobile_ui_policy.gd")
+const LIVE_CURRENCY_BINDING := preload("res://ui/core/live_currency_binding.gd")
 const COLOR_PANEL := Color("#17152b")
 const COLOR_CYAN := Color("#36d8e8")
 const COLOR_GOLD := Color("#d7a84a")
 const COLOR_TEXT := Color("#f0f2f8")
 const COLOR_MUTED := Color("#a9a8bf")
 
+var _currency_label: Label
+
 func build(back_action: Callable, columns: int) -> void:
-	add_theme_constant_override("separation", 14)
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var top := HBoxContainer.new()
-	add_child(top)
+	var back_slot := get_node("Header/BackSlot") as Control
 	var back_button := _button("‹  VOLTAR", back_action, false, 140)
 	back_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	top.add_child(back_button)
-	var heading := _label("COFRE DE MOEDAS", 32, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
-	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(heading)
-	top.add_child(_currency_chip())
-	add_child(_label("Pacotes consumíveis vendidos pela Google Play • preço final localizado na sua conta", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-
-	var content_scroll: ScrollContainer = TOUCH_SCROLL.new()
-	content_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	content_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	content_scroll.follow_focus = true
-	add_child(content_scroll)
-	var content_box := VBoxContainer.new()
-	content_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content_box.add_theme_constant_override("separation", 14)
-	content_scroll.add_child(content_box)
-	var content := GridContainer.new()
+	back_slot.add_child(back_button)
+	var currency_slot := get_node("Header/CurrencySlot") as Control
+	if OS.is_debug_build():
+		var cheat := _button("+10k (DEBUG)", func() -> void:
+			SaveService.grant_coins(10000, "debug")
+			MonetizationService.store_updated.emit()
+		, true, 120)
+		currency_slot.add_child(cheat)
+	currency_slot.add_child(_currency_chip())
+	var content := get_node("ContentScroll/ContentBox/ProductGrid") as GridContainer
 	content.columns = columns
-	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("h_separation", 16)
-	content.add_theme_constant_override("v_separation", 16)
-	content_box.add_child(content)
 	for product: Dictionary in MonetizationService.PRODUCTS:
 		content.add_child(_product_card(product))
 	content.add_child(_reward_card())
 
-	var status := _label(MonetizationService.store_status(), 13, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER)
-	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	content_box.add_child(status)
+	var status := get_node("ContentScroll/ContentBox/StoreStatus") as Label
+	status.text = MonetizationService.store_status()
+	var restore_slot := get_node("ContentScroll/ContentBox/RestoreSlot") as CenterContainer
 	var restore_button := _button("RESTAURAR COMPRAS PENDENTES", MonetizationService.restore_purchases, false, 260)
 	restore_button.disabled = not MonetizationService.purchase_enabled()
-	restore_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	content_box.add_child(restore_button)
+	restore_slot.add_child(restore_button)
 	UI_POLICY.enforce_touch_targets(self)
 
 func _product_card(product: Dictionary) -> PanelContainer:
@@ -105,7 +93,12 @@ func _currency_chip() -> PanelContainer:
 	row.add_theme_constant_override("separation", 8)
 	chip.add_child(row)
 	row.add_child(CoinIcon.new())
-	row.add_child(_label("%d" % int(SaveService.data.coins), 20, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	_currency_label = _label("%d" % int(SaveService.data.coins), 20, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	_currency_label.name = "CurrencyAmountLabel"
+	row.add_child(_currency_label)
+	var currency_binding := LIVE_CURRENCY_BINDING.new()
+	_currency_label.add_child(currency_binding)
+	currency_binding.configure(_currency_label)
 	return chip
 
 func _panel() -> PanelContainer:

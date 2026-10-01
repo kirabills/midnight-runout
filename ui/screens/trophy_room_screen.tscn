@@ -1,0 +1,23 @@
+[gd_scene format=3 uid="uid://crnmv64iufjp7"]
+
+[ext_resource type="Script" uid="uid://bw8lsraj675uk" path="res://ui/screens/trophy_room_screen.gd" id="1_script"]
+
+[node name="TrophyRoomScreen" type="VBoxContainer" unique_id=1241545064]
+theme_override_constants/separation = 14
+script = ExtResource("1_script")
+
+[node name="GalleryHeader" type="Label" parent="." unique_id=1852159369]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.0980392, 0.862745, 0.482353, 1)
+theme_override_font_sizes/font_size = 16
+text = "COLEÇÃO DO JOGADOR"
+horizontal_alignment = 1
+
+[node name="SummarySlot" type="MarginContainer" parent="." unique_id=1904088908]
+layout_mode = 2
+
+[node name="MedalsSlot" type="MarginContainer" parent="." unique_id=1270727933]
+layout_mode = 2
+
+[node name="TrophiesSlot" type="MarginContainer" parent="." unique_id=1389389376]
+layout_mode = 2

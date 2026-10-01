@@ -3,6 +3,8 @@ extends RefCounted
 
 const ICONS := preload("res://ui/core/app_icon_library.gd")
 const MOBILE_UI := preload("res://ui/core/mobile_ui_policy.gd")
+const UI_TRANSLATIONS := preload("res://ui/core/ui_translations.gd")
+const LIVE_CURRENCY_BINDING := preload("res://ui/core/live_currency_binding.gd")
 
 const COLOR_SURFACE := Color("#07141a")
 const COLOR_SURFACE_LIGHT := Color("#10252a")
@@ -16,12 +18,11 @@ const COLOR_DANGER := Color("#ef5158")
 
 static func label(text_value: String, font_size: int, color: Color = COLOR_TEXT, alignment: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
 	var result := Label.new()
-	result.text = text_value
+	UI_TRANSLATIONS.bind_text(result, text_value)
 	result.horizontal_alignment = alignment
 	result.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	result.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	result.add_theme_font_size_override("font_size", MOBILE_UI.font_size(font_size, SaveService.data.settings))
-	result.add_theme_color_override("font_color", MOBILE_UI.text_color(color, COLOR_MUTED, SaveService.data.settings))
+	MOBILE_UI.bind_font(result, font_size, SaveService.data.settings, color, COLOR_MUTED)
 	return result
 
 static func panel(accent: Color = COLOR_LINE, strong: bool = false, radius: int = 14) -> PanelContainer:
@@ -38,17 +39,17 @@ static func panel(accent: Color = COLOR_LINE, strong: bool = false, radius: int 
 	style.shadow_color = Color(0, 0, 0, 0.42)
 	style.shadow_size = 8
 	style.shadow_offset = Vector2(0, 4)
-	result.add_theme_stylebox_override("panel", style)
+	MOBILE_UI.bind_panel(result, style, SaveService.data.settings)
 	return result
 
 static func button(text_value: String, action: Callable, primary: bool = false, minimum_width: float = 0.0, danger: bool = false) -> Button:
 	var result := Button.new()
-	result.text = text_value
+	UI_TRANSLATIONS.bind_text(result, text_value)
 	result.custom_minimum_size = Vector2(minimum_width, MOBILE_UI.MINIMUM_TOUCH_TARGET)
 	result.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	result.focus_mode = Control.FOCUS_ALL
 	result.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	result.add_theme_font_size_override("font_size", MOBILE_UI.font_size(16, SaveService.data.settings))
+	MOBILE_UI.bind_font(result, 16, SaveService.data.settings, COLOR_TEXT, COLOR_MUTED)
 	result.add_theme_color_override("font_color", COLOR_TEXT)
 	result.add_theme_color_override("font_hover_color", Color.WHITE)
 	var normal := StyleBoxFlat.new()
@@ -153,11 +154,15 @@ static func header(host: Control, compact: bool = false) -> HBoxContainer:
 	brand.add_child(label("SINUCA COMPETITIVA", 9, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	result.add_child(brand)
 	var coins := button("%s   +" % format_number(int(SaveService.data.get("coins", 0))), Callable(host, "show_coin_store"), false, 160)
+	coins.name = "HeaderCurrencyButton"
 	coins.icon = ICONS.texture(&"coins")
 	coins.add_theme_color_override("font_color", COLOR_GOLD)
 	coins.accessibility_name = "%s moedas. Abrir cofre de moedas" % format_number(int(SaveService.data.get("coins", 0)))
 	coins.size_flags_horizontal = Control.SIZE_SHRINK_END
 	result.add_child(coins)
+	var currency_binding := LIVE_CURRENCY_BINDING.new()
+	coins.add_child(currency_binding)
+	currency_binding.configure(coins, "%s   +", true, "%s moedas. Abrir cofre de moedas")
 	var settings := button("", Callable(host, "show_settings"), false, 58)
 	settings.icon = ICONS.texture(&"settings")
 	settings.accessibility_name = "Configurações"
@@ -183,12 +188,14 @@ static func bottom_navigation(host: Control, active: StringName) -> GridContaine
 	]
 	for destination: Dictionary in destinations:
 		var nav_button := button(String(destination.label), destination.action, StringName(destination.id) == active)
+		if StringName(destination.id) == &"home" and active != &"home":
+			nav_button.name = "FixedBackButton"
 		nav_button.custom_minimum_size.y = 66
-		nav_button.add_theme_font_size_override("font_size", MOBILE_UI.font_size(11, SaveService.data.settings))
+		MOBILE_UI.bind_font(nav_button, 11, SaveService.data.settings, COLOR_TEXT, COLOR_MUTED)
 		result.add_child(nav_button)
 	return result
 
-static func tabs(host: Control, entries: Array[Dictionary], active: StringName) -> GridContainer:
+static func tabs(_host: Control, entries: Array[Dictionary], active: StringName) -> GridContainer:
 	var result := GridContainer.new()
 	result.columns = entries.size()
 	result.custom_minimum_size.y = 50
@@ -196,7 +203,7 @@ static func tabs(host: Control, entries: Array[Dictionary], active: StringName) 
 	for entry: Dictionary in entries:
 		var tab := button(String(entry.label), entry.action, StringName(entry.id) == active)
 		tab.custom_minimum_size.y = 50
-		tab.add_theme_font_size_override("font_size", MOBILE_UI.font_size(13, SaveService.data.settings))
+		MOBILE_UI.bind_font(tab, 13, SaveService.data.settings, COLOR_TEXT, COLOR_MUTED)
 		result.add_child(tab)
 	return result
 

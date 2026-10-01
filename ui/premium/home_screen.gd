@@ -9,20 +9,15 @@ func build(host: Control) -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	alignment = BoxContainer.ALIGNMENT_BEGIN
-	add_theme_constant_override("separation", 8)
 	var compact := MOBILE_UI.is_compact(host.get_viewport_rect().size)
-	add_child(SHELL.header(host, compact))
-	var content := HBoxContainer.new()
-	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("separation", 10)
-	add_child(content)
+	(get_node("HeaderSlot") as Control).add_child(SHELL.header(host, compact))
+	var content := get_node("Content") as HBoxContainer
 	if host.get_viewport_rect().size.x >= 1040.0:
 		content.add_child(_competition_card(host))
 	content.add_child(_play_column(host, compact))
 	if host.get_viewport_rect().size.x >= 1040.0:
 		content.add_child(_event_card(host))
-	add_child(SHELL.bottom_navigation(host, &"home"))
+	(get_node("BottomNavigationSlot") as Control).add_child(SHELL.bottom_navigation(host, &"home"))
 	MOBILE_UI.enforce_touch_targets(self)
 
 func _competition_card(host: Control) -> PanelContainer:
@@ -70,7 +65,7 @@ func _play_column(host: Control, compact: bool) -> VBoxContainer:
 	var play := SHELL.button("JOGAR", Callable(host, "show_play_mode_selection"), true)
 	play.name = "MainPlayButton"
 	play.custom_minimum_size.y = 112 if compact else 132
-	play.add_theme_font_size_override("font_size", MOBILE_UI.font_size(36 if compact else 42, SaveService.data.settings))
+	MOBILE_UI.bind_font(play, 36 if compact else 42, SaveService.data.settings, SHELL.COLOR_TEXT, SHELL.COLOR_MUTED)
 	play.icon = preload("res://assets/ui/icons/play.svg")
 	play.add_theme_constant_override("icon_max_width", 52)
 	column.add_child(play)
@@ -102,23 +97,37 @@ func _play_column(host: Control, compact: bool) -> VBoxContainer:
 	return column
 
 func _event_card(host: Control) -> PanelContainer:
-	var card := SHELL.panel(Color("#c23842"), true)
+	var definitions := EventManager.get_active_events()
+	if definitions.is_empty():
+		definitions = EventManager.get_all_events()
+	var definition: EventDefinition = definitions[0] if not definitions.is_empty() else null
+	var accent := Color(String(definition.theme.get("accent", "#c23842"))) if definition != null else Color("#c23842")
+	var card := SHELL.panel(accent, true)
 	card.name = "FeaturedEventCard"
 	card.custom_minimum_size.x = 245
 	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 8)
 	card.add_child(box)
-	box.add_child(SHELL.label("EVENTO EM DESTAQUE", 15, Color("#ff777c"), HORIZONTAL_ALIGNMENT_CENTER))
-	box.add_child(SHELL.label("CIRCUITO INFINITO", 22, SHELL.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
-	box.add_child(SHELL.label("Desafios procedurais, rotas e recompensas permanentes.", 12, SHELL.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-	var run: Dictionary = ChallengeModeManager.current_run()
-	if run.is_empty():
-		box.add_child(SHELL.metric("STATUS", "NOVA RUN", "✦"))
-	else:
-		box.add_child(SHELL.metric("PROGRESSO", "SETOR %d" % int(run.get("sector", 1)), "✦"))
-	var rewards := SHELL.label("MOEDAS  •  XP  •  COSMÉTICOS", 11, SHELL.COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	box.add_child(SHELL.label("EVENTO EM DESTAQUE", 15, accent, HORIZONTAL_ALIGNMENT_CENTER))
+	box.add_child(SHELL.label(definition.name.to_upper() if definition != null else "NENHUM EVENTO", 22, SHELL.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	var description := String(definition.description) if definition != null else "Novos eventos aparecerão aqui."
+	var description_label := SHELL.label(description, 12, SHELL.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	description_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(description_label)
+	if definition != null:
+		var state := EventManager.state_for(definition.event_id)
+		var progress: Dictionary = EventManager.get_event_progress(definition.event_id)
+		var values: Dictionary = progress.get("challenge_progress", {})
+		var completed := 0
+		for challenge: EventChallenge in definition.challenges:
+			completed += 1 if int(values.get(challenge.challenge_id, 0)) >= challenge.target else 0
+		var status := "ATIVO" if state == EventManager.STATE_ACTIVE else ("EM BREVE" if state == EventManager.STATE_UPCOMING else "ENCERRADO")
+		box.add_child(SHELL.metric(status, "%d/%d DESAFIOS" % [completed, definition.challenges.size()], String(definition.theme.get("symbol", "✦"))))
+	var rewards := SHELL.label("MOEDAS  •  CAIXAS  •  TACOS", 11, SHELL.COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER)
 	rewards.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_child(rewards)
-	box.add_child(SHELL.button("PARTICIPAR", Callable(host, "show_challenge_map"), false, 0.0, true))
+	var event_button := SHELL.button("VER EVENTO", Callable(host, "show_events"), definition != null, 0.0, true)
+	event_button.disabled = definition == null
+	box.add_child(event_button)
 	return card

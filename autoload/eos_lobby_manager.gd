@@ -1,5 +1,7 @@
 extends Node
 
+const ONLINE_MODES := preload("res://network/online_mode_catalog.gd")
+
 signal status_changed(message: String, is_error: bool)
 signal lobby_created(code: String)
 signal lobby_joined(is_owner: bool)
@@ -15,7 +17,10 @@ const GAME_VALUE := "pool_versus"
 const STATUS_ATTRIBUTE := "match_state"
 const ROOM_CODE_ATTRIBUTE := "room_code"
 const PROTOCOL_ATTRIBUTE := "protocol"
-const PROTOCOL_VERSION := 1
+const MODE_ATTRIBUTE := "mode"
+# Lobby e payload precisam avançar juntos. Caso contrário, uma instalação com
+# codec antigo entra na sala e descarta silenciosamente todos os snapshots.
+const PROTOCOL_VERSION := PoolStateCodec.VERSION
 const RECONNECT_GRACE_SECONDS := 20
 const P2P_SOCKET_ID := "MidnightRunoutPool"
 const P2P_MAX_PACKET_SIZE := 1170
@@ -25,6 +30,7 @@ var room_code: String = ""
 var is_owner: bool = false
 var is_public: bool = true
 var busy: bool = false
+var match_mode: StringName = ONLINE_MODES.DEFAULT_MODE
 
 var _intentional_leave := false
 var _ready_emitted := false
@@ -48,7 +54,7 @@ func _process(_delta: float) -> void:
 		_p2p_had_opponent = has_opponent
 		_evaluate_lobby()
 
-func create_lobby(code: String, public_lobby: bool = true) -> bool:
+func create_lobby(code: String, public_lobby: bool = true, requested_mode: StringName = ONLINE_MODES.DEFAULT_MODE) -> bool:
 	if busy:
 		return false
 	busy = true
@@ -78,6 +84,8 @@ func create_lobby(code: String, public_lobby: bool = true) -> bool:
 	lobby.add_attribute(STATUS_ATTRIBUTE, "waiting")
 	lobby.add_attribute(ROOM_CODE_ATTRIBUTE, code)
 	lobby.add_attribute(PROTOCOL_ATTRIBUTE, PROTOCOL_VERSION)
+	match_mode = ONLINE_MODES.normalize(requested_mode)
+	lobby.add_attribute(MODE_ATTRIBUTE, String(match_mode))
 	if not await lobby.update_async():
 		await lobby.destroy_async()
 		busy = false
@@ -92,7 +100,7 @@ func create_lobby(code: String, public_lobby: bool = true) -> bool:
 	status_changed.emit("Sala %s criada no EOS • aguardando jogador." % code, false)
 	return true
 
-func find_public_match() -> bool:
+func find_public_match(requested_mode: StringName = ONLINE_MODES.DEFAULT_MODE) -> bool:
 	if busy:
 		return false
 	busy = true
@@ -102,11 +110,13 @@ func find_public_match() -> bool:
 		status_changed.emit(EOSManager.last_error, true)
 		return false
 	await _leave_current_lobby()
-	status_changed.emit("Procurando uma partida pública no EOS…", false)
+	match_mode = ONLINE_MODES.normalize(requested_mode)
+	status_changed.emit("Procurando partida pública • %s…" % ONLINE_MODES.label(match_mode), false)
 	var results = await HLobbies.search_by_attribute_async([
 		{"key": GAME_ATTRIBUTE, "value": GAME_VALUE},
 		{"key": STATUS_ATTRIBUTE, "value": "waiting"},
 		{"key": PROTOCOL_ATTRIBUTE, "value": PROTOCOL_VERSION},
+		{"key": MODE_ATTRIBUTE, "value": String(match_mode)},
 		{"key": EOS.Lobby.SEARCH_MINSLOTSAVAILABLE, "value": 1, "comparison": EOS.ComparisonOp.GreaterThanOrEqual},
 	])
 	if results is Array:
@@ -117,6 +127,8 @@ func find_public_match() -> bool:
 			var joined: HLobby = await HLobbies.join_async(lobby)
 			if joined != null:
 				room_code = _attribute_string(joined, ROOM_CODE_ATTRIBUTE)
+				var advertised_mode := _mode_from_lobby(lobby, match_mode)
+				match_mode = _mode_from_lobby(joined, advertised_mode)
 				is_public = true
 				_adopt_lobby(joined)
 				busy = false
@@ -126,7 +138,7 @@ func find_public_match() -> bool:
 	busy = false
 	return false
 
-func join_room(code: String) -> bool:
+func join_room(code: String, requested_mode: StringName = ONLINE_MODES.DEFAULT_MODE) -> bool:
 	if busy:
 		return false
 	busy = true
@@ -136,6 +148,7 @@ func join_room(code: String) -> bool:
 		status_changed.emit(EOSManager.last_error, true)
 		return false
 	await _leave_current_lobby()
+	match_mode = ONLINE_MODES.normalize(requested_mode)
 	status_changed.emit("Procurando a sala %s no EOS…" % code, false)
 	var results = await HLobbies.search_by_attribute_async([
 		{"key": GAME_ATTRIBUTE, "value": GAME_VALUE},
@@ -151,9 +164,13 @@ func join_room(code: String) -> bool:
 		var lobby := lobby_value as HLobby
 		if lobby == null or lobby.available_slots < 1:
 			continue
+		var advertised_mode := _mode_from_lobby(lobby, match_mode)
 		var joined: HLobby = await HLobbies.join_async(lobby)
 		if joined != null:
 			room_code = code
+			# Alguns retornos do EOS ainda não hidrataram os atributos no objeto
+			# recém-entrado. Preserve o modo anunciado pelo resultado da busca.
+			match_mode = _mode_from_lobby(joined, advertised_mode)
 			is_public = true
 			_adopt_lobby(joined)
 			busy = false
@@ -191,6 +208,7 @@ func _leave_current_lobby() -> void:
 	active_lobby = null
 	room_code = ""
 	is_owner = false
+	match_mode = ONLINE_MODES.DEFAULT_MODE
 	_cached_lobby_id = ""
 	_shutdown_p2p()
 	if lobby == null or not lobby.is_valid():
@@ -349,3 +367,9 @@ func _release_lobby_references(lobby: HLobby) -> void:
 func _attribute_string(lobby: HLobby, key: String) -> String:
 	var attribute: Dictionary = lobby.get_attribute(key)
 	return String(attribute.get("value", ""))
+
+func _mode_from_lobby(lobby: HLobby, fallback: StringName) -> StringName:
+	if lobby == null:
+		return ONLINE_MODES.normalize(fallback)
+	var advertised := _attribute_string(lobby, MODE_ATTRIBUTE)
+	return ONLINE_MODES.normalize(advertised) if ONLINE_MODES.is_supported(advertised) else ONLINE_MODES.normalize(fallback)

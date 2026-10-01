@@ -22,6 +22,7 @@ var persistence_enabled := true
 var save_service_override: Node
 
 func _ready() -> void:
+	_connect_profile_reload()
 	var save_service := _save_service()
 	if save_service == null:
 		return
@@ -31,6 +32,26 @@ func _ready() -> void:
 		state = saved_state.duplicate(true)
 		_ensure_group_matchdays()
 		recover_interrupted_match()
+
+func _connect_profile_reload() -> void:
+	if not is_inside_tree():
+		return
+	var profile_manager := get_node_or_null("/root/PlayerProfileManager")
+	var callback := Callable(self, "_reload_from_profile")
+	if profile_manager != null and not profile_manager.is_connected(&"runtime_profile_applied", callback):
+		profile_manager.connect(&"runtime_profile_applied", callback)
+
+func _reload_from_profile(_game_state: Dictionary) -> void:
+	var save_service := _save_service()
+	if save_service == null:
+		return
+	var save_data: Dictionary = save_service.get("data")
+	var saved_state: Variant = save_data.get("tournament", {})
+	if saved_state is Dictionary and _valid_state(saved_state):
+		load_state(saved_state, false)
+	else:
+		state.clear()
+		tournament_changed.emit()
 
 func has_tournament() -> bool:
 	return not state.is_empty() and _valid_state(state)

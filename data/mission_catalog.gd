@@ -17,6 +17,7 @@ const MODE_CONTEXTS: Array[Dictionary] = [
 	{"id":"precision", "label":"no Desafio de Precisão", "short":"Precisão", "requirements":{"activity_in":["precision"]}},
 	{"id":"trick", "label":"no Trick Shot", "short":"Trick Shot", "requirements":{"activity_in":["trick_shot"]}},
 	{"id":"arcade", "label":"no Arcade Combo", "short":"Arcade", "requirements":{"activity_in":["arcade"]}},
+	{"id":"lucky", "label":"no Bola da Sorte", "short":"Sorte", "requirements":{"activity_in":["lucky_ball"]}},
 	{"id":"challenge", "label":"no Circuito Infinito", "short":"Circuito Infinito", "requirements":{"activity_in":["challenge"]}},
 ]
 
@@ -116,7 +117,7 @@ static func _generated_target(metric: String, category_index: int, tier: int) ->
 	return maxi(1, int(bases.get(metric, 2)) * periods + tier * maxi(1, floori(float(periods) / 2.0)))
 
 static func _combination_is_valid(objective: Dictionary, context: Dictionary, restriction: Dictionary) -> bool:
-	if context.id in ["clock", "precision", "trick", "arcade", "challenge"] and objective.id in ["break", "dry"]:
+	if context.id in ["clock", "precision", "trick", "arcade", "lucky", "challenge"] and objective.id in ["break", "dry"]:
 		return false
 	if objective.id == "kicks" and context.id == "clock":
 		return false

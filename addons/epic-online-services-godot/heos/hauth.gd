@@ -492,7 +492,10 @@ func _on_connect_interface_auth_expiration(data: Dictionary):
 func _connect_account_async() -> bool:
 	_log.debug("Connecting account to Epic Game Services...")
 	
-	if _last_connect_login_opts:
+	# Device ID is only the guest fallback. Once Epic Auth has produced an
+	# account ID, reusing the previous Device ID options would keep the guest
+	# Product User ID and make account cloud saves invisible.
+	if _last_connect_login_opts and epic_account_id.is_empty():
 		var opts = _last_connect_login_opts
 		if opts and opts.credentials and EOS.ExternalCredentialType.DeviceidAccessToken == opts.credentials.type:
 			return await login_game_services_async(opts)
