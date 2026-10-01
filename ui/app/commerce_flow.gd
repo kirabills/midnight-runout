@@ -13,15 +13,18 @@ const PREMIUM_INVENTORY_SCENE := preload("res://ui/premium/inventory_screen.tscn
 const SETTINGS_SCENE := preload("res://ui/premium/settings_screen.tscn")
 const PREMIUM_SHOP_SCENE := preload("res://ui/premium/shop_screen.tscn")
 const PREMIUM_SHELL := preload("res://ui/premium/premium_shell.gd")
+const RUNTIME_PREFERENCES := preload("res://ui/core/runtime_preferences.gd")
 const SHOP_RESOURCE_PATHS: Array[String] = [
 	"res://assets/cues/cue_atlas_premium_redesign.png",
 	"res://assets/cues/cue_atlas_professional_2_redesign.png",
 ]
 
 var _app_root: Control
+var _applied_settings: Dictionary = {}
 
 func _init(app_root: Control) -> void:
 	_app_root = app_root
+	_applied_settings = Dictionary(SaveService.data.get("settings", {})).duplicate(true)
 
 func show_coin_store() -> void:
 	_app_root.set("screen", &"coin_store")
@@ -217,11 +220,21 @@ func show_settings() -> void:
 	dialog.add_child(settings_view)
 	settings_view.build(_app_root, was_playing)
 
-func _on_settings_finished(_saved: bool, was_playing: bool) -> void:
+func _on_settings_finished(saved: bool, was_playing: bool) -> void:
 	_app_root.call("_close_modal")
+	if saved:
+		apply_preferences(SaveService.data.settings)
 	var game := _app_root.get("game") as PoolSimulation
 	if was_playing and game != null:
 		game.paused = false
+
+func apply_preferences(settings: Dictionary) -> void:
+	AudioService.apply_audio_settings(settings)
+	var language := String(settings.get("language", "pt_BR"))
+	if TranslationServer.get_locale() != language:
+		TranslationServer.set_locale(language)
+	RUNTIME_PREFERENCES.apply(_app_root, _applied_settings, settings)
+	_applied_settings = settings.duplicate(true)
 
 func _on_settings_credits_requested() -> void:
 	_app_root.call("_close_modal")

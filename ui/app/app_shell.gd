@@ -8,6 +8,7 @@ const PROFILE_SCREEN := preload("res://ui/premium/profile_screen.tscn")
 const TROPHY_ROOM_SCREEN := preload("res://ui/screens/trophy_room_screen.tscn")
 const PROFILE_EDITOR_SCREEN := preload("res://ui/screens/profile_editor_screen.tscn")
 const MISSION_SCREEN := preload("res://ui/mission_screen.tscn")
+const EVENTS_SCREEN := preload("res://ui/events/events_screen.tscn")
 const PREMIUM_SHELL := preload("res://ui/premium/premium_shell.gd")
 const TOUCH_SCROLL := preload("res://ui/touch_scroll_container.gd")
 
@@ -116,9 +117,18 @@ func show_rewards_hub() -> void:
 	var root := _app_root.call("_career_screen_root", "RECOMPENSAS", Callable(_app_root, "show_main_menu"), false) as VBoxContainer
 	root.add_child(_label("Objetivos e bônus que aguardam resgate.", 15, COLOR_MUTED))
 	_add_hub_actions(root, [
+		["EVENTOS TEMPORÁRIOS\nDesafios, moedas e recompensas exclusivas", Callable(_app_root, "show_events"), true],
 		["MISSÕES E CONQUISTAS\nObjetivos ativos e recompensas", Callable(_app_root, "show_missions"), true],
 		["ROLETA PREMIADA\nAnúncios e prêmios diários", Callable(_app_root, "show_roulette"), true],
 	])
+
+func show_events() -> void:
+	_app_root.set("screen", &"events")
+	_app_root.call("_clear_screen")
+	var root := _app_root.call("_career_screen_root", "EVENTOS", Callable(_app_root, "show_main_menu"), false) as VBoxContainer
+	var events_screen := EVENTS_SCREEN.instantiate() as VBoxContainer
+	root.add_child(events_screen)
+	events_screen.call("setup")
 
 func show_progression() -> void:
 	_app_root.set("screen", &"progression")
@@ -192,7 +202,7 @@ func show_credits() -> void:
 	var body := _label(_app_root.tr(&"credits_body"), 18, COLOR_MUTED)
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(body)
-	box.add_child(_button(_app_root.tr(&"close"), Callable(_app_root, "_close_modal"), true))
+	box.add_child(_button(_app_root.tr(&"close"), _dismiss_global_dialog, true))
 
 func show_quit_confirmation() -> void:
 	var dialog := _app_root.call("_modal_panel", Vector2(450, 260)) as PanelContainer
@@ -202,10 +212,16 @@ func show_quit_confirmation() -> void:
 	box.add_child(_label(_app_root.tr(&"quit_confirm"), 24, COLOR_TEXT))
 	var actions := HBoxContainer.new()
 	box.add_child(actions)
-	actions.add_child(_button(_app_root.tr(&"cancel"), Callable(_app_root, "_close_modal")))
+	actions.add_child(_button(_app_root.tr(&"cancel"), _dismiss_global_dialog))
 	actions.add_child(_button(_app_root.tr(&"quit"), func() -> void:
 		SaveService.save_now()
 		_app_root.get_tree().quit(), true))
+
+func _dismiss_global_dialog() -> void:
+	if _app_root.get("screen") == &"match" and _app_root.get("game") != null:
+		_app_root.call("_resume_match")
+	else:
+		_app_root.call("_close_modal")
 
 func show_missions() -> void:
 	_app_root.set("screen", &"missions")
@@ -233,16 +249,35 @@ func show_missions() -> void:
 	missions_shell.add_child(PREMIUM_SHELL.bottom_navigation(_app_root, &"missions"))
 
 func on_mission_completed(title: String, achievement: bool) -> void:
+	_queue_notice(("Conquista: " if achievement else "Missão: ") + title)
+
+func on_event_started(event_id: String) -> void:
+	var definition := EventManager.get_event(event_id)
+	if definition != null:
+		_queue_notice("Evento disponível: %s" % definition.name)
+
+func on_event_reward_available(event_id: String, _reward_id: String) -> void:
+	var definition := EventManager.get_event(event_id)
+	if definition != null:
+		_queue_notice("Recompensa disponível: %s" % definition.name)
+
+func _queue_notice(message: String) -> void:
 	if not bool(SaveService.data.settings.get("notifications_enabled", true)):
 		return
-	_mission_completed_titles.append(("Conquista: " if achievement else "Missão: ") + title)
+	if _mission_completed_titles.has(message):
+		return
+	_mission_completed_titles.append(message)
 	if _mission_completed_titles.size() == 1:
 		_show_mission_notice.call_deferred()
 
 func _show_mission_notice() -> void:
+	if not bool(SaveService.data.settings.get("notifications_enabled", true)):
+		_mission_completed_titles.clear()
+		return
 	if _mission_completed_titles.is_empty():
 		return
 	var notice := _app_root.call("_panel") as PanelContainer
+	notice.add_to_group("game_notifications")
 	notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	notice.z_index = 110
 	_app_root.add_child(notice)
@@ -250,7 +285,7 @@ func _show_mission_notice() -> void:
 	notice.position = Vector2(maxf(16.0, (_app_root.size.x - 520.0) * 0.5), 16.0)
 	notice.size.x = minf(520.0, _app_root.size.x - 32.0)
 	var message := _mission_completed_titles[0] if _mission_completed_titles.size() == 1 else "%d objetivos concluídos!" % _mission_completed_titles.size()
-	var text_label := _app_root.call("_label", message + "\nResgate suas recompensas em Missões", 20, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER) as Label
+	var text_label := _app_root.call("_label", message + "\nConfira missões e eventos para resgatar suas recompensas", 20, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER) as Label
 	text_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	text_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	notice.add_child(text_label)

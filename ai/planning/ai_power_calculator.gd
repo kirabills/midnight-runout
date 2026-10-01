@@ -2,14 +2,14 @@ class_name AIPowerCalculator
 extends RefCounted
 
 func calculate(cue_distance: float, object_distance: float, cut_angle_deg: float, shot_type: StringName, physics: Dictionary = {}) -> float:
-	var cloth_deceleration := float(physics.get("cloth_deceleration", 66.0))
+	var cloth_deceleration := float(physics.get("cloth_deceleration", 78.0))
 	var sliding_deceleration := float(physics.get("sliding_deceleration", 128.0)) * 0.34
 	var effective_deceleration := maxf(cloth_deceleration, sliding_deceleration)
 	var minimum_speed := float(physics.get("minimum_strike_speed", 145.0))
 	var maximum_speed := float(physics.get("maximum_speed", 1220.0))
 	var curve_exponent := float(physics.get("power_curve_exponent", 1.3))
 	var restitution := float(physics.get("ball_restitution", 0.925))
-	var cushion_restitution := float(physics.get("cushion_restitution", 0.79))
+	var cushion_restitution := float(physics.get("cushion_restitution", 0.72))
 	var cut_transfer := maxf(cos(deg_to_rad(cut_angle_deg)), 0.16)
 	var collision_transfer := maxf((1.0 + restitution) * 0.5 * cut_transfer, 0.14)
 	# Não mira no limite em que a bola quase para na boca. A velocidade residual

@@ -1,6 +1,8 @@
 class_name AppUiSupport
 extends RefCounted
 
+const LIVE_CURRENCY_BINDING := preload("res://ui/core/live_currency_binding.gd")
+
 const MOBILE_UI_POLICY := preload("res://ui/core/mobile_ui_policy.gd")
 const APP_ICON_LIBRARY := preload("res://ui/core/app_icon_library.gd")
 const APP_UI_FACTORY := preload("res://ui/core/app_ui_factory.gd")
@@ -29,7 +31,9 @@ func android_text_input() -> LineEdit:
 
 
 func panel() -> PanelContainer:
-	return APP_UI_FACTORY.panel(COLOR_PANEL, bool(SaveService.data.settings.get("high_contrast", false)))
+	var result := APP_UI_FACTORY.panel(COLOR_PANEL)
+	MOBILE_UI_POLICY.bind_panel(result, result.get_theme_stylebox("panel") as StyleBoxFlat, SaveService.data.settings)
+	return result
 
 
 func button(text_value: String, action: Callable, primary: bool = false, minimum_width: float = 150.0) -> Button:
@@ -41,13 +45,14 @@ func button(text_value: String, action: Callable, primary: bool = false, minimum
 		result.add_theme_constant_override("icon_max_width", 26)
 		result.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER if result.text.is_empty() else HORIZONTAL_ALIGNMENT_LEFT
 	result.accessibility_name = APP_ICON_LIBRARY.accessibility_label(text_value)
-	result.add_theme_font_size_override("font_size", MOBILE_UI_POLICY.font_size(17, SaveService.data.settings))
+	MOBILE_UI_POLICY.bind_font(result, 17, SaveService.data.settings, COLOR_TEXT, COLOR_MUTED)
 	return result
 
 
 func label(text_value: String, font_size: int, color: Color, text_alignment: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
-	var accessible_color: Color = MOBILE_UI_POLICY.text_color(color, COLOR_MUTED, SaveService.data.settings)
-	return APP_UI_FACTORY.label(text_value, MOBILE_UI_POLICY.font_size(font_size, SaveService.data.settings), accessible_color, text_alignment)
+	var result := APP_UI_FACTORY.label(text_value, font_size, color, text_alignment)
+	MOBILE_UI_POLICY.bind_font(result, font_size, SaveService.data.settings, color, COLOR_MUTED)
+	return result
 
 
 func selector_button(text_value: String, minimum_width: float) -> Button:
@@ -55,7 +60,7 @@ func selector_button(text_value: String, minimum_width: float) -> Button:
 	result.text = text_value
 	result.custom_minimum_size = Vector2(minimum_width, maxf(54.0, MOBILE_UI_POLICY.MINIMUM_TOUCH_TARGET))
 	result.focus_mode = Control.FOCUS_ALL
-	result.add_theme_font_size_override("font_size", MOBILE_UI_POLICY.font_size(15, SaveService.data.settings))
+	MOBILE_UI_POLICY.bind_font(result, 15, SaveService.data.settings, COLOR_MUTED, COLOR_MUTED)
 	result.add_theme_color_override("font_color", COLOR_MUTED)
 	result.add_theme_color_override("font_hover_color", COLOR_TEXT)
 	result.add_theme_color_override("font_pressed_color", Color.WHITE)
@@ -210,7 +215,12 @@ func currency_chip(clickable: bool = true) -> PanelContainer:
 	row.add_theme_constant_override("separation", 8)
 	result.add_child(row)
 	row.add_child(CoinIcon.new())
-	row.add_child(label("%d" % int(SaveService.data.coins), 20, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var amount_label := label("%d" % int(SaveService.data.coins), 20, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	amount_label.name = "LegacyCurrencyAmountLabel"
+	row.add_child(amount_label)
+	var currency_binding := LIVE_CURRENCY_BINDING.new()
+	amount_label.add_child(currency_binding)
+	currency_binding.configure(amount_label)
 	if clickable:
 		row.add_child(label("+", 22, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
 		var open_store := Button.new()

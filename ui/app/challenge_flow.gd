@@ -518,7 +518,7 @@ func complete_match(player_won: bool, pocketed_count: int) -> Dictionary:
 	mission_context.pocketed = pocketed_count
 	mission_context.game_mode = "challenge"
 	mission_context.event_id = _app_root.get("_progression_match_event_id")
-	MissionManager.record_activity("challenge", mission_context)
+	var mission_progress: Array[Dictionary] = MissionManager.record_activity("challenge", mission_context)
 	var failed_config: Dictionary = game.challenge_config.duplicate(true) if game != null else {}
 	var result: Dictionary = ChallengeModeManager.complete_current(performance)
 	_app_root.set("challenge_match_active", false)
@@ -527,6 +527,7 @@ func complete_match(player_won: bool, pocketed_count: int) -> Dictionary:
 		"performance": performance,
 		"failed_config": failed_config,
 		"result": result,
+		"mission_progress": mission_progress,
 	}
 
 func finish_match(player_won: bool, pocketed_count: int) -> void:
@@ -534,6 +535,14 @@ func finish_match(player_won: bool, pocketed_count: int) -> void:
 	var performance: Dictionary = completion.performance
 	var failed_config: Dictionary = completion.failed_config
 	var result: Dictionary = completion.result
+	var mission_progress: Array[Dictionary] = completion.mission_progress
+	SaveService.record_recent_match(player_won, pocketed_count, {
+		"event_id":String(_app_root.get("_progression_match_event_id")),
+		"mode_id":"challenge",
+		"mode_label":"Circuito Infinito",
+		"opponent":"Desafio",
+		"coins":int(result.get("coins", 0)),
+	})
 	var run_ended := bool(result.get("run_ended", false))
 	var stars := int(result.get("stars", 0))
 	var note := String(result.get("feedback", "DESAFIO CONCLUÍDO")) if player_won else String(performance.get("failure_reason", "Objetivo não concluído."))
@@ -563,7 +572,10 @@ func finish_match(player_won: bool, pocketed_count: int) -> void:
 			_app_root.call("show_challenge_map")
 		continue_label = "NOVA RUN"
 		extra_actions.append({"label":"MENU PRINCIPAL", "action":Callable(_app_root, "_return_to_menu")})
-	_app_root.call("_show_premium_match_result", player_won, pocketed_count, int(result.get("coins", 0)), {"xp_awarded":int(result.get("xp", 0))}, {
+	_app_root.call("_show_premium_match_result", player_won, pocketed_count, int(result.get("coins", 0)), {
+		"xp_awarded":int(result.get("xp", 0)),
+		"mission_progress":mission_progress,
+	}, {
 		"mode":"CIRCUITO INFINITO", "headline":"DESAFIO CONCLUÍDO" if player_won else ("RUN ENCERRADA" if run_ended else "TENTATIVA ENCERRADA"),
 		"note":note, "opponent":"DESAFIO",
 		"stats":[

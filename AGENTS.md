@@ -11,6 +11,15 @@ Este projeto é **mobile-first**. Toda alteração deve ser projetada desde o in
 
 Quando uma melhoria estética pequena causar perda perceptível de desempenho, priorize o desempenho.
 
+## Regra permanente: arquitetura modular
+
+- Não concentrar funcionalidades, regras de negócio, construção de telas ou fluxos extensos em `ui/app.gd`.
+- `app.gd` deve atuar apenas como composição e coordenação de alto nível: manter o estado compartilhado indispensável, inicializar módulos e encaminhar chamadas.
+- Cada sistema novo ou ampliado deve ficar em um módulo próprio, com responsabilidade clara, API pequena e testes proporcionais ao risco.
+- Telas, fluxos, serviços, controladores e renderizadores devem ser separados quando tiverem ciclo de vida ou motivo de mudança diferente.
+- É proibido contornar a modularização adicionando grandes blocos de funções auxiliares, regras específicas de modo ou construção detalhada de UI em `app.gd`.
+- Antes de concluir uma alteração, verificar o diff de `app.gd`; qualquer crescimento precisa ser mínimo, justificável e apenas de integração.
+
 ## Avaliação antes de implementar
 
 Avalie antecipadamente:

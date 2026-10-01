@@ -1,130 +1,60 @@
 class_name OnlineFlow
 extends RefCounted
-## Estado e eventos do fluxo multijogador online.
-##
-## Mantém a fachada pública no AppRoot e não altera o protocolo EOS nem a
-## autoridade física existente.
+## Coordena as duas etapas do multiplayer sem construir as telas no AppRoot.
 
 const COLOR_CYAN := Color("#19dc7b")
 const COLOR_GOLD := Color("#e5b94f")
 const COLOR_MUTED := Color("#aab7b4")
-const COLOR_TEXT := Color("#f3f6f4")
+const ONLINE_MODES := preload("res://network/online_mode_catalog.gd")
+const MODE_SELECTION_SCREEN := preload("res://ui/online/online_mode_selection_screen.gd")
+const ROOM_SETUP_SCREEN := preload("res://ui/online/online_room_setup_screen.gd")
 
 var _app_root: Control
+var _mode_screen: Variant
+var _room_screen: Variant
 
 func _init(app_root: Control) -> void:
 	_app_root = app_root
 
 func show_lobby() -> void:
-	_app_root.set("screen", &"lan_lobby")
+	show_mode_selection(true)
+
+func show_mode_selection(disconnect_active_session: bool = false) -> void:
+	_app_root.set("screen", &"online_mode_selection")
 	_app_root.call("_clear_screen")
-	if MultiplayerManager.active:
+	if disconnect_active_session and MultiplayerManager.active:
 		MultiplayerManager.disconnect_session()
-	var root_box := VBoxContainer.new()
-	root_box.add_theme_constant_override("separation", 16)
+	_room_screen = null
+	_mode_screen = MODE_SELECTION_SCREEN.new()
 	var safe_root := _app_root.get("safe_root") as MarginContainer
-	safe_root.add_child(root_box)
+	safe_root.add_child(_mode_screen)
+	_mode_screen.build(_app_root, MultiplayerManager.selected_mode)
+	_mode_screen.back_requested.connect(leave_lobby)
+	_mode_screen.mode_confirmed.connect(_confirm_mode)
 
-	var top := HBoxContainer.new()
-	root_box.add_child(top)
-	var back_button := _button("‹  MENU", Callable(_app_root, "_leave_lan_lobby"), false, 130)
-	back_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	top.add_child(back_button)
-	var heading := _label("MULTIJOGADOR ONLINE", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
-	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(heading)
-	var top_spacer := Control.new()
-	top_spacer.custom_minimum_size.x = 130
-	top.add_child(top_spacer)
-	root_box.add_child(_label("Encontre um jogador automaticamente ou use uma sala por código no Epic Online Services.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-	var matchmaking_button := _button("PROCURAR PARTIDA PÚBLICA", Callable(_app_root, "_matchmake_online_game"), true)
-	matchmaking_button.custom_minimum_size.y = 68
-	root_box.add_child(matchmaking_button)
+func show_room_setup() -> void:
+	_app_root.set("screen", &"online_room_setup")
+	_app_root.call("_clear_screen")
+	_mode_screen = null
+	_room_screen = ROOM_SETUP_SCREEN.new()
+	var safe_root := _app_root.get("safe_root") as MarginContainer
+	safe_root.add_child(_room_screen)
+	_room_screen.build(_app_root, MultiplayerManager.selected_mode, String(_app_root.get("lan_address_text")))
+	_room_screen.back_requested.connect(_back_to_mode_selection)
+	_room_screen.quick_match_requested.connect(matchmake_game)
+	_room_screen.create_room_requested.connect(host_game)
+	_room_screen.join_room_requested.connect(join_game)
+	_room_screen.room_code_changed.connect(on_address_text_changed)
+	_app_root.set("lan_room_code_label", _room_screen.room_code_label)
+	_app_root.set("lan_address_input", _room_screen.join_input)
+	_app_root.set("lan_status_label", _room_screen.status_label)
 
-	var columns: BoxContainer
-	if bool(_app_root.call("_is_compact_layout")):
-		columns = VBoxContainer.new()
-	else:
-		columns = HBoxContainer.new()
-	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	columns.add_theme_constant_override("separation", 18)
-	root_box.add_child(columns)
-	_build_host_panel(columns)
-	_build_join_panel(columns)
+func _confirm_mode(mode: StringName) -> void:
+	MultiplayerManager.select_mode(mode)
+	show_room_setup()
 
-	var status := _label("Pronto para autenticar e procurar jogadores no EOS.", 16, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
-	_app_root.set("lan_status_label", status)
-	root_box.add_child(status)
-	root_box.add_child(_label("Lobby e transporte usam EOS; nenhuma porta do roteador precisa ser aberta.", 12, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-
-func _build_host_panel(columns: BoxContainer) -> void:
-	var host_panel := _panel()
-	host_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	columns.add_child(host_panel)
-	var host_box := VBoxContainer.new()
-	host_box.add_theme_constant_override("separation", 14)
-	host_panel.add_child(host_box)
-	host_box.add_child(_label("CRIAR PARTIDA", 26, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
-	host_box.add_child(_label("Você joga como anfitrião autoritativo. A sala fica pública até outro jogador entrar.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-	host_box.add_child(_label("CÓDIGO DA SALA", 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-	var room_code := _label("— — — — — —", 29, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
-	_app_root.set("lan_room_code_label", room_code)
-	host_box.add_child(room_code)
-	var host_spacer := Control.new()
-	host_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	host_box.add_child(host_spacer)
-	host_box.add_child(_button("CRIAR SALA", Callable(_app_root, "_host_online_game"), true))
-
-func _build_join_panel(columns: BoxContainer) -> void:
-	var join_panel := _panel()
-	join_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	columns.add_child(join_panel)
-	var join_box := VBoxContainer.new()
-	join_box.add_theme_constant_override("separation", 14)
-	join_panel.add_child(join_box)
-	join_box.add_child(_label("ENTRAR NA PARTIDA", 26, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-	join_box.add_child(_label("Digite apenas o código enviado pelo anfitrião.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-	var address_input := _app_root.call("_android_text_input") as LineEdit
-	_app_root.set("lan_address_input", address_input)
-	address_input.placeholder_text = "CÓDIGO DE 6 CARACTERES"
-	address_input.max_length = 6
-	address_input.text = String(_app_root.get("lan_address_text"))
-	address_input.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_DEFAULT
-	address_input.clear_button_enabled = true
-	address_input.focus_mode = Control.FOCUS_ALL
-	address_input.custom_minimum_size.y = 60
-	address_input.add_theme_font_size_override("font_size", 22)
-	address_input.add_theme_color_override("font_color", COLOR_TEXT)
-	address_input.add_theme_color_override("font_placeholder_color", Color(COLOR_MUTED, 0.78))
-	address_input.add_theme_color_override("caret_color", COLOR_CYAN)
-	address_input.add_theme_color_override("selection_color", Color(COLOR_CYAN, 0.34))
-	var address_style := StyleBoxFlat.new()
-	address_style.bg_color = Color("#0d1024")
-	address_style.border_color = Color("#4b4966")
-	address_style.set_border_width_all(2)
-	address_style.set_corner_radius_all(12)
-	address_style.content_margin_left = 18
-	address_style.content_margin_right = 18
-	address_input.add_theme_stylebox_override("normal", address_style)
-	var address_focus_style := address_style.duplicate() as StyleBoxFlat
-	address_focus_style.border_color = COLOR_CYAN
-	address_input.add_theme_stylebox_override("focus", address_focus_style)
-	address_input.text_changed.connect(Callable(_app_root, "_on_lan_address_text_changed"))
-	address_input.text_submitted.connect(func(_value: String) -> void: join_game())
-	join_box.add_child(address_input)
-	var join_spacer := Control.new()
-	join_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	join_box.add_child(join_spacer)
-	join_box.add_child(_button("CONECTAR", Callable(_app_root, "_join_lan_game"), true))
-
-func _button(text_value: String, action: Callable, primary: bool = false, minimum_width: float = 0.0) -> Button:
-	return _app_root.call("_button", text_value, action, primary, minimum_width) as Button
-
-func _label(text_value: String, font_size: int, color: Color, alignment: HorizontalAlignment) -> Label:
-	return _app_root.call("_label", text_value, font_size, color, alignment) as Label
-
-func _panel() -> PanelContainer:
-	return _app_root.call("_panel") as PanelContainer
+func _back_to_mode_selection() -> void:
+	show_mode_selection(false)
 
 func leave_lobby() -> void:
 	MultiplayerManager.disconnect_session()
@@ -136,47 +66,55 @@ func host_game() -> void:
 func matchmake_game() -> void:
 	MultiplayerManager.find_match()
 
-func join_game() -> void:
-	var address_input := _app_root.get("lan_address_input") as LineEdit
-	if address_input == null:
-		return
-	var normalized_code := MultiplayerManager.normalize_room_code(address_input.text)
+func join_game(code: String = "") -> void:
+	var source := code
+	if source.is_empty() and _room_screen != null and is_instance_valid(_room_screen) and _room_screen.join_input != null:
+		source = _room_screen.join_input.text
+	if source.is_empty():
+		source = String(_app_root.get("lan_address_text"))
+	var normalized_code := MultiplayerManager.normalize_room_code(source)
 	_app_root.set("lan_address_text", normalized_code)
-	address_input.text = normalized_code
+	if _room_screen != null and is_instance_valid(_room_screen):
+		_room_screen.set_join_code(normalized_code)
 	MultiplayerManager.join_room(normalized_code)
 
 func on_address_text_changed(value: String) -> void:
 	var normalized_code := MultiplayerManager.normalize_room_code(value)
 	_app_root.set("lan_address_text", normalized_code)
-	var address_input := _app_root.get("lan_address_input") as LineEdit
-	if address_input != null and is_instance_valid(address_input) and address_input.text != normalized_code:
-		address_input.text = normalized_code
-		address_input.caret_column = normalized_code.length()
-		address_input.queue_redraw()
+	if _room_screen != null and is_instance_valid(_room_screen):
+		_room_screen.set_join_code(normalized_code)
 
 func on_room_created(code: String) -> void:
-	var room_code_label := _app_root.get("lan_room_code_label") as Label
-	if room_code_label != null and is_instance_valid(room_code_label):
-		room_code_label.text = "  ".join(code.split(""))
+	if _room_screen != null and is_instance_valid(_room_screen):
+		_room_screen.set_room_code(code)
+	_app_root.set("lan_room_code_label", _room_screen.room_code_label if _room_screen != null else null)
+	on_status_changed("Sala %s • %s • aguardando adversário." % [code, ONLINE_MODES.label(MultiplayerManager.selected_mode)], false)
 
 func on_status_changed(message: String, is_error: bool) -> void:
-	var status := _app_root.get("lan_status_label") as Label
-	if status != null and is_instance_valid(status):
-		status.text = message
-		status.modulate = Color("#ff7b82") if is_error else COLOR_CYAN
+	if _room_screen != null and is_instance_valid(_room_screen):
+		_room_screen.set_status(message, is_error)
 
 func on_match_started(player: int) -> void:
 	_app_root.set("story_match_active", false)
-	_app_root.set("current_mode", &"lan_versus")
+	_app_root.set("current_mode", ONLINE_MODES.normalize(MultiplayerManager.selected_mode))
 	_app_root.set("_selected_difficulty_active", false)
 	var region := GameContent.region(String(SaveService.data.selected_region))
 	_app_root.set("current_region", region)
 	_app_root.set("current_npc", GameContent.npcs_for_region(String(region.id))[0])
 	MultiplayerManager.local_player = player
 	_app_root.call("show_match")
+	MultiplayerManager.notify_state_receiver_ready()
+	var local_profile := SaveService.player_profile().duplicate(true)
+	local_profile["level"] = int(ProgressionManager.snapshot().get("level", 1))
+	MultiplayerManager.send_player_profile(local_profile)
 
 func on_state_received(state: Dictionary) -> void:
 	var game := _online_game()
+	var authoritative_mode := ONLINE_MODES.normalize(state.get("game_mode", MultiplayerManager.selected_mode))
+	if game != null and game.game_mode != authoritative_mode:
+		_app_root.set("current_mode", authoritative_mode)
+		_app_root.call("show_match")
+		game = _online_game()
 	if game != null:
 		game.apply_network_state(state)
 
@@ -190,29 +128,18 @@ func on_remote_cue_placement(requested_position: Vector2, committed: bool) -> vo
 	if game != null and not game.perform_remote_cue_placement(requested_position, committed):
 		MultiplayerManager.reject_remote_action()
 
-func on_remote_cue_pose(
-	angle: float,
-	power: float,
-	spin: Vector2,
-	phase: int,
-	cosmetic_cue_id: String,
-) -> void:
+func on_remote_cue_pose(angle: float, power: float, spin: Vector2, phase: int, cosmetic_cue_id: String) -> void:
 	var game := _online_game()
 	if game != null:
 		game.perform_remote_cue_pose(angle, power, spin, phase, cosmetic_cue_id)
 
-func on_authoritative_shot(
-	angle: float,
-	power: float,
-	spin: Vector2,
-	cue_id: String,
-) -> void:
+func on_authoritative_shot(angle: float, power: float, spin: Vector2, cue_id: String) -> void:
 	var game := _online_game()
 	if game != null:
 		game.perform_authoritative_shot_event(angle, power, spin, cue_id)
 
 func on_connection_recovering(seconds_remaining: int) -> void:
-	if _app_root.get("current_mode") != &"lan_versus":
+	if not MultiplayerManager.active:
 		return
 	var status := _app_root.get("status_label") as Label
 	if status != null and is_instance_valid(status):
@@ -220,7 +147,7 @@ func on_connection_recovering(seconds_remaining: int) -> void:
 		status.modulate = COLOR_GOLD
 
 func on_connection_recovered() -> void:
-	if _app_root.get("current_mode") != &"lan_versus":
+	if not MultiplayerManager.active:
 		return
 	var status := _app_root.get("status_label") as Label
 	if status != null and is_instance_valid(status):
@@ -228,11 +155,7 @@ func on_connection_recovered() -> void:
 		status.modulate = COLOR_CYAN
 
 func on_opponent_disconnected() -> void:
-	if (
-		_app_root.get("screen") != &"match"
-		or _app_root.get("current_mode") != &"lan_versus"
-		or _app_root.get("modal") != null
-	):
+	if _app_root.get("screen") != &"match" or not MultiplayerManager.active or _app_root.get("modal") != null:
 		return
 	var dialog := _app_root.call("_modal_panel", Vector2(470, 280)) as PanelContainer
 	var box := VBoxContainer.new()
@@ -242,7 +165,16 @@ func on_opponent_disconnected() -> void:
 	box.add_child(_app_root.call("_label", "O outro jogador saiu ou perdeu a conexão de rede.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 	box.add_child(_app_root.call("_button", "VOLTAR AO MENU", Callable(_app_root, "_return_to_menu"), true))
 
+func on_rematch_started() -> void:
+	if not MultiplayerManager.active:
+		return
+	_app_root.call("show_match")
+	MultiplayerManager.notify_state_receiver_ready()
+	var local_profile := SaveService.player_profile().duplicate(true)
+	local_profile["level"] = int(ProgressionManager.snapshot().get("level", 1))
+	MultiplayerManager.send_player_profile(local_profile)
+
 func _online_game() -> PoolSimulation:
-	if _app_root.get("current_mode") != &"lan_versus":
+	if not MultiplayerManager.active:
 		return null
 	return _app_root.get("game") as PoolSimulation

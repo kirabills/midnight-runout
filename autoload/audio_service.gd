@@ -14,15 +14,10 @@ const _PATH_CUSHION := "res://assets/audio/cushion_real.mp3"
 const _PATH_POCKET  := "res://assets/audio/ball_pocket_cc0_routenote.mp3"
 const MUSIC_PATHS := [
 	"res://assets/audio/jazzy_blues_lushogames_cc0.mp3",
-	"res://assets/audio/jazz_pop_prosensory_cc0.mp3",
-	"res://assets/audio/empty_stretch_zane_little_cc0.mp3",
 	"res://assets/audio/bossa_nova_joth_cc0.mp3",
 	"res://assets/audio/catchy_swing_doge_cc0.mp3",
 	"res://assets/audio/chromatic_jazz_prosensory_cc0.mp3",
-	"res://assets/audio/wild_jazz_prosensory_cc0.mp3",
-	"res://assets/audio/jazz_snippet_prosensory_cc0.mp3",
-	"res://assets/audio/moil_ruskerdax_cc0.mp3",
-	"res://assets/audio/the_chime_prosensory_cc0.mp3",
+	##"res://assets/audio/the_chime_prosensory_cc0.mp3",
 ]
 
 var _players: Array[AudioStreamPlayer] = []

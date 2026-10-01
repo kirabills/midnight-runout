@@ -33,6 +33,7 @@ const ACTIVITY_XP := {
 	"precision":{"label":"Desafio de Precisão", "complete":25, "win":40, "loss":20, "per_ball":4, "ball_cap":4, "loss_cap":10},
 	"trick_shot":{"label":"Trick Shot", "complete":28, "win":45, "loss":20, "per_ball":5, "ball_cap":3, "loss_cap":10},
 	"arcade":{"label":"Arcade Combo", "complete":28, "win":42, "loss":20, "per_ball":3, "ball_cap":10, "loss_cap":10},
+	"lucky_ball":{"label":"Bola da Sorte", "complete":30, "win":45, "loss":22, "per_ball":3, "ball_cap":15, "loss_cap":12},
 }
 
 const TOURNAMENT_STAGE_XP := {

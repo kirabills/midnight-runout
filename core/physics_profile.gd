@@ -4,8 +4,11 @@ extends Resource
 @export var profile_name: StringName = &"balanced"
 @export_range(0.1, 2.0) var ball_mass: float = 1.0
 @export_range(0.7, 1.0) var ball_restitution: float = 0.925
-@export_range(0.5, 1.0) var cushion_restitution: float = 0.79
-@export_range(20.0, 200.0) var cloth_deceleration: float = 72.0
+# O perfil principal privilegia leitura rápida no celular sem transformar a
+# tabela em borracha: força média cruza a mesa, enquanto força máxima ainda
+# permite uma defesa de três tabelas, mas não fica ricocheteando por tempo demais.
+@export_range(0.5, 1.0) var cushion_restitution: float = 0.72
+@export_range(20.0, 200.0) var cloth_deceleration: float = 78.0
 @export_range(20.0, 300.0) var sliding_deceleration: float = 128.0
 @export_range(0.1, 30.0) var rolling_transition_rate: float = 9.0
 @export_range(0.0, 5.0) var spin_decay: float = 0.72
@@ -47,8 +50,8 @@ static func realistic() -> PhysicsProfile:
 	var profile := PhysicsProfile.new()
 	profile.profile_name = &"realistic"
 	profile.ball_restitution = 0.90
-	profile.cushion_restitution = 0.76
-	profile.cloth_deceleration = 78.0
+	profile.cushion_restitution = 0.68
+	profile.cloth_deceleration = 88.0
 	profile.sliding_deceleration = 146.0
 	profile.side_spin_cushion_factor = 0.24
 	profile.power_curve_exponent = 1.36

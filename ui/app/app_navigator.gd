@@ -9,6 +9,7 @@ const MOBILE_UI_POLICY := preload("res://ui/core/mobile_ui_policy.gd")
 
 var session: AppSession
 var _app_root: Control
+var _last_native_back_msec := -1000
 var _transition_overlay: ColorRect
 var _transition_tween: Tween
 var _modal_entry_tween: Tween
@@ -43,11 +44,13 @@ func clear_screen(backdrop: Texture2D) -> void:
 		_app_root.remove_child(child)
 		child.queue_free()
 	for property_name: StringName in [
-		&"game", &"modal", &"pull_label", &"player_turn_ring", &"rival_turn_ring",
+		&"game", &"modal", &"status_label", &"turn_label", &"group_label",
+		&"pull_label", &"mode_stats_label", &"group_notice",
+		&"player_turn_ring", &"rival_turn_ring",
 		&"match_clock_label", &"spin_button", &"powerup_button", &"aim_left_button",
 		&"aim_right_button", &"match_table_slot", &"match_power_slot", &"aim_hold_timer",
 		&"ball_drawer", &"mode_61_hud", &"level_hud_label", &"level_hud_bar",
-		&"lan_status_label", &"lan_address_input", &"profile_name_input",
+		&"lan_status_label", &"lan_address_input", &"lan_room_code_label", &"profile_name_input",
 		&"profile_avatar_preview", &"profile_editor_screen",
 	]:
 		_app_root.set(property_name, null)
@@ -104,6 +107,16 @@ func attach_match_layer(match_layer: Node) -> void:
 		# camadas decorativas o shell venha a ganhar.
 		_app_root.move_child(match_layer, safe_root.get_index())
 
+func handle_native_back() -> void:
+	var now := Time.get_ticks_msec()
+	if now - _last_native_back_msec < 100:
+		return
+	_last_native_back_msec = now
+	var event := InputEventAction.new()
+	event.action = &"ui_cancel"
+	event.pressed = true
+	handle_cancel_input(event)
+
 func handle_cancel_input(event: InputEvent) -> void:
 	if not event.is_action_pressed(&"ui_cancel") and not event.is_action_pressed(&"pause"):
 		return
@@ -111,6 +124,10 @@ func handle_cancel_input(event: InputEvent) -> void:
 	var modal := _app_root.get("modal") as Control
 	var game := _app_root.get("game") as Node
 	if modal != null:
+		var settings := modal.find_child("SettingsScreen", true, false)
+		if settings != null:
+			settings.call("request_close")
+			return
 		if session.screen == &"match" and game != null:
 			_app_root.call("_resume_match")
 		else:

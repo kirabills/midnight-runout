@@ -26,8 +26,8 @@ func build(app: Control, modes: Array) -> void:
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_theme_constant_override("separation", 14)
 	scroll.add_child(content)
-	content.add_child(app.call("_label", "Oito desafios jogáveis, cada um com mesa, objetivo e condição de vitória próprios.", 15, Color("#aab7b4"), HORIZONTAL_ALIGNMENT_CENTER))
-	content.add_child(app.call("_difficulty_selector_panel", "DIFICULDADE DO RIVAL", "Vale para os oito modos abaixo, todos disputados contra a IA."))
+	content.add_child(app.call("_label", "%d desafios jogáveis, cada um com mesa, objetivo e condição de vitória próprios." % modes.size(), 15, Color("#aab7b4"), HORIZONTAL_ALIGNMENT_CENTER))
+	content.add_child(app.call("_difficulty_selector_panel", "DIFICULDADE DO RIVAL", "Vale para todos os modos abaixo, disputados contra a IA."))
 	var grid := GridContainer.new()
 	grid.columns = int(app.call("_responsive_menu_columns"))
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL

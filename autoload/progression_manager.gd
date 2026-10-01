@@ -8,6 +8,7 @@ var state: Dictionary = {}
 var persistence_enabled := true
 
 func _ready() -> void:
+	_connect_profile_reload()
 	var original: Dictionary = Dictionary(SaveService.data.get("progression", {})).duplicate(true)
 	state = PlayerProgressionConfig.normalize(original, int(SaveService.data.get("xp", 0)))
 	SaveService.data["progression"] = state
@@ -15,6 +16,19 @@ func _ready() -> void:
 	var migration_rewards: Array[Dictionary] = _grant_unclaimed_rewards_through_level(int(state.get("level", 1)))
 	if persistence_enabled and (original != state or not migration_rewards.is_empty()):
 		SaveService.save_now()
+
+func _connect_profile_reload() -> void:
+	if not is_inside_tree():
+		return
+	var profile_manager := get_node_or_null("/root/PlayerProfileManager")
+	var callback := Callable(self, "_reload_from_profile")
+	if profile_manager != null and not profile_manager.is_connected(&"runtime_profile_applied", callback):
+		profile_manager.connect(&"runtime_profile_applied", callback)
+
+func _reload_from_profile(_game_state: Dictionary) -> void:
+	state = PlayerProgressionConfig.normalize(SaveService.data.get("progression", {}), int(SaveService.data.get("xp", 0)))
+	_sync_save_data()
+	progression_changed.emit(snapshot())
 
 func reset_for_tests(initial_total_xp: int = 0) -> void:
 	state = PlayerProgressionConfig.state_from_total_xp(initial_total_xp)
@@ -72,22 +86,31 @@ func award_activity(activity_id: String, context: Dictionary, event_id: String, 
 			bonuses.append("Título da Liga")
 	if not won:
 		amount = mini(amount, maxi(1, int(definition.get("loss_cap", PlayerProgressionConfig.DEFAULT_LOSS_XP_CAP))))
+	var event_manager := get_node_or_null("/root/EventManager")
+	if event_manager != null and event_manager.has_method("apply_numeric_modifier"):
+		amount = roundi(float(event_manager.call("apply_numeric_modifier", "xp_multiplier", float(amount))))
 	amount = clampi(amount, 1, PlayerProgressionConfig.MAX_XP_PER_EVENT)
 	processed_events.append(event_id)
 	if processed_events.size() > PlayerProgressionConfig.PROCESSED_EVENT_LIMIT:
 		processed_events.pop_front()
 	state["processed_events"] = processed_events
 	var missions := get_node_or_null("/root/MissionManager")
+	var mission_progress: Array[Dictionary] = []
 	if missions != null:
 		var mission_context := context.duplicate(true)
 		mission_context.event_id = event_id
-		missions.record_activity(activity_id, mission_context)
+		var mission_result: Variant = missions.call("record_activity", activity_id, mission_context)
+		if mission_result is Array:
+			for change: Variant in mission_result:
+				if change is Dictionary:
+					mission_progress.append(Dictionary(change).duplicate(true))
 	var result: Dictionary = _add_xp(amount)
 	result["ok"] = true
 	result["activity_id"] = activity_id
 	result["source"] = String(definition.get("label", activity_id))
 	result["bonuses"] = bonuses
 	result["event_id"] = event_id
+	result["mission_progress"] = mission_progress
 	_record_history(result)
 	_sync_save_data()
 	if persist and persistence_enabled:

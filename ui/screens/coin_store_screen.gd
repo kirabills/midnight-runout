@@ -4,11 +4,14 @@ extends VBoxContainer
 const TOUCH_SCROLL := preload("res://ui/touch_scroll_container.gd")
 const UI_FACTORY := preload("res://ui/core/app_ui_factory.gd")
 const UI_POLICY := preload("res://ui/core/mobile_ui_policy.gd")
+const LIVE_CURRENCY_BINDING := preload("res://ui/core/live_currency_binding.gd")
 const COLOR_PANEL := Color("#17152b")
 const COLOR_CYAN := Color("#36d8e8")
 const COLOR_GOLD := Color("#d7a84a")
 const COLOR_TEXT := Color("#f0f2f8")
 const COLOR_MUTED := Color("#a9a8bf")
+
+var _currency_label: Label
 
 func build(back_action: Callable, columns: int) -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -18,6 +21,12 @@ func build(back_action: Callable, columns: int) -> void:
 	back_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	back_slot.add_child(back_button)
 	var currency_slot := get_node("Header/CurrencySlot") as Control
+	if OS.is_debug_build():
+		var cheat := _button("+10k (DEBUG)", func() -> void:
+			SaveService.grant_coins(10000, "debug")
+			MonetizationService.store_updated.emit()
+		, true, 120)
+		currency_slot.add_child(cheat)
 	currency_slot.add_child(_currency_chip())
 	var content := get_node("ContentScroll/ContentBox/ProductGrid") as GridContainer
 	content.columns = columns
@@ -84,7 +93,12 @@ func _currency_chip() -> PanelContainer:
 	row.add_theme_constant_override("separation", 8)
 	chip.add_child(row)
 	row.add_child(CoinIcon.new())
-	row.add_child(_label("%d" % int(SaveService.data.coins), 20, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	_currency_label = _label("%d" % int(SaveService.data.coins), 20, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	_currency_label.name = "CurrencyAmountLabel"
+	row.add_child(_currency_label)
+	var currency_binding := LIVE_CURRENCY_BINDING.new()
+	_currency_label.add_child(currency_binding)
+	currency_binding.configure(_currency_label)
 	return chip
 
 func _panel() -> PanelContainer:

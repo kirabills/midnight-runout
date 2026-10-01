@@ -10,8 +10,22 @@ var state: Dictionary = {}
 var persistence_enabled := true
 
 func _ready() -> void:
+	_connect_profile_reload()
 	state = ChallengeSaveData.normalize(SaveService.data.get("challenge_mode", {}))
 	_sync(false)
+
+func _connect_profile_reload() -> void:
+	if not is_inside_tree():
+		return
+	var profile_manager := get_node_or_null("/root/PlayerProfileManager")
+	var callback := Callable(self, "_reload_from_profile")
+	if profile_manager != null and not profile_manager.is_connected(&"runtime_profile_applied", callback):
+		profile_manager.connect(&"runtime_profile_applied", callback)
+
+func _reload_from_profile(_game_state: Dictionary) -> void:
+	state = ChallengeSaveData.normalize(SaveService.data.get("challenge_mode", {}))
+	_sync(false)
+	state_changed.emit(snapshot())
 
 func reset_for_tests() -> void:
 	state = ChallengeSaveData.defaults()

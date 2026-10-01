@@ -4,6 +4,9 @@ extends RefCounted
 
 const PORTRAIT_SHADER_CODE := "shader_type canvas_item;\nvarying vec2 local_pos;\nvoid vertex() {\n\tlocal_pos = VERTEX;\n}\nvoid fragment() {\n\tvec2 center = vec2(26.0, 26.0);\n\tfloat d = length(local_pos - center);\n\tvec4 tex = texture(TEXTURE, UV);\n\ttex.a *= 1.0 - smoothstep(23.0, 24.0, d);\n\tCOLOR = tex;\n}"
 const MATCH_RESULT_SCENE := preload("res://ui/premium/match_result_panel.tscn")
+const LUCKY_BALL_HUD := preload("res://ui/lucky_ball/lucky_ball_hud.gd")
+const ONLINE_SOCIAL_OVERLAY := preload("res://ui/online/online_social_overlay.gd")
+const ONLINE_PING_INDICATOR := preload("res://ui/online/online_ping_indicator.gd")
 const COLOR_CYAN := Color("#19dc7b")
 const COLOR_GOLD := Color("#e5b94f")
 const COLOR_TEXT := Color("#f3f6f4")
@@ -12,6 +15,9 @@ const COLOR_MUTED := Color("#aab7b4")
 static var _portrait_shader: Shader
 
 var _app_root: Control
+var _online_opponent_name_label: Label
+var _online_opponent_subtitle_label: Label
+var _online_opponent_portrait: TextureRect
 
 func _init(app_root: Control) -> void:
 	_app_root = app_root
@@ -45,6 +51,8 @@ func create_turn_portrait(
 func build_match(game: PoolSimulation) -> void:
 	var safe_root := _app_root.get("safe_root") as Control
 	var current_mode: StringName = _app_root.get("current_mode")
+	var simulation_mode: StringName = game.game_mode
+	var online_match := game.lan_mode
 	var current_npc: Dictionary = _app_root.get("current_npc")
 	var current_region: Dictionary = _app_root.get("current_region")
 	var compact := bool(_app_root.call("_is_compact_layout"))
@@ -68,7 +76,7 @@ func build_match(game: PoolSimulation) -> void:
 
 	var top := HBoxContainer.new()
 	top.clip_contents = true
-	top.custom_minimum_size.y = 68 if current_mode == &"mode_61" else (52 if compact else 60)
+	top.custom_minimum_size.y = 68 if simulation_mode == &"mode_61" else (52 if compact else 60)
 	top.add_theme_constant_override("separation", 8 if compact else 15)
 	overlay.add_child(top)
 
@@ -91,7 +99,7 @@ func build_match(game: PoolSimulation) -> void:
 	player_box.add_child(turn_label)
 	_app_root.set("turn_label", turn_label)
 	var group_label := _app_root.call("_label", _app_root.tr(&"group_open"), 16, COLOR_MUTED) as Label
-	group_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	group_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	group_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	group_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	player_box.add_child(group_label)
@@ -113,22 +121,36 @@ func build_match(game: PoolSimulation) -> void:
 	level_row.add_child(level_hud_bar)
 	_app_root.set("level_hud_bar", level_hud_bar)
 
-	var rival_portrait := _app_root.call("_portrait", int(current_npc.portrait), Vector2(52, 52)) as TextureRect
+	var remote_profile: Dictionary = MultiplayerManager.remote_profile if online_match else {}
+	var remote_avatar := int(remote_profile.get("avatar", current_npc.get("portrait", 0)))
+	var rival_portrait := _app_root.call("_portrait", remote_avatar, Vector2(52, 52)) as TextureRect
+	rival_portrait.name = "OnlineOpponentPortrait" if online_match else "OpponentPortrait"
 	var rival_avatar := create_turn_portrait(rival_portrait, not compact, false)
 	_app_root.set("rival_turn_ring", rival_avatar.ring as Control)
 	var rival_info := VBoxContainer.new()
 	rival_info.custom_minimum_size.x = 118 if compact else 170
-	var opponent_name := ("CONVIDADO" if MultiplayerManager.is_host else "ANFITRIÃO") if current_mode == &"lan_versus" else String(current_npc.name)
+	var opponent_fallback := ("CONVIDADO" if MultiplayerManager.is_host else "ANFITRIÃO") if online_match else String(current_npc.name)
+	var opponent_name := String(remote_profile.get("name", opponent_fallback)).strip_edges()
+	if opponent_name.is_empty():
+		opponent_name = opponent_fallback
 	var opponent_name_label := _app_root.call("_label", opponent_name, 17, COLOR_GOLD) as Label
+	opponent_name_label.name = "OnlineOpponentName" if online_match else "OpponentName"
 	opponent_name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	opponent_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	rival_info.add_child(opponent_name_label)
 	var active_difficulty_label := String(_app_root.call("_match_difficulty_label", game.ai_difficulty)).to_upper()
-	var opponent_subtitle := _opponent_subtitle(current_mode, current_npc, current_region, active_difficulty_label)
+	var opponent_subtitle := _opponent_subtitle(current_npc, current_region, active_difficulty_label, remote_profile)
 	var opponent_subtitle_label := _app_root.call("_label", opponent_subtitle, 12, COLOR_MUTED) as Label
+	opponent_subtitle_label.name = "OnlineOpponentSubtitle" if online_match else "OpponentSubtitle"
 	opponent_subtitle_label.visible = not compact
 	opponent_subtitle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	rival_info.add_child(opponent_subtitle_label)
+	if online_match:
+		var ping_indicator := ONLINE_PING_INDICATOR.new() as OnlinePingIndicator
+		rival_info.add_child(ping_indicator)
+	_online_opponent_name_label = opponent_name_label if online_match else null
+	_online_opponent_subtitle_label = opponent_subtitle_label if online_match else null
+	_online_opponent_portrait = rival_portrait if online_match else null
 
 	var match_center := VBoxContainer.new()
 	match_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -144,7 +166,7 @@ func build_match(game: PoolSimulation) -> void:
 	var status_label := _app_root.call("_label", _app_root.tr(&"status_your_turn"), 18, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER) as Label
 	status_label.autowrap_mode = TextServer.AUTOWRAP_OFF if controls_on_side else TextServer.AUTOWRAP_WORD_SMART
 	status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	status_label.visible = current_mode != &"mode_61"
+	status_label.visible = simulation_mode != &"mode_61"
 	match_center.add_child(status_label)
 	_app_root.set("status_label", status_label)
 	# O tempo permanece no anel dos avatares; não duplicamos o relógio em texto.
@@ -152,18 +174,22 @@ func build_match(game: PoolSimulation) -> void:
 	var mode_stats_label := _app_root.call("_label", game.get_mode_summary(), 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER) as Label
 	mode_stats_label.autowrap_mode = TextServer.AUTOWRAP_OFF if controls_on_side else TextServer.AUTOWRAP_WORD_SMART
 	mode_stats_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	mode_stats_label.visible = bool(_app_root.call("_is_special_mode")) and current_mode != &"mode_61"
+	mode_stats_label.visible = bool(_app_root.call("_is_special_mode")) and simulation_mode not in [&"mode_61", &"lucky_ball"]
 	match_center.add_child(mode_stats_label)
 	_app_root.set("mode_stats_label", mode_stats_label)
 
-	if current_mode == &"mode_61":
+	if simulation_mode == &"mode_61":
 		player_panel.visible = false
-		rival_portrait.visible = false
-		rival_info.visible = false
 		var mode_61_hud := Mode61HUD.new()
-		mode_61_hud.configure("JOGADOR", opponent_name.to_upper(), game.point_rules.target_score)
+		var local_name := String(player_profile.get("name", "JOGADOR")).strip_edges().to_upper()
+		mode_61_hud.configure(local_name, opponent_name.to_upper(), game.point_rules.target_score)
 		match_center.add_child(mode_61_hud)
 		_app_root.set("mode_61_hud", mode_61_hud)
+	elif simulation_mode == &"lucky_ball":
+		var lucky_hud := LUCKY_BALL_HUD.new() as LuckyBallHUD
+		lucky_hud.name = "LuckyBallHUD"
+		match_center.add_child(lucky_hud)
+		lucky_hud.configure(game, opponent_name)
 
 	var clock_snapshot := game.get_turn_clock_snapshot()
 	_app_root.call("_on_turn_clock_changed", int(clock_snapshot.seconds), int(clock_snapshot.limit), int(clock_snapshot.player))
@@ -258,7 +284,7 @@ func build_match(game: PoolSimulation) -> void:
 	powerup_button.custom_minimum_size.y = match_control_height
 	powerup_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL if controls_on_side else Control.SIZE_SHRINK_END
 	powerup_button.tooltip_text = "Abrir inventário de power-ups"
-	powerup_button.visible = current_mode not in [&"lan_versus", &"challenge"] and not bool(_app_root.get("career_match_active")) and not (bool(_app_root.get("story_match_active")) and bool(_app_root.get("_editor_story_unlock_all")))
+	powerup_button.visible = not online_match and current_mode not in [&"lan_versus", &"challenge"] and not bool(_app_root.get("career_match_active")) and not (bool(_app_root.get("story_match_active")) and bool(_app_root.get("_editor_story_unlock_all")))
 	controls_host.add_child(powerup_button)
 	_app_root.set("powerup_button", powerup_button)
 	var spin_button := _app_root.call(
@@ -271,24 +297,29 @@ func build_match(game: PoolSimulation) -> void:
 	spin_button.custom_minimum_size.y = match_control_height
 	spin_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL if controls_on_side else Control.SIZE_SHRINK_END
 	spin_button.add_theme_font_size_override("font_size", 36)
+	spin_button.set_meta("ui_fixed_font", true)
 	spin_button.add_theme_color_override("font_color", Color.WHITE)
 	spin_button.tooltip_text = "Escolher topspin, backspin ou efeito lateral"
 	spin_button.accessibility_name = "Efeito da bola branca"
 	controls_host.add_child(spin_button)
 	_app_root.set("spin_button", spin_button)
+	if online_match:
+		var social_overlay := ONLINE_SOCIAL_OVERLAY.new() as OnlineSocialOverlay
+		match_table_slot.add_child(social_overlay)
+		social_overlay.build(_app_root, controls_host, controls_on_side, compact)
 
 func _opponent_subtitle(
-	current_mode: StringName,
 	current_npc: Dictionary,
 	current_region: Dictionary,
 	active_difficulty_label: String,
+	remote_profile: Dictionary = {},
 ) -> String:
 	if bool(_app_root.get("career_match_active")):
 		return "LIGA • PARTIDA OFICIAL"
 	if bool(_app_root.get("tournament_match_active")):
 		return "TORNEIO • %s • IA %s" % [TournamentManager.stage_label(String(TournamentManager.state.get("current_stage", "groups"))), active_difficulty_label]
-	if current_mode == &"lan_versus":
-		return "MULTIJOGADOR ONLINE"
+	if MultiplayerManager.active:
+		return "MULTIJOGADOR ONLINE • NV. %d" % maxi(1, int(remote_profile.get("level", 1)))
 	if bool(_app_root.get("story_match_active")):
 		return "%s • %s • IA %s" % [String(current_npc.match_context), String(current_npc.mode_label).to_upper(), active_difficulty_label]
 	if bool(_app_root.call("_is_special_mode")):
@@ -296,6 +327,20 @@ func _opponent_subtitle(
 	if bool(_app_root.get("_selected_difficulty_active")):
 		return "PARTIDA RÁPIDA • IA %s" % active_difficulty_label
 	return String(current_region.difficulty_label)
+
+func on_remote_profile_received(profile: Dictionary) -> void:
+	var player_name := String(profile.get("name", "Jogador")).strip_edges()
+	if player_name.is_empty():
+		player_name = "Jogador"
+	if _online_opponent_name_label != null and is_instance_valid(_online_opponent_name_label):
+		_online_opponent_name_label.text = player_name
+	if _online_opponent_subtitle_label != null and is_instance_valid(_online_opponent_subtitle_label):
+		_online_opponent_subtitle_label.text = "MULTIJOGADOR ONLINE • NV. %d" % maxi(1, int(profile.get("level", 1)))
+	if _online_opponent_portrait != null and is_instance_valid(_online_opponent_portrait):
+		_online_opponent_portrait.texture = _app_root.call("_portrait_texture", clampi(int(profile.get("avatar", 0)), 0, 255)) as Texture2D
+	var mode_61_hud := _valid_app_node(&"mode_61_hud") as Mode61HUD
+	if mode_61_hud != null:
+		mode_61_hud.set_rival_name(player_name.to_upper())
 
 func _aim_button(
 	text: String,
@@ -308,6 +353,7 @@ func _aim_button(
 	var button := _app_root.call("_button", text, Callable(_app_root, "_adjust_player_aim").bind(direction), false, width) as Button
 	button.custom_minimum_size.y = height
 	button.add_theme_font_size_override("font_size", 25)
+	button.set_meta("ui_fixed_font", true)
 	button.tooltip_text = tooltip
 	button.accessibility_name = accessibility_name
 	button.button_down.connect(Callable(_app_root, "_start_aim_hold").bind(direction))
@@ -333,14 +379,21 @@ func show_match_result(
 	result_scroll.add_child(result_panel)
 	var current_mode: StringName = _app_root.get("current_mode")
 	var current_npc: Dictionary = _app_root.get("current_npc")
+	var online_match := MultiplayerManager.active
+	var remote_profile: Dictionary = MultiplayerManager.remote_profile.duplicate(true) if online_match else {}
+	var opponent_name := String(remote_profile.get("name", "Convidado" if online_match else current_npc.get("name", "Adversário"))).strip_edges()
+	if opponent_name.is_empty():
+		opponent_name = "Convidado" if online_match else "Adversário"
 	var result_data := {
 		"won": player_won,
-		"opponent": "Convidado" if current_mode == &"lan_versus" else String(current_npc.get("name", "Adversário")),
-		"opponent_avatar": int(current_npc.get("portrait", 0)),
-		"mode": "Multijogador online" if current_mode == &"lan_versus" else _app_root.call("_current_mode_name"),
+		"opponent": opponent_name,
+		"opponent_avatar": clampi(int(remote_profile.get("avatar", 0)), 0, 255) if online_match else int(current_npc.get("portrait", 0)),
+		"opponent_role": "RIVAL • NV. %d" % maxi(1, int(remote_profile.get("level", 1))) if online_match else "RIVAL",
+		"mode": ("Modo 61 online" if current_mode == &"mode_61" else "Bola 8 online") if online_match else _app_root.call("_current_mode_name"),
 		"coins": earned_coins,
 		"xp": int(xp_result.get("xp_awarded", 0)),
 		"pocketed": pocketed_count,
+		"mission_progress":Array(xp_result.get("mission_progress", [])).duplicate(true),
 	}
 	result_data.merge(options, true)
 	var replay_action := Callable(_app_root, "_restart_match")
@@ -358,12 +411,13 @@ func powerup_total() -> int:
 	return total
 
 func reset_mode_61(game: PoolSimulation) -> void:
-	var mode_61_hud := _app_root.get("mode_61_hud") as Mode61HUD
-	if mode_61_hud == null or not is_instance_valid(mode_61_hud):
+	var mode_61_hud := _valid_app_node(&"mode_61_hud") as Mode61HUD
+	if mode_61_hud == null:
 		return
+	var localized := _localized_point_race_state(game, game.point_rules.scores, game.point_rules.current_player, -1)
 	mode_61_hud.update_scores(
-		game.point_rules.scores.duplicate(),
-		game.point_rules.current_player,
+		localized.scores,
+		int(localized.current_player),
 		-1,
 		0,
 		[],
@@ -433,9 +487,10 @@ func use_powerup(powerup_id: String) -> void:
 			powerup_button.text = "⚡  %d" % powerup_total()
 
 func on_status_changed(key: String) -> void:
-	var current_mode: StringName = _app_root.get("current_mode")
-	var mode_61_hud := _app_root.get("mode_61_hud") as Mode61HUD
-	var status_label := _app_root.get("status_label") as Label
+	var game := _valid_app_node(&"game") as PoolSimulation
+	var current_mode: StringName = game.game_mode if game != null else _app_root.get("current_mode")
+	var mode_61_hud := _valid_app_node(&"mode_61_hud") as Mode61HUD
+	var status_label := _valid_app_node(&"status_label") as Label
 	if current_mode == &"mode_61" and mode_61_hud != null:
 		mode_61_hud.set_status(_app_root.tr(key))
 	if status_label != null:
@@ -452,13 +507,14 @@ func on_turn_changed(player: int, group_key: StringName) -> void:
 		return
 	var game := _app_root.get("game") as PoolSimulation
 	var current_mode: StringName = _app_root.get("current_mode")
-	var local_turn := player == (game.local_player if current_mode == &"lan_versus" and game != null else 0)
+	var local_turn := player == (game.local_player if game != null and game.lan_mode else 0)
 	turn_label.text = _app_root.tr(&"player_you") if local_turn else _app_root.tr(&"player_rival")
 	turn_label.modulate = COLOR_CYAN if local_turn else COLOR_GOLD
 	var mode_61_hud := _app_root.get("mode_61_hud") as Mode61HUD
 	if current_mode == &"mode_61" and mode_61_hud != null and game != null:
-		mode_61_hud.update_scores(game.point_rules.scores.duplicate(), game.point_rules.current_player, -1, 0, [], "", true)
-	var local_group: StringName = game.rules.group_label(game.local_player) if current_mode == &"lan_versus" and game != null else group_key
+		var localized := _localized_point_race_state(game, game.point_rules.scores, game.point_rules.current_player, -1)
+		mode_61_hud.update_scores(localized.scores, int(localized.current_player), -1, 0, [], "", true)
+	var local_group: StringName = game.rules.group_label(game.local_player) if game != null and game.lan_mode else group_key
 	var group_label := _app_root.get("group_label") as Label
 	if group_label != null:
 		group_label.text = _app_root.tr(local_group)
@@ -514,7 +570,7 @@ func draw_avatar_ring(ring: Control, is_player_ring: bool) -> void:
 	if match_clock_seconds < 0:
 		return
 	var game := _app_root.get("game") as PoolSimulation
-	var local_player_index := game.local_player if current_mode == &"lan_versus" and game != null else 0
+	var local_player_index := game.local_player if game != null and game.lan_mode else 0
 	if is_player_ring != (int(_app_root.get("match_clock_player")) == local_player_index):
 		return
 	var center := ring.size / 2.0
@@ -528,8 +584,7 @@ func draw_avatar_ring(ring: Control, is_player_ring: bool) -> void:
 
 func on_group_assigned(player: int, group_key: StringName) -> void:
 	var game := _app_root.get("game") as PoolSimulation
-	var current_mode: StringName = _app_root.get("current_mode")
-	var local_index := game.local_player if current_mode == &"lan_versus" and game != null else 0
+	var local_index := game.local_player if game != null and game.lan_mode else 0
 	if player != local_index:
 		return
 	var group_name: String = {
@@ -628,7 +683,7 @@ func on_pull_changed(value: float) -> void:
 		pull_label.text = "FORÇA  %d%%  •  SOLTE PARA TACAR" % roundi(value * 100.0)
 
 func on_mode_stats_changed(summary: String) -> void:
-	var mode_stats_label := _app_root.get("mode_stats_label") as Label
+	var mode_stats_label := _valid_app_node(&"mode_stats_label") as Label
 	if mode_stats_label != null and mode_stats_label.text != summary:
 		mode_stats_label.text = summary
 
@@ -640,9 +695,27 @@ func on_point_race_changed(
 	shot_balls: Array[int],
 	message: String,
 ) -> void:
-	var mode_61_hud := _app_root.get("mode_61_hud") as Mode61HUD
-	if mode_61_hud != null and is_instance_valid(mode_61_hud):
-		mode_61_hud.update_scores(scores, current_player, scoring_player, shot_gain, shot_balls, message, true)
+	var mode_61_hud := _valid_app_node(&"mode_61_hud") as Mode61HUD
+	if mode_61_hud != null:
+		var game := _valid_app_node(&"game") as PoolSimulation
+		var localized := _localized_point_race_state(game, scores, current_player, scoring_player)
+		mode_61_hud.update_scores(localized.scores, int(localized.current_player), int(localized.scoring_player), shot_gain, shot_balls, message, true)
+
+func _valid_app_node(property_name: StringName) -> Node:
+	var value: Variant = _app_root.get(property_name)
+	if value == null or not is_instance_valid(value):
+		return null
+	return value as Node
+
+func _localized_point_race_state(game: PoolSimulation, scores: Array[int], current_player: int, scoring_player: int) -> Dictionary:
+	if game == null or not game.lan_mode or game.local_player == 0:
+		return {"scores":scores.duplicate(), "current_player":current_player, "scoring_player":scoring_player}
+	var local_scores: Array[int] = [scores[1] if scores.size() > 1 else 0, scores[0] if not scores.is_empty() else 0]
+	return {
+		"scores":local_scores,
+		"current_player":1 - current_player,
+		"scoring_player":-1 if scoring_player < 0 else 1 - scoring_player,
+	}
 
 func adjust_player_aim(direction: int) -> void:
 	var game := _app_root.get("game") as PoolSimulation
@@ -820,12 +893,11 @@ func show_pause() -> void:
 	var game := _app_root.get("game") as PoolSimulation
 	if screen != &"match" or modal != null or game == null:
 		return
-	var current_mode: StringName = _app_root.get("current_mode")
 	var career_match_active := bool(_app_root.get("career_match_active"))
 	var challenge_training_active := bool(_app_root.get("challenge_training_active"))
 	var challenge_match_active := bool(_app_root.get("challenge_match_active"))
 	game.cancel_pointer_control()
-	game.paused = current_mode != &"lan_versus"
+	game.paused = not game.lan_mode
 	var dialog := _app_root.call("_modal_panel", Vector2(420, 390)) as PanelContainer
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 12)
@@ -851,7 +923,7 @@ func show_pause() -> void:
 	elif challenge_match_active:
 		box.add_child(_app_root.call("_button", "OBJETIVO E DICA", Callable(_app_root, "_show_challenge_hint")))
 		box.add_child(_app_root.call("_button", "ABANDONAR RUN", Callable(_app_root, "_abandon_challenge_run"), false))
-	elif current_mode != &"lan_versus":
+	elif not game.lan_mode:
 		box.add_child(_app_root.call("_button", _app_root.tr(&"restart"), Callable(_app_root, "_restart_match")))
 		box.add_child(_app_root.call(
 			"_button",

@@ -271,7 +271,13 @@ func _apply_human_error(candidate: AIShotCandidate) -> void:
 	var power_error := clampf(_gaussian(), -2.35, 2.35) * profile.power_sigma * complexity
 	# A direção e o efeito lateral já foram validados juntos pela física. Alterar
 	# qualquer um deles aqui recriaria uma trajetória diferente da aprovada.
-	var vertical_spin_error := clampf(_gaussian(), -2.35, 2.35) * profile.spin_sigma * complexity
+	# Próximo a uma caçapa, erro de efeito vertical muda demais o caminho da
+	# branca depois do contato. A dificuldade ainda afeta a força, mas não deve
+	# transformar uma decisão segura em uma tacada deliberadamente suicida.
+	var scratch_safety := 1.0 - clampf(candidate.scratch_risk, 0.0, 1.0)
+	if power_error > 0.0:
+		power_error *= lerpf(0.2, 1.0, scratch_safety)
+	var vertical_spin_error := clampf(_gaussian(), -2.35, 2.35) * profile.spin_sigma * complexity * scratch_safety
 	var maximum_power := 1.0 if candidate.shot_type == &"break" else 0.96
 	candidate.power = clampf(candidate.power * (1.0 + power_error), candidate.validated_power_floor, maximum_power)
 	candidate.spin = Vector2(candidate.spin.x, candidate.spin.y + vertical_spin_error).limit_length(0.42)

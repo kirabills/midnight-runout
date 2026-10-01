@@ -1,5 +1,7 @@
 extends SceneTree
 
+const CLOUD_STORAGE_PLATFORM_POLICY := preload("res://systems/player_profile/cloud_storage_platform_policy.gd")
+
 var failures := 0
 
 func _init() -> void:
@@ -14,6 +16,8 @@ func _run() -> void:
 	_test_pool_reuse()
 	if cosmetic_manager != null and save_service != null:
 		_test_inventory_and_equipment(cosmetic_manager, save_service)
+		_test_android_quality_cap(cosmetic_manager)
+	_test_android_cloud_transfer_guard()
 	_test_visual_only_simulation()
 	_test_network_id()
 	_test_official_store_integration()
@@ -54,6 +58,17 @@ func _test_pool_reuse() -> void:
 	_expect(pool._entries.size() == 4, "Pool cosmético não pode crescer após a pré-alocação")
 	pool.advance(0.11)
 	_expect(pool.active_entries().is_empty(), "Entradas expiradas precisam voltar ao pool")
+	_expect(pool.entries().size() == 4, "Leitura do pool para renderizacao nao pode alocar outra capacidade")
+
+func _test_android_quality_cap(manager: Node) -> void:
+	_expect(manager.resolve_effect_quality(&"ultra", &"low", true) == &"low", "Android LOW deve limitar efeitos ultra para evitar spikes")
+	_expect(manager.resolve_effect_quality(&"ultra", &"medium", true) == &"medium", "Android MEDIUM deve limitar efeitos ultra ao orçamento medio")
+	_expect(manager.resolve_effect_quality(&"ultra", &"high", true) == &"high", "Android HIGH ainda deve evitar o custo ultra")
+	_expect(manager.resolve_effect_quality(&"ultra", &"low", false) == &"ultra", "Desktop deve preservar a escolha explicita do jogador")
+
+func _test_android_cloud_transfer_guard() -> void:
+	_expect(CLOUD_STORAGE_PLATFORM_POLICY.native_transfers_supported("Android"), "Android deve enviar e baixar o mesmo save da conta")
+	_expect(CLOUD_STORAGE_PLATFORM_POLICY.native_transfers_supported("Windows"), "Cloud save deve permanecer ativo no desktop")
 
 func _test_inventory_and_equipment(manager: Node, save_service: Node) -> void:
 	var original_state: Dictionary = manager.state.duplicate(true)

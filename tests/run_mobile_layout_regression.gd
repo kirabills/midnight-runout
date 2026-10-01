@@ -50,6 +50,25 @@ func _run() -> void:
 		for navigation_node: Node in navigation.get_children():
 			var navigation_button := navigation_node as Button
 			_expect(navigation_button != null and navigation_button.size.y >= 66.0, "Bottom destinations must retain large Android touch targets")
+	app.call(&"show_progression")
+	for _profile_layout_frame in range(4):
+		await process_frame
+	var profile_navigation := app.find_child("MainMenuNavigation", true, false) as GridContainer
+	var profile_scroll := app.find_child("ProfileContentScroll", true, false) as ScrollContainer
+	var google_button := app.find_child("ConnectGoogleAccountButton", true, false) as Button
+	var edit_profile_button := _find_button(app, "EDITAR PERFIL")
+	_expect(profile_scroll != null, "The Android profile body must scroll independently from its fixed navigation")
+	_expect(profile_navigation != null and profile_navigation.get_global_rect().end.y <= viewport_size.y + 0.5, "Google login must not push the profile navigation below the Android viewport")
+	_expect(google_button != null and google_button.custom_minimum_size.y >= MobileUIPolicy.MINIMUM_TOUCH_TARGET, "The Android Google login must remain a full-size touch target")
+	_expect(profile_scroll != null and google_button != null and profile_scroll.get_global_rect().intersects(google_button.get_global_rect()), "The Google login must be visible inside the Android profile viewport")
+	if DisplayServer.get_name() != "headless":
+		await create_timer(0.5).timeout
+		var profile_image := app.get_viewport().get_texture().get_image()
+		_expect(profile_image != null and profile_image.save_png("res://.tooling/profile-google-mobile.png") == OK, "The Android profile must allow rendered visual inspection")
+	if profile_scroll != null and edit_profile_button != null:
+		profile_scroll.scroll_vertical = int(profile_scroll.get_v_scroll_bar().max_value)
+		await process_frame
+		_expect(profile_scroll.get_global_rect().intersects(edit_profile_button.get_global_rect()), "Profile actions must remain reachable by touch scrolling")
 	app.call(&"show_shop", "", "cosmetics")
 	await create_timer(1.35).timeout
 	for _shop_layout_frame in range(4):

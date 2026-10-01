@@ -27,6 +27,7 @@ func _run() -> void:
 	_test_content(missions)
 	_test_generator()
 	_test_legacy_bucket_migration(missions)
+	_test_eligibility_and_fallback(missions)
 	_test_rotation_and_history(missions)
 	_reset_state(missions, 1788739199)
 	_test_criteria_and_sets(missions)
@@ -41,6 +42,7 @@ func _run() -> void:
 	missions.state = Dictionary(original_save.get("missions", {})).duplicate(true)
 	missions.persistence_enabled = original_persistence
 	missions.clock_override = -1
+	missions.eligibility_activity_override = null
 	print("MISSION_SYSTEM_TESTS: %d failures" % failures.size())
 	quit(0 if failures.is_empty() else 1)
 
@@ -118,6 +120,49 @@ func _test_legacy_bucket_migration(missions: Node) -> void:
 		check(missions.entries(category).size() == int({"daily":4, "weekly":4, "monthly":3}[category]), "Migração não recompôs a rotação %s" % category)
 	check(missions.state.achievements.has("progress") and missions.state.achievements.has("claimed"), "Migração não normalizou conquistas")
 
+func _test_eligibility_and_fallback(missions: Node) -> void:
+	var expected := {"daily":4, "weekly":4, "monthly":3}
+	missions.eligibility_activity_override = ["quick_match"]
+	_reset_state(missions, 1788739199)
+	for category: String in expected:
+		var selected: Array[Dictionary] = missions.entries(category)
+		check(selected.size() == int(expected[category]), "Perfil restrito ficou sem rotação completa: %s" % category)
+		check(selected.all(func(definition: Dictionary) -> bool: return missions.is_definition_eligible(definition)), "Perfil restrito recebeu missão de modo indisponível: %s" % category)
+		check(selected.any(func(definition: Dictionary) -> bool: return bool(definition.get("generated", false))), "Fallback removeu conteúdo gerado: %s" % category)
+
+	missions.eligibility_activity_override = []
+	_reset_state(missions, 1788825599)
+	for category: String in expected:
+		var selected: Array[Dictionary] = missions.entries(category)
+		check(selected.size() == int(expected[category]), "Fallback universal incompleto: %s" % category)
+		check(selected.all(func(definition: Dictionary) -> bool:
+			var requirements: Dictionary = definition.get("requirements", {})
+			return not requirements.has("activity_in") and not requirements.has("game_mode_in") and not requirements.has("collect")
+		), "Fallback universal incluiu objetivo dependente de modo: %s" % category)
+
+	var preserved_daily: Array[Dictionary] = missions.entries("daily").duplicate(true)
+	missions.state.daily.progress[String(preserved_daily[0].id)] = 2
+	missions.eligibility_activity_override = ["quick_match"]
+	missions.refresh()
+	check(missions.entries("daily") == preserved_daily, "Migração trocou uma rotação ativa do save")
+	check(int(missions.state.daily.progress.get(String(preserved_daily[0].id), 0)) == 2, "Migração apagou progresso da rotação ativa")
+
+	missions.eligibility_activity_override = ["quick_match"]
+	_reset_state(missions, 1788739199)
+	for cycle: int in range(30):
+		missions.clock_override += 86400
+		missions.refresh()
+		for category: String in expected:
+			check(missions.entries(category).all(func(definition: Dictionary) -> bool: return missions.is_definition_eligible(definition)), "Ciclo %d gerou objetivo impossível em %s" % [cycle, category])
+
+	var before_invalid_event: Dictionary = missions.state.duplicate(true)
+	check(missions.record_activity("unknown_mode", {"event_id":"invalid:mode", "completed":true}).is_empty(), "Atividade desconhecida foi aceita")
+	check(missions.record_activity("quick_match", {"event_id":"invalid:incomplete", "completed":false}).is_empty(), "Atividade incompleta foi aceita")
+	check(missions.record_activity("quick_match", {"completed":true}).is_empty(), "Evento sem ID único foi aceito")
+	check(missions.state == before_invalid_event, "Evento inválido alterou o estado de missões")
+	missions.eligibility_activity_override = null
+	_reset_state(missions, 1788739199)
+
 func _test_rotation_and_history(missions: Node) -> void:
 	var expected := {"daily":4, "weekly":4, "monthly":3}
 	for category: String in expected:
@@ -156,14 +201,19 @@ func _test_criteria_and_sets(missions: Node) -> void:
 		"player_balls":6, "opponent_balls":4, "max_deficit":2, "comeback_win":true,
 		"duration_seconds":240.0, "shots":8, "dry_shots":2,
 	}
-	missions.record_activity("quick_match", context)
+	var progress_changes: Array = missions.call("record_activity", "quick_match", context)
+	check(not progress_changes.is_empty(), "Resultado não informou missões que avançaram")
+	check(progress_changes.all(func(change: Variant) -> bool:
+		return change is Dictionary and int(Dictionary(change).get("after", 0)) > int(Dictionary(change).get("before", 0))
+	), "Resumo de progresso contém objetivo sem avanço")
 	check(missions.progress(find_definition(missions, "achievements_first_conversion")) == 1, "Soma de conversões falhou")
 	check(missions.progress(find_definition(missions, "achievements_first_clean_frame")) == 1, "Critério composto sem falta falhou")
 	check(missions.progress(find_definition(missions, "achievements_first_comeback")) == 1, "Critério booleano de virada falhou")
 	check(missions.progress(find_definition(missions, "achievements_first_double")) == 2, "Melhor marca de tacada falhou")
 	var before: Dictionary = missions.state.duplicate(true)
-	missions.record_activity("quick_match", context)
+	var duplicate_changes: Array = missions.call("record_activity", "quick_match", context)
 	check(missions.state == before, "Evento duplicado avançou objetivos")
+	check(duplicate_changes.is_empty(), "Evento duplicado produziu resumo de progresso")
 	for activity: String in ["story_match", "league_match", "tournament_match", "nine_ball", "ten_ball", "odd_even", "mode_61", "time_attack", "precision", "trick_shot", "arcade"]:
 		context.event_id = "set:" + activity
 		missions.record_activity(activity, context)

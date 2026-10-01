@@ -4,7 +4,8 @@ signal changed
 signal completed(title: String, achievement: bool)
 
 const Catalog := preload("res://data/mission_catalog.gd")
-const STATE_VERSION := 2
+const Eligibility := preload("res://data/mission_eligibility.gd")
+const STATE_VERSION := 3
 const SELECTION := {"daily":4, "weekly":4, "monthly":3}
 const HISTORY_LIMITS := {"daily":14, "weekly":10, "monthly":8}
 const PROCESSED_EVENT_LIMIT := 220
@@ -13,9 +14,11 @@ var state: Dictionary = {}
 var catalog: Array[Dictionary] = Catalog.definitions()
 var clock_override: int = -1
 var persistence_enabled := true
+var eligibility_activity_override: Variant = null
 var _reset_timer: Timer
 
 func _ready() -> void:
+	_connect_profile_reload()
 	var saved: Variant = SaveService.data.get("missions", {})
 	state = saved.duplicate(true) if saved is Dictionary else {}
 	refresh()
@@ -24,6 +27,20 @@ func _ready() -> void:
 	_reset_timer.timeout.connect(_on_boundary)
 	add_child(_reset_timer)
 	_schedule_boundary()
+
+func _connect_profile_reload() -> void:
+	if not is_inside_tree():
+		return
+	var profile_manager := get_node_or_null("/root/PlayerProfileManager")
+	var callback := Callable(self, "_reload_from_profile")
+	if profile_manager != null and not profile_manager.is_connected(&"runtime_profile_applied", callback):
+		profile_manager.connect(&"runtime_profile_applied", callback)
+
+func _reload_from_profile(_game_state: Dictionary) -> void:
+	var saved: Variant = SaveService.data.get("missions", {})
+	state = saved.duplicate(true) if saved is Dictionary else {}
+	refresh()
+	changed.emit()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_RESUMED and is_node_ready():
@@ -86,12 +103,15 @@ func progress(definition: Dictionary) -> int:
 func is_claimed(definition: Dictionary) -> bool:
 	return Array(Dictionary(state.get(String(definition.category), {})).get("claimed", [])).has(String(definition.id))
 
-func record_activity(activity: String, source_context: Dictionary) -> void:
-	refresh()
+func record_activity(activity: String, source_context: Dictionary) -> Array[Dictionary]:
+	var changes: Array[Dictionary] = []
 	var event_id := String(source_context.get("event_id", ""))
+	if not Eligibility.is_supported_activity(activity) or event_id.is_empty() or not bool(source_context.get("completed", false)):
+		return changes
+	refresh()
 	var processed: Array = state["processed_events"]
 	if not event_id.is_empty() and processed.has(event_id):
-		return
+		return changes
 	if not event_id.is_empty():
 		processed.append(event_id)
 		if processed.size() > PROCESSED_EVENT_LIMIT:
@@ -107,11 +127,26 @@ func record_activity(activity: String, source_context: Dictionary) -> void:
 			var before := progress(definition)
 			var after := _advance(definition, bucket, context, before)
 			bucket.progress[definition.id] = after
+			if after != before:
+				var complete := after >= int(definition.target)
+				var concealed := bool(definition.get("secret", false)) and not complete
+				changes.append({
+					"id":String(definition.id),
+					"category":category,
+					"title":"Conquista secreta" if concealed else String(definition.title),
+					"before":before,
+					"after":after,
+					"target":int(definition.target),
+					"completed":complete,
+					"achievement":category == "achievements",
+					"reward":reward_label(definition) if complete else "",
+				})
 			if before < int(definition.target) and after >= int(definition.target):
 				_record_completion(definition)
 				completed.emit(String(definition.title), category == "achievements")
 	SaveService.data.missions = state
 	changed.emit()
+	return changes
 
 func claim(id: String, expected_period: String) -> Dictionary:
 	refresh()
@@ -133,6 +168,12 @@ func library_counts() -> Dictionary:
 		result[definition.category] = int(result[definition.category]) + 1
 	return result
 
+func available_activities() -> Array[String]:
+	return Eligibility.available_activities(eligibility_activity_override)
+
+func is_definition_eligible(definition: Dictionary) -> bool:
+	return Eligibility.is_definition_eligible(definition, available_activities())
+
 func _normalize_root() -> void:
 	state.version = STATE_VERSION
 	if not state.has("history") or not state.get("history") is Dictionary:
@@ -153,11 +194,16 @@ func _normalize_bucket(category: String, bucket: Dictionary) -> void:
 		bucket["claimed"] = []
 	if category != "achievements" and (not bucket.has("selected") or not bucket["selected"] is Array or Array(bucket["selected"]).is_empty()):
 		bucket["selected"] = _build_rotation(category, String(bucket.get("period", "")))
+	if category != "achievements" and not bucket.has("eligibility_signature"):
+		# Uma rotação antiga continua intacta até o próximo período. Isso preserva
+		# seu progresso em vez de trocar objetivos silenciosamente durante a migração.
+		bucket["eligibility_signature"] = Eligibility.signature(available_activities())
 
 func _new_bucket(category: String, period: String) -> Dictionary:
 	return {
 		"period":period, "progress":{}, "claimed":[], "streaks":{}, "sets":{},
 		"selected":[] if category == "achievements" else _build_rotation(category, period),
+		"eligibility_signature":"" if category == "achievements" else Eligibility.signature(available_activities()),
 	}
 
 func _build_rotation(category: String, period: String) -> Array[Dictionary]:
@@ -165,7 +211,10 @@ func _build_rotation(category: String, period: String) -> Array[Dictionary]:
 	for definition: Dictionary in catalog:
 		if definition.category == category:
 			curated.append(definition)
-	var generated := Catalog.generated_candidates(category, period)
+	var generated: Array[Dictionary] = Catalog.generated_candidates(category, period)
+	var activities := available_activities()
+	curated = Eligibility.filter_definitions(curated, activities)
+	generated = Eligibility.filter_definitions(generated, activities)
 	_sort_deterministic(curated, category + ":" + period + ":curated")
 	_sort_deterministic(generated, category + ":" + period + ":generated")
 	var selected: Array[Dictionary] = []
@@ -179,6 +228,12 @@ func _build_rotation(category: String, period: String) -> Array[Dictionary]:
 	var last_difficulties := _last_period_values(category, "difficulties")
 	_pick_diverse(curated, selected, int(SELECTION[category]) - 1, recent_ids, recent_semantics, last_tags, last_rewards, last_difficulties)
 	_pick_diverse(generated, selected, int(SELECTION[category]), recent_ids, recent_semantics, last_tags, last_rewards, last_difficulties)
+	if selected.size() < int(SELECTION[category]):
+		var universal: Array[Dictionary] = []
+		for candidate: Dictionary in curated + generated:
+			if Eligibility.is_universal(candidate):
+				universal.append(candidate)
+		_pick_diverse(universal, selected, int(SELECTION[category]), [], [], [], [], [])
 	if selected.size() < int(SELECTION[category]):
 		_pick_diverse(curated + generated, selected, int(SELECTION[category]), [], [], [], [], [])
 	return selected

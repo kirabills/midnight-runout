@@ -26,6 +26,7 @@ func create_game() -> PoolSimulation:
 			&"precision",
 			&"trick_shot",
 			&"arcade",
+			&"lucky_ball",
 			&"challenge",
 		]
 		else &"eight_ball"
@@ -39,7 +40,7 @@ func create_game() -> PoolSimulation:
 			else ChallengeModeManager.current_challenge()
 		)
 		game.configure_challenge(challenge_config)
-	if current_mode == &"lan_versus":
+	if MultiplayerManager.active:
 		game.configure_lan(MultiplayerManager.local_player, MultiplayerManager.is_host)
 
 	var current_cue: Dictionary = GameContent.cue(String(SaveService.data.selected_cue))
@@ -63,7 +64,7 @@ func create_game() -> PoolSimulation:
 		rival_cue,
 	)
 	_connect_game_signals(game)
-	if current_mode == &"lan_versus":
+	if MultiplayerManager.active:
 		_connect_online_signals(game)
 	return game
 
@@ -85,3 +86,4 @@ func _connect_online_signals(game: PoolSimulation) -> void:
 	game.network_cue_pose_requested.connect(MultiplayerManager.send_cue_pose)
 	game.network_authoritative_shot_started.connect(MultiplayerManager.send_authoritative_shot_started)
 	game.network_state_ready.connect(MultiplayerManager.send_state)
+	game.network_resync_requested.connect(MultiplayerManager.request_state_sync)

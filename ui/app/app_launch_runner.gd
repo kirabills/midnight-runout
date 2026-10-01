@@ -22,6 +22,9 @@ func _handle_smoke(launch_args: Array) -> bool:
 	if _has(launch_args, "ai-opening-cue-smoke"):
 		await _run_ai_opening_cue_smoke()
 		return true
+	if _has(launch_args, "lucky-ball-smoke"):
+		await _run_lucky_ball_smoke()
+		return true
 	if _has(launch_args, "mission-smoke"):
 		await _run_mission_smoke()
 		return true
@@ -99,6 +102,9 @@ func _handle_smoke(launch_args: Array) -> bool:
 		_app_root.call("_start_special_mode", &"mode_61")
 		await _run_mode_61_smoke_test()
 		return true
+	if _has(launch_args, "online-mode61-smoke"):
+		await _run_online_mode_61_smoke_test()
+		return true
 	if _has(launch_args, "special-modes-scroll-smoke"):
 		await _run_special_modes_scroll_smoke_test()
 		return true
@@ -114,7 +120,7 @@ func _handle_smoke(launch_args: Array) -> bool:
 	return false
 
 func _run_result_modes_smoke() -> void:
-	var modes: Array[StringName] = [&"eight_ball", &"nine_ball", &"ten_ball", &"odd_even", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade", &"practice"]
+	var modes: Array[StringName] = [&"eight_ball", &"nine_ball", &"ten_ball", &"odd_even", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade", &"lucky_ball", &"practice"]
 	var failed_modes: Array[String] = []
 	SaveService.data = SaveService.defaults()
 	SaveService.data.tutorial_complete = true
@@ -159,7 +165,7 @@ func _run_result_modes_smoke() -> void:
 			failed_modes.append("story (captura)")
 	await AudioService.shutdown_music_for_quit()
 	if failed_modes.is_empty():
-		print("RESULT MODES SMOKE: PASS (8 especiais, partida comum, treino e narrativa só na história)")
+		print("RESULT MODES SMOKE: PASS (9 especiais, partida comum, treino e narrativa só na história)")
 		_app_root.get_tree().quit(0)
 	else:
 		push_error("RESULT MODES SMOKE: %s" % ", ".join(failed_modes))
@@ -181,12 +187,16 @@ func _run_ai_opening_cue_smoke() -> void:
 		if mode_game.ball_in_hand:
 			mode_game._set_ball_in_hand(false)
 		mode_game.queue_redraw()
+		var rack_deadline := Time.get_ticks_msec() + 2200
+		while mode_game._rack_preparation_active() and Time.get_ticks_msec() < rack_deadline:
+			await _app_root.get_tree().process_frame
 		await _app_root.get_tree().create_timer(0.15).timeout
 		if mode_game._cue_sprite == null or not mode_game._cue_sprite.visible:
 			cue_failures.append(String(mode))
-		var cue_image := _app_root.get_viewport().get_texture().get_image()
-		if cue_image.save_png("res://.tooling/table-cue-%s.png" % mode) != OK:
-			cue_failures.append("%s (captura)" % mode)
+		if DisplayServer.get_name() != "headless":
+			var cue_image := _app_root.get_viewport().get_texture().get_image()
+			if cue_image == null or cue_image.save_png("res://.tooling/table-cue-%s.png" % mode) != OK:
+				cue_failures.append("%s (captura)" % mode)
 	_app_root.call("_start_special_mode", &"precision")
 	var match_game := _game()
 	match_game._opening_player_override = 1
@@ -205,8 +215,10 @@ func _run_ai_opening_cue_smoke() -> void:
 	await _app_root.get_tree().create_timer(0.15).timeout
 	var player_cue_seen := match_game._cue_sprite != null and match_game._cue_sprite.visible
 	var turn_restored := match_game.rules.current_player == 0 and match_game._is_local_turn() and not match_game.controls_locked
-	var image := _app_root.get_viewport().get_texture().get_image()
-	var capture_ok := image.save_png("res://.tooling/ai-opening-player-cue.png") == OK
+	var capture_ok := true
+	if DisplayServer.get_name() != "headless":
+		var image := _app_root.get_viewport().get_texture().get_image()
+		capture_ok = image != null and image.save_png("res://.tooling/ai-opening-player-cue.png") == OK
 	await AudioService.shutdown_music_for_quit()
 	if cue_failures.is_empty() and ai_cue_seen and player_cue_seen and turn_restored and capture_ok:
 		print("AI OPENING CUE SMOKE: PASS • taco na mesa nos 8 modos; taco rival e retorno do jogador após abertura da IA")
@@ -215,8 +227,77 @@ func _run_ai_opening_cue_smoke() -> void:
 		push_error("AI OPENING CUE SMOKE: modos=%s rival=%s jogador=%s turno=%s captura=%s" % [", ".join(cue_failures), ai_cue_seen, player_cue_seen, turn_restored, capture_ok])
 		_app_root.get_tree().quit(1)
 
+func _run_lucky_ball_smoke() -> void:
+	SaveService.data.tutorial_complete = true
+	_app_root.call("_start_special_mode", &"lucky_ball")
+	var match_game := _game()
+	var lag_active := match_game._lag_active
+	match_game.aim_angle = 0.0
+	match_game.shot_power = 0.42
+	var lag_shot_started := match_game.shoot()
+	await _app_root.get_tree().physics_frame
+	var lag_cue := match_game._ball_by_number(0)
+	var lag_physics_started := lag_cue != null and lag_cue.velocity.length_squared() > 0.0
+	match_game._opening_player_override = 0
+	match_game._skip_opening_reveal_once = true
+	match_game.lucky_ball_mode.roulette_duration = 0.65
+	match_game.new_match()
+	var reveal_deadline := Time.get_ticks_msec() + 5000
+	while Time.get_ticks_msec() < reveal_deadline and not match_game.lucky_ball_mode.can_shoot():
+		await _app_root.get_tree().process_frame
+	var target := match_game.lucky_ball_mode.target_ball
+	var active_numbers := match_game._active_object_numbers()
+	var lucky_hud := (_app_root.get("safe_root") as Control).find_child("LuckyBallHUD", true, false)
+	var target_ok := target > 0 and active_numbers.has(target)
+	var hud_ok: bool = lucky_hud != null and lucky_hud.visible
+	if match_game.ball_in_hand:
+		match_game._set_ball_in_hand(false)
+	var cue := match_game._ball_by_number(0)
+	var target_ball := match_game._ball_by_number(target)
+	if cue != null and target_ball != null:
+		match_game.aim_angle = cue.position.direction_to(target_ball.position).angle()
+	match_game.shot_power = 0.34
+	var shot_started := match_game.shoot()
+	var shot_deadline := Time.get_ticks_msec() + 18000
+	while Time.get_ticks_msec() < shot_deadline and (match_game._rack_shot_number < 1 or match_game._shot_active):
+		await _app_root.get_tree().process_frame
+	var resolved := match_game._rack_shot_number >= 1 and match_game.lucky_ball_mode.state not in [LuckyBallGameMode.State.SHOT_IN_PROGRESS, LuckyBallGameMode.State.RESOLVING_SHOT]
+	var capture_ok := true
+	if DisplayServer.get_name() != "headless":
+		var image := _app_root.get_viewport().get_texture().get_image()
+		capture_ok = image != null and image.save_png("res://.tooling/lucky-ball-flow.png") == OK
+
+	match_game._opening_player_override = 1
+	match_game._skip_opening_reveal_once = true
+	match_game.lucky_ball_mode.roulette_duration = 0.45
+	match_game.new_match()
+	var ai_deadline := Time.get_ticks_msec() + 35000
+	var ai_shot_seen := false
+	var ai_target_ok := false
+	while Time.get_ticks_msec() < ai_deadline and not match_game._mode_finished:
+		await _app_root.get_tree().process_frame
+		if match_game._special_rival_physical_shot:
+			ai_shot_seen = true
+			var ai_target := match_game.lucky_ball_mode.target_ball
+			var selected := match_game.ai.last_result.selected as AIShotCandidate
+			ai_target_ok = ai_target > 0 and selected != null and selected.object_number == ai_target and (selected.shot_type == &"combination" or selected.target_number == ai_target)
+			break
+	var ai_resolution_deadline := Time.get_ticks_msec() + 18000
+	while ai_shot_seen and Time.get_ticks_msec() < ai_resolution_deadline and match_game._shot_active:
+		await _app_root.get_tree().process_frame
+	var ai_resolved := ai_shot_seen and not match_game._shot_active and match_game._rack_shot_number >= 1
+	await AudioService.shutdown_music_for_quit()
+	if lag_active and lag_shot_started and lag_physics_started and target_ok and hud_ok and shot_started and resolved and capture_ok and ai_shot_seen and ai_target_ok and ai_resolved:
+		print("LUCKY BALL SMOKE: PASS • disputa de saída, roleta dinâmica, alvo real, HUD, tacadas físicas do jogador e da IA, alvo exclusivo e resolução")
+		_app_root.get_tree().quit(0)
+	else:
+		push_error("LUCKY BALL SMOKE: lag=%s lag_shot=%s lag_physics=%s target=%s hud=%s shot=%s resolved=%s capture=%s ai_shot=%s ai_target=%s ai_resolved=%s state=%s" % [lag_active, lag_shot_started, lag_physics_started, target_ok, hud_ok, shot_started, resolved, capture_ok, ai_shot_seen, ai_target_ok, ai_resolved, match_game.lucky_ball_mode.state_name()])
+		_app_root.get_tree().quit(1)
+
 func _handle_simple_visual(launch_args: Array) -> bool:
 	var routes: Array = [
+		["visual-test-first-run-auth", "show_first_run_auth", [true]],
+		["visual-test-first-run-auth-google", "show_first_run_auth", [true]],
 		["visual-test-menu", "show_main_menu", []],
 		["visual-test-rewards-hub", "show_rewards_hub", []],
 		["visual-test-quick-match", "show_quick_match_setup", []],
@@ -234,6 +315,7 @@ func _handle_simple_visual(launch_args: Array) -> bool:
 		["visual-test-missions", "show_missions", []],
 		["visual-test-modes", "show_modes", []],
 		["visual-test-online", "show_lan_lobby", []],
+		["visual-test-online-room", "show_online_room_setup", []],
 	]
 	for route: Array in routes:
 		if _has(launch_args, String(route[0])):
@@ -243,9 +325,138 @@ func _handle_simple_visual(launch_args: Array) -> bool:
 	return false
 
 func _handle_custom_visual(launch_args: Array) -> bool:
+	if _has(launch_args, "visual-test-events"):
+		var tools: RefCounted = EventManager.debug_tools
+		if tools == null or not bool(tools.call("simulate_date", "2026-10-25T12:00:00Z")):
+			push_error("EVENT VISUAL: ferramentas debug indisponíveis")
+			_app_root.get_tree().quit(1)
+			return true
+		tools.call("reset_event_progress", "event_halloween_2026")
+		for match_index: int in range(3):
+			EventManager.record_gameplay_event(&"match_finished", {
+				"completed":true,
+				"won":match_index < 2,
+				"pocketed":5,
+				"mode_id":"eight_ball",
+				"online":false,
+			}, "visual-event-match-%d" % match_index)
+		tools.call("complete_challenge", "event_halloween_2026", "halloween_win_5")
+		_app_root.call("show_events")
+		await _capture(launch_args)
+		return true
+	if _has(launch_args, "visual-test-online-match-result"):
+		_app_root.call("show_main_menu")
+		MultiplayerManager.active = true
+		MultiplayerManager.is_host = false
+		MultiplayerManager.local_player = 1
+		MultiplayerManager.selected_mode = &"mode_61"
+		MultiplayerManager.remote_profile = {"name":"Rival EOS", "avatar":12, "level":27}
+		_app_root.set("current_mode", &"mode_61")
+		_app_root.call("_show_premium_match_result", false, 4, 0, {}, {
+			"score":[48, 61],
+			"mode":"Modo 61 online",
+			"note":"MODO 61 ONLINE • META 61 • 03:24 • SEM RECOMPENSAS",
+			"show_replay":true,
+			"replay_label":"PEDIR REVANCHE",
+			"replay_action":Callable(MultiplayerManager, "request_rematch"),
+			"online_rematch":true,
+			"continue_label":"SAIR DA SALA",
+		})
+		_app_root.set("screen", &"online_match_result")
+		MultiplayerManager.call("_handle_rematch_packet", PoolStateCodec.decode(PoolStateCodec.encode_rematch(1, PoolStateCodec.RematchAction.REQUEST)))
+		await _capture(launch_args)
+		MultiplayerManager.active = false
+		MultiplayerManager.remote_profile.clear()
+		return true
+	if _has(launch_args, "visual-test-online-draw-result"):
+		_app_root.call("show_main_menu")
+		MultiplayerManager.active = true
+		MultiplayerManager.is_host = true
+		MultiplayerManager.local_player = 0
+		MultiplayerManager.remote_profile = {"name":"Rival EOS", "avatar":12, "level":27}
+		_app_root.set("current_mode", &"mode_61")
+		_app_root.call("_show_premium_match_result", false, 7, 0, {}, {
+			"score":[60, 60],
+			"mode":"Modo 61 online",
+			"note":"MODO 61 ONLINE • MESA ENCERRADA • SEM RECOMPENSAS",
+			"draw":true,
+			"headline":"EMPATE",
+			"stats":[
+				{"label":"BOLAS ENCAÇAPADAS", "value":"7", "icon":"●"},
+				{"label":"MAIOR SEQUÊNCIA", "value":"4", "icon":"◆"},
+				{"label":"RESULTADO", "value":"EMPATE", "icon":"="},
+			],
+			"show_replay":true,
+			"replay_label":"PEDIR REVANCHE",
+			"replay_action":Callable(MultiplayerManager, "request_rematch"),
+			"online_rematch":true,
+			"continue_label":"SAIR DA SALA",
+		})
+		_app_root.set("screen", &"online_draw_result")
+		await _capture(launch_args)
+		MultiplayerManager.active = false
+		MultiplayerManager.remote_profile.clear()
+		return true
+	if _has(launch_args, "visual-test-online-social"):
+		_app_root.call("show_main_menu")
+		MultiplayerManager.active = true
+		MultiplayerManager.is_host = true
+		MultiplayerManager.local_player = 0
+		MultiplayerManager.selected_mode = &"eight_ball"
+		MultiplayerManager.remote_profile = {"name":"Rival EOS", "avatar":12, "level":27}
+		_app_root.set("current_mode", &"eight_ball")
+		_app_root.call("show_match")
+		await _app_root.get_tree().process_frame
+		var chat_button := _app_root.find_child("OnlineQuickChatButton", true, false) as Button
+		if chat_button != null:
+			chat_button.pressed.emit()
+		await _capture(launch_args)
+		MultiplayerManager.active = false
+		MultiplayerManager.remote_profile.clear()
+		return true
+	if _has(launch_args, "visual-test-online-ping"):
+		_app_root.call("show_main_menu")
+		MultiplayerManager.active = true
+		MultiplayerManager.is_host = true
+		MultiplayerManager.local_player = 0
+		MultiplayerManager.selected_mode = &"eight_ball"
+		MultiplayerManager.remote_profile = {"name":"Rival EOS", "avatar":12, "level":27}
+		_app_root.set("current_mode", &"eight_ball")
+		_app_root.call("show_match")
+		await _app_root.get_tree().process_frame
+		MultiplayerManager.latency_milliseconds = 64
+		MultiplayerManager.latency_updated.emit(64)
+		_app_root.set("screen", &"online_ping")
+		await _capture(launch_args)
+		MultiplayerManager.active = false
+		MultiplayerManager.remote_profile.clear()
+		MultiplayerManager._reset_protocol_state()
+		return true
+	if _has(launch_args, "visual-test-online-social-message"):
+		_app_root.call("show_main_menu")
+		MultiplayerManager.active = true
+		MultiplayerManager.is_host = true
+		MultiplayerManager.local_player = 0
+		MultiplayerManager.selected_mode = &"eight_ball"
+		MultiplayerManager.remote_profile = {"name":"Rival EOS", "avatar":12, "level":27}
+		_app_root.set("current_mode", &"eight_ball")
+		_app_root.call("show_match")
+		await _app_root.get_tree().process_frame
+		MultiplayerManager.call("_handle_quick_chat_packet", PoolStateCodec.decode(PoolStateCodec.encode_quick_chat(1, 38)))
+		_app_root.set("screen", &"online_social_message")
+		await _capture(launch_args)
+		MultiplayerManager.active = false
+		MultiplayerManager.remote_profile.clear()
+		return true
 	if _has(launch_args, "visual-test-match-result"):
 		_app_root.call("show_main_menu")
-		_app_root.call("_show_premium_match_result", true, 7, 180, {"xp_awarded": 95})
+		_app_root.call("_show_premium_match_result", true, 7, 180, {
+			"xp_awarded":95,
+			"mission_progress":[
+				{"id":"daily_chalk_line", "category":"daily", "title":"Traço de Giz", "before":3, "after":4, "target":4, "completed":true, "reward":"8 XP"},
+				{"id":"weekly_legal_volume", "category":"weekly", "title":"Sete Noites de Disciplina", "before":27, "after":35, "target":60, "completed":false, "reward":""},
+			],
+		})
 		_app_root.set("screen", &"match_result")
 		await _capture(launch_args)
 		return true
@@ -916,6 +1127,58 @@ func _run_mode_61_smoke_test() -> void:
 		_finish_smoke(0)
 	else:
 		push_error("MODE 61 SMOKE: FAIL • vitória=%s reinício=%s reentrada=%s placar_reset=%s hud_reset=%s texto_reset=%s" % [str(victory_ok), str(restart_ok), str(reentry_ok), str(restart_scores_ok), str(restart_hud_present), str(restart_hud_scores)])
+		_finish_smoke(1)
+
+func _run_online_mode_61_smoke_test() -> void:
+	SaveService.data.tutorial_complete = true
+	SaveService.data.mode_61_tutorial_complete = true
+	MultiplayerManager.active = false
+	MultiplayerManager.select_mode(&"mode_61")
+	MultiplayerManager.active = true
+	MultiplayerManager.is_host = true
+	MultiplayerManager.local_player = 0
+	_app_root.call("_on_lan_match_started", 0)
+	await _app_root.get_tree().process_frame
+	await _app_root.get_tree().process_frame
+	var match_game := _game()
+	var mode_hud := _app_root.get("mode_61_hud") as Mode61HUD
+	MultiplayerManager._handle_profile_packet(PoolStateCodec.decode(PoolStateCodec.encode_profile("Rival EOS", 12, 27)))
+	await _app_root.get_tree().process_frame
+	var opponent_name := _app_root.find_child("OnlineOpponentName", true, false) as Label
+	var opponent_portrait := _app_root.find_child("OnlineOpponentPortrait", true, false) as TextureRect
+	var profile_visible := opponent_name != null and opponent_name.visible and opponent_name.text == "Rival EOS" and opponent_portrait != null and opponent_portrait.visible
+	var configured := (
+		match_game != null
+		and match_game.game_mode == &"mode_61"
+		and match_game.lan_mode
+		and match_game.lan_authoritative
+		and mode_hud != null
+	)
+	var opening_started_msec := Time.get_ticks_msec()
+	while configured and match_game._opening_draw_visible and Time.get_ticks_msec() - opening_started_msec < 4500:
+		await _app_root.get_tree().process_frame
+	var opening_completed := configured and not match_game._opening_draw_visible and match_game.ball_in_hand
+	if configured:
+		match_game.point_rules.scores = [20, 17]
+		match_game.point_rules.current_player = 0
+		match_game._first_hit = 3
+		match_game._pocketed_this_shot = [3]
+		match_game._rail_after_contact = true
+		match_game._finish_point_race_network_shot(false)
+	var scored := configured and match_game.point_rules.scores == [23, 17]
+	var state: Dictionary = match_game.get_network_state() if configured else {}
+	var synchronized := StringName(state.get("game_mode", &"")) == &"mode_61" and Array(state.get("point_scores", [])) == [23, 17]
+	if _has(OS.get_cmdline_args() + OS.get_cmdline_user_args(), "capture-ui"):
+		await _capture(OS.get_cmdline_args() + OS.get_cmdline_user_args())
+	MultiplayerManager.active = false
+	MultiplayerManager.is_host = false
+	MultiplayerManager.local_player = 0
+	MultiplayerManager.select_mode(&"eight_ball")
+	if configured and opening_completed and scored and synchronized and profile_visible:
+		print("ONLINE MODE 61 SMOKE: PASS • partida, perfil remoto, HUD, regra autoritativa e snapshot sincronizados")
+		_finish_smoke(0)
+	else:
+		push_error("ONLINE MODE 61 SMOKE: FAIL • configurado=%s abertura=%s perfil=%s placar=%s snapshot=%s" % [configured, opening_completed, profile_visible, scored, synchronized])
 		_finish_smoke(1)
 
 func _run_watch_master_match() -> void:
@@ -1591,7 +1854,7 @@ func _run_mission_smoke() -> void:
 		push_error("MISSION_SMOKE: real match did not progress")
 		_app_root.get_tree().quit(1)
 		return
-	var claim_button: Button = mission_view.find_child(first.id, true, false)
+	var claim_button: Button = mission_view.find_child("Claim_%s" % String(first.id), true, false) as Button
 	if claim_button == null:
 		push_error("MISSION_SMOKE: completed achievement is not visible")
 		_app_root.get_tree().quit(1)

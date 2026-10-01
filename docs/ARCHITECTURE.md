@@ -7,6 +7,11 @@ O projeto separa simulação, regras, decisão da IA, persistência e apresenta�
 - `ai/pool_ai.gd`: avaliação limitada de alvo/caçapa e aplicação de erro por dificuldade.
 - `core/physics_profile.gd`: parâmetros reutilizáveis dos perfis Arcade, Equilibrado e Realista.
 - `autoload/save_service.gd`: dados locais, migração, escrita temporária e backup.
+- `autoload/player_profile_manager.gd`: coordenação offline-first do perfil,
+  autosave, fila transacional e sincronização; detalhes em
+  `docs/PLAYER_PROFILE_EOS.md`.
+- `systems/player_profile/`: schema central, armazenamento atômico, identidade
+  de instalação, conflitos e adapters EOS Player Data Storage independentes da UI.
 - `autoload/audio_service.gd`: mixer híbrido de gravações licenciadas e transientes PCM procedurais.
 - `autoload/eos_manager.gd`: inicialização modular do SDK EOS e autenticação Connect por Device ID.
 - `autoload/eos_lobby_manager.gd`: descoberta, matchmaking, lobby, transporte P2P e janela de reconexão.
@@ -38,7 +43,23 @@ O projeto separa simulação, regras, decisão da IA, persistência e apresenta�
   touch da partida, incluindo relógio, mira contínua, avisos, power-ups,
   resultados e recursos gráficos compartilhados.
 - `ui/app/online_flow.gd`: entrada em salas, matchmaking e eventos de rede da
-  UI; mantém autoridade, transporte EOS e validação física existentes.
+  UI; coordena telas modulares e mantém autoridade, transporte EOS e validação
+  física existentes.
+- `ui/online/online_mode_selection_screen.gd`: primeira etapa do online;
+  apresenta e confirma as regras antes de qualquer operação de lobby.
+- `ui/online/online_room_setup_screen.gd`: segunda etapa do online; contém
+  partida rápida e os fluxos exclusivos de criar/entrar por código.
+- `ui/online/online_mode_card.gd`: representação visual reutilizável dos modos,
+  baseada no catálogo e nos previews reais das bolas.
+- `network/online_mode_catalog.gd`: modos online aceitos, textos e dados dos
+  cartões; evita divergência entre lobby, protocolo e UI.
+- `systems/events/event_manager.gd`: ciclo de vida e API pública dos eventos;
+  recebe configuração, relógio, progresso, rewards e sync por contratos.
+- `systems/events/{providers,challenges,rewards,sync,time}`: domínio offline-first
+  dos eventos e fronteiras de adapters. Nenhum desses módulos depende da UI ou
+  chama o SDK EOS diretamente.
+- `ui/events/`: apresentação responsiva de eventos, desafios e recompensas a
+  partir dos modelos reais e dos sinais do `EventManager`.
 - `ui/app/{campaign,career,tournament,challenge}_flow.gd`: coordenadores dos
   ciclos de entrada e continuidade de cada modo e donos de suas telas;
   `app.gd` preserva apenas as rotas públicas como fachada.
@@ -49,3 +70,13 @@ O projeto separa simulação, regras, decisão da IA, persistência e apresenta�
   as instancia sem mudar os dados, previews ou renderizadores usados em jogo.
 
 Signals conectam a simulação ao HUD. Recursos de domínio não dependem da UI. Novas regras devem expor `legal_targets()` e `evaluate_shot()`; novos modos devem configurar uma partida sem duplicar a simulação.
+
+Detalhes, formato JSON, política de stacking e plano de autoridade EOS estão em
+`docs/EVENT_SYSTEM.md`.
+
+`ui/core/runtime_preferences.gd` aplica preferências por evento, sem varredura
+por frame: áudio, idioma, fontes, contraste, avisos e qualidade da mesa existente.
+`ui/core/ui_translations.gd` registra traduções de textos literais das interfaces
+premium e resolve textos formatados na construção ou atualização da UI.
+`AppNavigator` encaminha Voltar/Escape ao fluxo de confirmação das configurações;
+o Android usa `application/config/quit_on_go_back=false` para preservar esse fluxo.

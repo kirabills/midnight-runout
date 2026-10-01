@@ -1,5 +1,8 @@
 extends Node
 
+const ONLINE_MODES := preload("res://network/online_mode_catalog.gd")
+const ONLINE_SOCIAL := preload("res://network/online_social_catalog.gd")
+
 signal status_changed(message: String, is_error: bool)
 signal room_created(code: String)
 signal match_started(local_player: int)
@@ -8,17 +11,24 @@ signal connection_recovering(seconds_remaining: int)
 signal connection_recovered()
 signal latency_updated(milliseconds: int)
 signal state_received(state: Dictionary)
+signal remote_profile_received(profile: Dictionary)
 signal remote_shot_received(angle: float, power: float, spin: Vector2, cue_id: String)
 signal authoritative_shot_received(angle: float, power: float, spin: Vector2, cue_id: String)
 signal remote_cue_placement_received(placement_position: Vector2, committed: bool)
 signal remote_cue_pose_received(angle: float, power: float, spin: Vector2, phase: int, cosmetic_cue_id: String)
 signal desync_detected()
+signal quick_chat_received(message_id: int)
+signal rematch_state_changed(local_requested: bool, remote_requested: bool)
+signal rematch_started()
 
 const ROOM_CODE_LENGTH := 6
 const ROOM_ALPHABET := "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const PING_INTERVAL_SECONDS := 3.0
+const LATENCY_SMOOTHING_WEIGHT := 0.35
 const INITIAL_SYNC_RETRY_SECONDS := 0.5
 const STATE_ACK_RETRY_SECONDS := 0.35
+const QUICK_CHAT_COOLDOWN_MSEC := 1200
+const REMATCH_RETRY_SECONDS := 0.5
 
 enum MatchState {
 	OFFLINE,
@@ -39,6 +49,9 @@ var local_player: int = 0
 var active: bool = false
 var room_code: String = ""
 var match_state: MatchState = MatchState.OFFLINE
+var selected_mode: StringName = ONLINE_MODES.DEFAULT_MODE
+var remote_profile: Dictionary = {}
+var latency_milliseconds: int = -1
 
 var _rng := RandomNumberGenerator.new()
 var _operation_pending := false
@@ -60,6 +73,18 @@ var _initial_sync_accumulator := 0.0
 var _awaiting_initial_state := false
 var _state_ack_accumulator := 0.0
 var _awaiting_state_ack := false
+var _state_receiver_ready := false
+var _pending_received_state: Dictionary = {}
+var _local_profile_packet := PackedByteArray()
+var _quick_chat_sequence := 0
+var _last_remote_quick_chat_sequence := 0
+var _last_quick_chat_msec := -QUICK_CHAT_COOLDOWN_MSEC
+var _rematch_sequence := 0
+var _last_remote_rematch_sequence := 0
+var _local_rematch_requested := false
+var _remote_rematch_requested := false
+var _rematch_start_pending := false
+var _rematch_retry_accumulator := 0.0
 
 func _ready() -> void:
 	_rng.randomize()
@@ -79,6 +104,7 @@ func create_room() -> Error:
 	if not EOSManager.is_configured():
 		status_changed.emit(EOSManager.configuration_error(), true)
 		return ERR_UNCONFIGURED
+	_reset_protocol_state()
 	_create_room_async()
 	return OK
 
@@ -88,6 +114,7 @@ func find_match() -> Error:
 	if not EOSManager.is_configured():
 		status_changed.emit(EOSManager.configuration_error(), true)
 		return ERR_UNCONFIGURED
+	_reset_protocol_state()
 	_find_match_async()
 	return OK
 
@@ -101,6 +128,7 @@ func join_room(code: String) -> Error:
 	if not EOSManager.is_configured():
 		status_changed.emit(EOSManager.configuration_error(), true)
 		return ERR_UNCONFIGURED
+	_reset_protocol_state()
 	_join_room_async(normalized)
 	return OK
 
@@ -118,8 +146,8 @@ func send_state(state: Dictionary) -> void:
 		return
 	_state_sequence += 1
 	var packet := PoolStateCodec.encode_state(state, _state_sequence)
-	if packet.size() > PoolStateCodec.MAX_PACKET_BYTES:
-		status_changed.emit("Snapshot excedeu o limite do canal EOS e foi descartado.", true)
+	if packet.size() > PoolStateCodec.MAX_STATE_PACKET_BYTES:
+		status_changed.emit("Snapshot excedeu o orçamento seguro do canal EOS e foi descartado.", true)
 		return
 	_last_state_packet = packet
 	_last_state_hash = PoolStateCodec.packet_hash(packet)
@@ -166,6 +194,51 @@ func send_cue_pose(angle: float, power: float, spin: Vector2, phase: int, cosmet
 		cue_pose_requires_reliable_delivery(phase)
 	)
 
+func send_player_profile(profile: Dictionary) -> void:
+	if not active:
+		return
+	var player_name := String(profile.get("name", "Jogador")).strip_edges()
+	if player_name.is_empty():
+		player_name = "Jogador"
+	var avatar := clampi(int(profile.get("avatar", 0)), 0, 255)
+	var level := clampi(int(profile.get("level", 1)), 1, 65535)
+	_local_profile_packet = PoolStateCodec.encode_profile(player_name, avatar, level)
+	EOSLobbyManager.send_packet(_local_profile_packet)
+
+func send_quick_chat(message_id: int) -> bool:
+	if not active or not ONLINE_SOCIAL.is_valid(message_id):
+		return false
+	var now := Time.get_ticks_msec()
+	if now - _last_quick_chat_msec < QUICK_CHAT_COOLDOWN_MSEC:
+		return false
+	_quick_chat_sequence += 1
+	if not EOSLobbyManager.send_packet(PoolStateCodec.encode_quick_chat(_quick_chat_sequence, message_id)):
+		_quick_chat_sequence -= 1
+		return false
+	_last_quick_chat_msec = now
+	return true
+
+func request_rematch() -> Error:
+	if not active:
+		return ERR_UNAVAILABLE
+	if _local_rematch_requested:
+		return ERR_ALREADY_IN_USE
+	_rematch_sequence += 1
+	var packet := PoolStateCodec.encode_rematch(_rematch_sequence, PoolStateCodec.RematchAction.REQUEST)
+	if not EOSLobbyManager.send_packet(packet):
+		_rematch_sequence -= 1
+		return ERR_CANT_CONNECT
+	_local_rematch_requested = true
+	rematch_state_changed.emit(true, _remote_rematch_requested)
+	_try_start_rematch()
+	return OK
+
+func rematch_snapshot() -> Dictionary:
+	return {
+		"local_requested": _local_rematch_requested,
+		"remote_requested": _remote_rematch_requested,
+	}
+
 func reject_remote_action() -> void:
 	if not active or not is_host:
 		return
@@ -186,18 +259,20 @@ func _process(delta: float) -> void:
 		if _state_ack_accumulator >= STATE_ACK_RETRY_SECONDS:
 			_state_ack_accumulator = 0.0
 			EOSLobbyManager.send_packet(_last_state_packet)
+	if _rematch_start_pending and is_host:
+		_rematch_retry_accumulator += delta
+		if _rematch_retry_accumulator >= REMATCH_RETRY_SECONDS:
+			_rematch_retry_accumulator = 0.0
+			_send_rematch_start()
 	_ping_accumulator += delta
 	if _ping_accumulator >= PING_INTERVAL_SECONDS:
-		_ping_accumulator = 0.0
-		_pending_ping_id += 1
-		_pending_ping_started = Time.get_ticks_msec()
-		EOSLobbyManager.send_packet(PoolStateCodec.encode_latency_probe(PoolStateCodec.PacketType.PING, _pending_ping_id))
+		_send_latency_probe()
 
 func _create_room_async() -> void:
 	_operation_pending = true
 	match_state = MatchState.AUTHENTICATING
 	var code := _generate_room_code()
-	var created := await EOSLobbyManager.create_lobby(code, true)
+	var created := await EOSLobbyManager.create_lobby(code, true, selected_mode)
 	_operation_pending = false
 	if not created:
 		match_state = MatchState.OFFLINE
@@ -205,10 +280,11 @@ func _create_room_async() -> void:
 func _find_match_async() -> void:
 	_operation_pending = true
 	match_state = MatchState.MATCHING
-	var joined := await EOSLobbyManager.find_public_match()
+	var joined := await EOSLobbyManager.find_public_match(selected_mode)
 	if joined:
 		_operation_pending = false
 		room_code = EOSLobbyManager.room_code
+		selected_mode = ONLINE_MODES.normalize(EOSLobbyManager.match_mode)
 		is_host = false
 		local_player = 1
 		active = true
@@ -216,7 +292,7 @@ func _find_match_async() -> void:
 		return
 	status_changed.emit("Nenhuma sala disponível • criando uma nova partida pública…", false)
 	var code := _generate_room_code()
-	var created := await EOSLobbyManager.create_lobby(code, true)
+	var created := await EOSLobbyManager.create_lobby(code, true, selected_mode)
 	_operation_pending = false
 	if not created:
 		match_state = MatchState.OFFLINE
@@ -224,10 +300,11 @@ func _find_match_async() -> void:
 func _join_room_async(code: String) -> void:
 	_operation_pending = true
 	match_state = MatchState.MATCHING
-	var joined := await EOSLobbyManager.join_room(code)
+	var joined := await EOSLobbyManager.join_room(code, selected_mode)
 	_operation_pending = false
 	if joined:
 		room_code = code
+		selected_mode = ONLINE_MODES.normalize(EOSLobbyManager.match_mode)
 		is_host = false
 		local_player = 1
 		active = true
@@ -237,6 +314,7 @@ func _join_room_async(code: String) -> void:
 
 func _on_lobby_created(code: String) -> void:
 	room_code = code
+	selected_mode = ONLINE_MODES.normalize(EOSLobbyManager.match_mode)
 	is_host = true
 	local_player = 0
 	active = true
@@ -246,12 +324,16 @@ func _on_lobby_created(code: String) -> void:
 func _on_lobby_ready(lobby_owner: bool) -> void:
 	var was_reconnecting := match_state == MatchState.RECONNECTING
 	is_host = lobby_owner
+	selected_mode = ONLINE_MODES.normalize(EOSLobbyManager.match_mode)
 	local_player = 0 if lobby_owner else 1
 	active = true
+	_state_receiver_ready = was_reconnecting
+	_pending_received_state.clear()
 	_awaiting_initial_state = not lobby_owner and _last_received_state_sequence == 0
 	_initial_sync_accumulator = 0.0
 	match_state = MatchState.STARTING
 	set_process(true)
+	_send_latency_probe()
 	if was_reconnecting:
 		match_state = MatchState.PLAYING
 		connection_recovered.emit()
@@ -259,6 +341,8 @@ func _on_lobby_ready(lobby_owner: bool) -> void:
 			_send_last_state_reliably()
 		elif not lobby_owner:
 			_request_state_sync()
+		if not _local_profile_packet.is_empty():
+			EOSLobbyManager.send_packet(_local_profile_packet)
 		return
 	status_changed.emit("Jogador conectado • iniciando partida EOS…", false)
 	match_started.emit(local_player)
@@ -281,13 +365,20 @@ func _on_packet_received(packet: PackedByteArray) -> void:
 		PoolStateCodec.PacketType.SYNC_REQUEST:
 			if is_host and not _last_state_packet.is_empty():
 				_send_last_state_reliably()
+			if is_host and not _local_profile_packet.is_empty():
+				EOSLobbyManager.send_packet(_local_profile_packet)
 		PoolStateCodec.PacketType.STATE_ACK:
 			_handle_state_ack(message)
 		PoolStateCodec.PacketType.PING:
 			EOSLobbyManager.send_packet(PoolStateCodec.encode_latency_probe(PoolStateCodec.PacketType.PONG, int(message.probe_id)), false)
 		PoolStateCodec.PacketType.PONG:
-			if int(message.probe_id) == _pending_ping_id:
-				latency_updated.emit(maxi(0, Time.get_ticks_msec() - _pending_ping_started))
+			_handle_latency_pong(message)
+		PoolStateCodec.PacketType.PROFILE:
+			_handle_profile_packet(message)
+		PoolStateCodec.PacketType.QUICK_CHAT:
+			_handle_quick_chat_packet(message)
+		PoolStateCodec.PacketType.REMATCH:
+			_handle_rematch_packet(message)
 
 func _handle_state_packet(message: Dictionary) -> void:
 	if is_host:
@@ -298,14 +389,38 @@ func _handle_state_packet(message: Dictionary) -> void:
 			EOSLobbyManager.send_packet(PoolStateCodec.encode_state_ack(sequence, int(message.hash)), false)
 		return
 	_last_received_state_sequence = sequence
-	_awaiting_initial_state = false
 	_initial_sync_accumulator = 0.0
 	var state: Dictionary = message.get("state", {})
+	var authoritative_mode := StringName(state.get("game_mode", selected_mode))
+	if ONLINE_MODES.is_supported(authoritative_mode):
+		# O estado do host é a última autoridade. Isso cobre atributos do lobby que
+		# chegam atrasados no EOS sem deixar o cliente preso em um modo diferente.
+		selected_mode = ONLINE_MODES.normalize(authoritative_mode)
+	_pending_received_state = state.duplicate(true)
 	match_state = MatchState.SHOT_IN_PROGRESS if bool(state.get("shot_active", false)) else (MatchState.FINISHED if bool(state.get("finished", false)) else MatchState.PLAYING)
-	state_received.emit(state)
+	if _state_receiver_ready:
+		_awaiting_initial_state = false
+		state_received.emit(state)
 	# Only the newest ACK matters; a lost ACK is requested again by the host's
 	# reliable settled-state retry without blocking newer client traffic.
 	EOSLobbyManager.send_packet(PoolStateCodec.encode_state_ack(sequence, int(message.hash)), false)
+
+func _send_latency_probe() -> void:
+	_ping_accumulator = 0.0
+	_pending_ping_id += 1
+	_pending_ping_started = Time.get_ticks_msec()
+	EOSLobbyManager.send_packet(PoolStateCodec.encode_latency_probe(PoolStateCodec.PacketType.PING, _pending_ping_id), false)
+
+func _handle_latency_pong(message: Dictionary) -> void:
+	if int(message.get("probe_id", 0)) != _pending_ping_id or _pending_ping_started <= 0:
+		return
+	var measured_milliseconds := maxi(0, Time.get_ticks_msec() - _pending_ping_started)
+	if latency_milliseconds < 0:
+		latency_milliseconds = measured_milliseconds
+	else:
+		latency_milliseconds = int(round(lerpf(float(latency_milliseconds), float(measured_milliseconds), LATENCY_SMOOTHING_WEIGHT)))
+	_pending_ping_started = 0
+	latency_updated.emit(latency_milliseconds)
 
 func _handle_shot_packet(message: Dictionary) -> void:
 	var shot_id := int(message.get("shot_id", 0))
@@ -362,6 +477,72 @@ func _handle_state_ack(message: Dictionary) -> void:
 	_awaiting_state_ack = false
 	_state_ack_accumulator = 0.0
 
+func _handle_profile_packet(message: Dictionary) -> void:
+	var player_name := String(message.get("player_name", "Jogador")).strip_edges()
+	if player_name.is_empty():
+		player_name = "Jogador"
+	remote_profile = {
+		"name": player_name,
+		"avatar": clampi(int(message.get("avatar", 0)), 0, 255),
+		"level": clampi(int(message.get("level", 1)), 1, 65535),
+	}
+	remote_profile_received.emit(remote_profile.duplicate(true))
+
+func _handle_quick_chat_packet(message: Dictionary) -> void:
+	var sequence := int(message.get("sequence", 0))
+	var message_id := int(message.get("message_id", -1))
+	if sequence <= _last_remote_quick_chat_sequence or not ONLINE_SOCIAL.is_valid(message_id):
+		return
+	_last_remote_quick_chat_sequence = sequence
+	quick_chat_received.emit(message_id)
+
+func _handle_rematch_packet(message: Dictionary) -> void:
+	var sequence := int(message.get("sequence", 0))
+	if sequence <= _last_remote_rematch_sequence:
+		return
+	_last_remote_rematch_sequence = sequence
+	var action := int(message.get("action", 0))
+	if action == PoolStateCodec.RematchAction.REQUEST:
+		_remote_rematch_requested = true
+		rematch_state_changed.emit(_local_rematch_requested, true)
+		_try_start_rematch()
+	elif action == PoolStateCodec.RematchAction.START and not is_host:
+		_begin_rematch_round()
+
+func _try_start_rematch() -> void:
+	if not is_host or not _local_rematch_requested or not _remote_rematch_requested:
+		return
+	_rematch_start_pending = true
+	_rematch_retry_accumulator = REMATCH_RETRY_SECONDS
+
+func _send_rematch_start() -> void:
+	if not _rematch_start_pending or not active or not is_host:
+		return
+	_rematch_sequence += 1
+	var packet := PoolStateCodec.encode_rematch(_rematch_sequence, PoolStateCodec.RematchAction.START)
+	if not EOSLobbyManager.send_packet(packet):
+		_rematch_sequence -= 1
+		return
+	_begin_rematch_round()
+
+func _begin_rematch_round() -> void:
+	_local_rematch_requested = false
+	_remote_rematch_requested = false
+	_rematch_start_pending = false
+	_rematch_retry_accumulator = 0.0
+	match_state = MatchState.STARTING
+	_state_receiver_ready = false
+	_pending_received_state.clear()
+	_awaiting_initial_state = not is_host
+	_initial_sync_accumulator = 0.0
+	_awaiting_state_ack = false
+	_state_ack_accumulator = 0.0
+	if is_host:
+		_last_state_packet = PackedByteArray()
+		_last_state_hash = 0
+	rematch_state_changed.emit(false, false)
+	rematch_started.emit()
+
 func _on_opponent_connection_changed(connected: bool) -> void:
 	if connected and match_state == MatchState.RECONNECTING:
 		match_state = MatchState.PLAYING
@@ -370,6 +551,8 @@ func _on_opponent_connection_changed(connected: bool) -> void:
 			_send_last_state_reliably()
 		elif not is_host:
 			_request_state_sync()
+		if not _local_profile_packet.is_empty():
+			EOSLobbyManager.send_packet(_local_profile_packet)
 
 func _on_reconnecting(seconds_remaining: int) -> void:
 	if not active:
@@ -384,6 +567,7 @@ func _on_session_expired() -> void:
 	active = false
 	match_state = MatchState.CANCELLED
 	set_process(false)
+	_reset_protocol_state()
 	opponent_disconnected.emit()
 
 func _forward_status(message: String, is_error: bool) -> void:
@@ -402,15 +586,50 @@ func _reset_protocol_state() -> void:
 	_cue_pose_sequence = 0
 	_last_remote_cue_pose_sequence = 0
 	_ping_accumulator = 0.0
+	_pending_ping_id = 0
+	_pending_ping_started = 0
+	latency_milliseconds = -1
 	_initial_sync_accumulator = 0.0
 	_awaiting_initial_state = false
 	_state_ack_accumulator = 0.0
 	_awaiting_state_ack = false
+	_state_receiver_ready = false
+	_pending_received_state.clear()
+	_local_profile_packet = PackedByteArray()
+	_quick_chat_sequence = 0
+	_last_remote_quick_chat_sequence = 0
+	_last_quick_chat_msec = -QUICK_CHAT_COOLDOWN_MSEC
+	_rematch_sequence = 0
+	_last_remote_rematch_sequence = 0
+	_local_rematch_requested = false
+	_remote_rematch_requested = false
+	_rematch_start_pending = false
+	_rematch_retry_accumulator = 0.0
+	remote_profile.clear()
 
-func _request_state_sync() -> void:
+func request_state_sync() -> void:
 	if not active or is_host:
 		return
 	EOSLobbyManager.send_packet(PoolStateCodec.encode_sync_request(_last_received_state_sequence))
+
+func notify_state_receiver_ready() -> void:
+	if not active:
+		return
+	_state_receiver_ready = true
+	if is_host:
+		return
+	if not _pending_received_state.is_empty():
+		state_received.emit(_pending_received_state.duplicate(true))
+		_awaiting_initial_state = false
+	else:
+		_awaiting_initial_state = true
+	_initial_sync_accumulator = 0.0
+	# Mesmo com um estado retido, peça novamente: o sorteio pode ter mudado de
+	# fase enquanto a cena e o HUD eram construídos no aparelho do convidado.
+	request_state_sync()
+
+func _request_state_sync() -> void:
+	request_state_sync()
 
 static func state_requires_reliable_delivery(state: Dictionary) -> bool:
 	return not bool(state.get("shot_active", false))
@@ -436,3 +655,8 @@ func _valid_shot(angle: float, power: float, spin: Vector2) -> bool:
 
 func normalize_room_code(value: String) -> String:
 	return PoolStateCodec.normalize_room_code(value)
+
+func select_mode(mode: StringName) -> void:
+	if active or _operation_pending:
+		return
+	selected_mode = ONLINE_MODES.normalize(mode)

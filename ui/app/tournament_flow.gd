@@ -57,7 +57,14 @@ func complete_match(player_won: bool, pocketed_count: int) -> Dictionary:
 		progression_context["activity_id"] = "tournament_match"
 		progression_context["stage"] = String(finished_match.get("stage", "groups"))
 		progression_context["champion"] = player_won and String(finished_match.get("stage", "")) == "final"
-		SaveService.record_match(player_won, pocketed_count, 0, false)
+		SaveService.record_match(player_won, pocketed_count, 0, false, {
+			"event_id":"tournament:%s" % String(finished_match.get("match_id", "")),
+			"mode_id":"tournament_match",
+			"mode_label":TournamentManager.stage_label(String(finished_match.get("stage", "groups"))),
+			"opponent":String(_app_root.get("current_npc").get("name", "Adversário")),
+			"player_score":human_score,
+			"opponent_score":opponent_score,
+		})
 		xp_result = ProgressionManager.award_activity(
 			"tournament_match",
 			progression_context,

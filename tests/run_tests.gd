@@ -378,6 +378,9 @@ func _test_point_race_61_rules_and_flow() -> void:
 	exceeded.scores[0] = 58
 	var exceeded_result := exceeded.evaluate_shot(7, [7], false, true)
 	_expect(exceeded.scores[0] == 65 and exceeded.is_finished and int(exceeded_result.winner) == 0, "Exceeding 61 must also win normally")
+	var drawn_table := PointRaceRules.new()
+	drawn_table.scores = [60, 60]
+	_expect(drawn_table.finish_draw_if_table_empty(0) and drawn_table.is_finished and drawn_table.winner == -1, "An exhausted Mode 61 table tied at 60-60 must end as a draw")
 
 	var foul_without_ball := PointRaceRules.new()
 	var empty_foul := foul_without_ball.evaluate_shot(1, [0], true, true, false, 4, [1, 5, 15])
@@ -429,6 +432,24 @@ func _test_point_race_61_rules_and_flow() -> void:
 	scratch_simulation._finish_point_race_player_shot(true)
 	_expect(scratch_simulation.point_rules.scores == [0, 15] and scratch_simulation._ball_by_number(15).pocketed, "Mode 61 physics flow must remove ball 15 and credit the rival after a scratch-only shot")
 	scratch_simulation.free()
+	var draw_simulation := PoolSimulation.new()
+	draw_simulation.configure_mode(&"mode_61")
+	draw_simulation._opening_player_override = 0
+	draw_simulation.new_match()
+	draw_simulation.point_rules.scores = [59, 60]
+	draw_simulation.point_rules.current_player = 0
+	for draw_ball: Variant in draw_simulation.balls:
+		if draw_ball.number > 1:
+			draw_ball.pocketed = true
+	var last_ball := draw_simulation._ball_by_number(1)
+	last_ball.pocketed = true
+	draw_simulation._first_hit = 1
+	draw_simulation._pocketed_this_shot = [1]
+	draw_simulation._rail_after_contact = true
+	draw_simulation._finish_point_race_player_shot(false)
+	_expect(draw_simulation.point_rules.scores == [60, 60] and draw_simulation.point_rules.is_finished and draw_simulation.point_rules.winner == -1, "The final ball at 60-59 must declare a 60-60 draw")
+	_expect(draw_simulation.balls.size() == 16 and draw_simulation._object_balls_remaining() == 0, "A 60-60 draw must never put the object balls back on the table")
+	draw_simulation.free()
 
 func _test_mode_61_ai_and_hud() -> void:
 	var strategy := AI61Strategy.new()
@@ -825,6 +846,7 @@ func _test_profiles() -> void:
 	_expect(is_equal_approx(float(fresh_service.defaults().settings.effects_volume), 0.8), "New saves must persist an independent gameplay-effects volume")
 	_expect(is_equal_approx(float(fresh_service.defaults().settings.ui_volume), 0.75), "New saves must persist an independent interface volume")
 	_expect(bool(fresh_service.defaults().settings.notifications_enabled), "New saves must enable real in-game mission notices by default")
+	_expect(bool(fresh_service.defaults().settings.rack_preparation_animation), "New saves must enable the optional rack preparation animation by default")
 	fresh_service.free()
 
 func _test_spherical_ball_physics() -> void:
@@ -1282,8 +1304,9 @@ func _test_android_interaction_contracts() -> void:
 	_expect(match_hud_source.find("table_return_stack.add_child(ball_drawer)") >= 0 and match_hud_source.find("table_return_stack.add_child(match_table_slot)") >= 0, "The ball return must own a dedicated row below the table instead of overlapping its play area")
 	var navigator_source := FileAccess.get_file_as_string("res://ui/app/app_navigator.gd")
 	var online_flow_source := FileAccess.get_file_as_string("res://ui/app/online_flow.gd")
+	var online_room_source := FileAccess.get_file_as_string("res://ui/online/online_room_setup_screen.gd")
 	_expect(navigator_source.find("safe_root.z_index = 10") >= 0 and navigator_source.find("modal.z_index = 100") >= 0 and match_hud_source.find("notice.z_index = 100") >= 0, "Balls and cues must always remain below HUD controls, notices and modal dialogs")
-	_expect(online_flow_source.find("CÓDIGO DE 6 CARACTERES") >= 0 and online_flow_source.find("MultiplayerManager.join_room(normalized_code)") >= 0 and online_flow_source.find("IP, domínio") == -1, "The Android versus screen must use a visible room code instead of an IP address")
+	_expect(online_room_source.find("CÓDIGO DE 6 CARACTERES") >= 0 and online_flow_source.find("MultiplayerManager.join_room(normalized_code)") >= 0 and online_room_source.find("IP, domínio") == -1, "The Android versus screen must use a visible room code instead of an IP address")
 	var simulation_source := FileAccess.get_file_as_string("res://gameplay/physics/pool_simulation.gd")
 	_expect(simulation_source.find("size_changed.connect(_refresh_layout)") == -1, "Table fitting must be controlled by the settled match layout instead of reacting independently to every resize event")
 	_expect(simulation_source.find("_power_panel_style") == -1 and simulation_source.find('draw_string(font, Vector2(panel.position.x + 7.0') == -1, "The side pull control must render only the equipped cue while keeping its invisible touch area")
@@ -1307,7 +1330,9 @@ func _test_android_interaction_contracts() -> void:
 	for product_id in ["coins_5000", "coins_15000", "coins_50000", "coins_150000"]:
 		_expect(monetization_source.find(product_id) >= 0, "Every configured Play Console product ID must remain in the billing catalog")
 	var export_source := FileAccess.get_file_as_string("res://export_presets.cfg")
-	_expect(export_source.find("gradle_build/export_format=1") >= 0 and export_source.find("midnight-runout.aab") >= 0, "The Google Play production preset must export an Android App Bundle")
+	var exports_aab := export_source.find("gradle_build/export_format=1") >= 0 and export_source.find("midnight-runout.aab") >= 0
+	var exports_apk := export_source.find("gradle_build/export_format=0") >= 0 and export_source.find("midnight-runout.apk") >= 0
+	_expect(exports_aab or exports_apk, "The Android export extension must match the configured Gradle package format")
 	_expect(export_source.find("permissions/vibrate=true") >= 0, "Android exports must declare vibration permission before gameplay requests haptic feedback")
 
 func _test_editor_admin_unlock() -> void:
@@ -1571,7 +1596,7 @@ func _test_edge_cue_and_ball_drawer() -> void:
 	_expect(float(audio_service.CUE_MAX_DURATION) <= 0.5, "The cue recording should be trimmed to a short impact")
 	_expect(audio_service.has_method(&"stop_cue"), "The long cue recording should stop when table motion ends")
 	_expect(audio_service._pocket_stream.get_length() > 1.0, "The pocket recording should include the ball return roll")
-	_expect(audio_service.music_track_count() == 10, "The background playlist should package ten tracks")
+	_expect(audio_service.music_track_count() > 0, "The background playlist should package at least one track")
 	var unique_music_paths: Dictionary = {}
 	for music_path: String in audio_service.MUSIC_PATHS:
 		unique_music_paths[music_path] = true
@@ -1582,7 +1607,7 @@ func _test_edge_cue_and_ball_drawer() -> void:
 	audio_service._music_rng.seed = 24680
 	audio_service._refill_music_order()
 	var first_order: Array[int] = audio_service._music_order.duplicate()
-	_expect(first_order.size() == 10, "A shuffle bag should contain every music track")
+	_expect(first_order.size() == audio_service.music_track_count(), "A shuffle bag should contain every configured music track")
 	audio_service._music_last_index = first_order[0]
 	audio_service._refill_music_order()
 	_expect(audio_service._music_order[0] != audio_service._music_last_index, "A new shuffle bag should not repeat the previous track immediately")

@@ -119,11 +119,19 @@ func evaluate_shot(
 func remaining(player: int) -> int:
 	return maxi(target_score - scores[clampi(player, 0, 1)], 0)
 
+func finish_draw_if_table_empty(object_balls_remaining: int) -> bool:
+	if is_finished or object_balls_remaining > 0 or scores[0] != scores[1]:
+		return false
+	winner = -1
+	is_finished = true
+	return true
+
 func result_snapshot(elapsed_seconds: float = 0.0) -> Dictionary:
 	return {
 		"target": target_score,
 		"scores": scores.duplicate(),
 		"winner": winner,
+		"draw": is_finished and winner < 0,
 		"pocketed_counts": pocketed_counts.duplicate(),
 		"largest_runs": largest_runs.duplicate(),
 		"shot_counts": shot_counts.duplicate(),

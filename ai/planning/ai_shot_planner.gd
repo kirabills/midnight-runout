@@ -109,11 +109,36 @@ func plan_incremental(table: Dictionary, profile: AIDifficultyProfile, personali
 func _apply_simulation_result(candidate: AIShotCandidate, calibrated: Dictionary, result: AIShotResult, table: Dictionary, profile: AIDifficultyProfile) -> void:
 	candidate.simulation = Dictionary(calibrated.simulation)
 	result.simulations_run += int(calibrated.attempts)
+	# Uma rota que encaçapa a branca não é uma decisão aceitável. A penalidade
+	# antiga ainda permitia que ela vencesse quando todas as alternativas tinham
+	# pontuação baixa. O mesmo vale para uma trajetória que, pela desaceleração
+	# real restante, continua diretamente até uma caçapa.
+	if bool(candidate.simulation.get("cue_pocketed", false)) or bool(candidate.simulation.get("projected_cue_scratch", false)):
+		candidate.scratch_risk = 1.0
+		candidate.foul_risk = 1.0
+		candidate.total_score = -INF
+		return
+	if bool(table.get("avoid_wrong_pockets", false)):
+		var accidental_count := 0
+		for value: Variant in Array(candidate.simulation.get("pocketed", [])):
+			var pocketed_number := int(value)
+			if pocketed_number > 0 and pocketed_number != int(table.get("lucky_target", candidate.target_number)):
+				accidental_count += 1
+		var target_first := int(candidate.simulation.get("first_hit", -1)) == int(table.get("lucky_target", -1))
+		if accidental_count > 0 and not target_first:
+			candidate.total_score -= float(accidental_count) * 6200.0
+			candidate.foul_risk = 1.0
 	if not bool(candidate.simulation.get("valid", false)):
 		candidate.total_score -= 1800.0
 		return
 	candidate.predicted_collisions = int(candidate.simulation.get("collisions", 0))
 	candidate.predicted_cue_position = Vector2(candidate.simulation.get("final_cue", candidate.predicted_cue_position))
+	var radius := float(table.get("radius", 12.0))
+	var final_pocket_distance := analyzer.distance_to_nearest_pocket(candidate.predicted_cue_position, table)
+	var simulated_scratch_risk := 1.0 - clampf((final_pocket_distance - radius * 1.5) / (radius * 8.0), 0.0, 1.0)
+	if simulated_scratch_risk > candidate.scratch_risk:
+		candidate.total_score -= (simulated_scratch_risk - candidate.scratch_risk) * 1500.0
+		candidate.scratch_risk = simulated_scratch_risk
 	candidate.next_shot_quality = analyzer.next_shot_quality(candidate.predicted_cue_position, table, [candidate.object_number])
 	if _is_offensive(candidate):
 		var validated_pot := bool(candidate.simulation.get("validated_pot", false))
@@ -129,7 +154,14 @@ func _complete_plan(result: AIShotResult, table: Dictionary, profile: AIDifficul
 			candidate.total_score -= 900.0
 	last_candidates.sort_custom(func(a: AIShotCandidate, b: AIShotCandidate) -> bool: return a.total_score > b.total_score)
 	result.selected = _select_candidate(profile, personality)
-	result.selected.spin = spin_calculator.calculate(result.selected, table, profile, personality)
+	if result.selected == null:
+		var fallback_targets: Array[int] = []
+		for value: Variant in Array(table.get("legal_numbers", [])):
+			fallback_targets.append(int(value))
+		result.selected = _fallback(Dictionary(table.get("cue", {})), fallback_targets, table, profile)
+	# O efeito já participou da simulação física. Recalculá-lo aqui criava uma
+	# trajetória diferente da aprovada e podia transformar uma tacada segura em
+	# scratch durante a execução real.
 	result.state = &"preparing"
 	result.reason = result.selected.reason
 	return _finish(result, started)
@@ -191,19 +223,9 @@ func _generate_candidates_incremental(cue: Dictionary, table: Dictionary, profil
 	if _budget_used() < profile.maximum_candidates and profile.planning_depth >= 2 and profile.combination_frequency >= 0.06:
 		var combination_limit := mini(profile.maximum_candidates, _budget_used() + maxi(5, floori(float(profile.maximum_candidates) / 5.0)))
 		for target_number: int in targets:
-			var first := analyzer.find_ball(table, target_number)
-			for second_value: Variant in Array(table.balls):
-				var second: Dictionary = second_value
-				if bool(second.pocketed) or int(second.number) in [0, target_number]:
-					continue
-				if StringName(table.mode) == &"eight_ball" and not Array(table.legal_numbers).has(int(second.number)):
-					continue
-				for pocket_index: int in pocket_selector.select_pockets(Vector2(first.position), Vector2(second.position), table, 2):
-					var combination_candidate := predictor.combination_candidate(cue, first, second, Vector2(pockets[pocket_index]), pocket_index, table, analyzer, profile)
-					_add_candidate(combination_candidate, table, profile, personality, physics)
-					slice_started = await _incremental_checkpoint(tree, slice_started)
-					if _budget_used() >= combination_limit:
-						break
+			for combination_candidate: AIShotCandidate in _combination_candidates_for_target(cue, target_number, table, profile):
+				_add_candidate(combination_candidate, table, profile, personality, physics)
+				slice_started = await _incremental_checkpoint(tree, slice_started)
 				if _budget_used() >= combination_limit:
 					break
 			if _budget_used() >= combination_limit:
@@ -281,20 +303,34 @@ func _generate_banks(cue: Dictionary, targets: Array[int], table: Dictionary, pr
 					return
 
 func _generate_combinations(cue: Dictionary, targets: Array[int], table: Dictionary, profile: AIDifficultyProfile, personality: AIPersonalityProfile, physics: Dictionary, family_limit: int) -> void:
-	for target_number in targets:
-		var first := analyzer.find_ball(table, target_number)
-		for second_value: Variant in Array(table.balls):
-			var second: Dictionary = second_value
-			if bool(second.pocketed) or int(second.number) in [0, target_number]:
-				continue
-			# In eight-ball, never plan to pocket the opponent's group or an early 8.
-			if StringName(table.mode) == &"eight_ball" and not Array(table.legal_numbers).has(int(second.number)):
-				continue
-			for pocket_index in pocket_selector.select_pockets(Vector2(first.position), Vector2(second.position), table, 2):
-				var candidate := predictor.combination_candidate(cue, first, second, Vector2(Array(table.pockets)[pocket_index]), pocket_index, table, analyzer, profile)
-				_add_candidate(candidate, table, profile, personality, physics)
-				if _budget_used() >= family_limit:
-					return
+	for target_number: int in targets:
+		for candidate: AIShotCandidate in _combination_candidates_for_target(cue, target_number, table, profile):
+			_add_candidate(candidate, table, profile, personality, physics)
+			if _budget_used() >= family_limit:
+				return
+
+func _combination_candidates_for_target(cue: Dictionary, target_number: int, table: Dictionary, profile: AIDifficultyProfile) -> Array[AIShotCandidate]:
+	var result: Array[AIShotCandidate] = []
+	var mode := StringName(table.get("mode", &""))
+	var target := analyzer.find_ball(table, target_number)
+	if target.is_empty() or bool(target.get("pocketed", true)):
+		return result
+	for other_value: Variant in Array(table.get("balls", [])):
+		var other: Dictionary = other_value
+		if bool(other.get("pocketed", true)) or int(other.get("number", -1)) in [0, target_number]:
+			continue
+		var first := target
+		var second := other
+		if mode == &"lucky_ball":
+			# Na Bola da Sorte, a intermediária pode ser qualquer bola, mas quem
+			# precisa cair é sempre o alvo sorteado.
+			first = other
+			second = target
+		elif mode == &"eight_ball" and not Array(table.get("legal_numbers", [])).has(int(other.number)):
+			continue
+		for pocket_index: int in pocket_selector.select_pockets(Vector2(first.position), Vector2(second.position), table, 2):
+			result.append(predictor.combination_candidate(cue, first, second, Vector2(Array(table.pockets)[pocket_index]), pocket_index, table, analyzer, profile))
+	return result
 
 func _generate_kicks(cue: Dictionary, targets: Array[int], table: Dictionary, profile: AIDifficultyProfile, personality: AIPersonalityProfile, physics: Dictionary) -> void:
 	for target_number in targets:
@@ -390,12 +426,12 @@ func _simulation_candidates(table: Dictionary, profile: AIDifficultyProfile) -> 
 	# o orçamento restante em caçapas alternativas, tabelas ou combinações.
 	for number: int in Array(table.get("legal_numbers", [])):
 		for candidate in last_candidates:
-			if candidate.target_number == number and _is_offensive(candidate):
+			if _candidate_scores_number(candidate, number, table) and _is_offensive(candidate):
 				pool.append(candidate)
 				pooled[candidate] = true
 				break
 		for candidate in last_candidates:
-			if candidate.target_number == number and candidate.shot_type == &"direct":
+			if _candidate_scores_number(candidate, number, table) and candidate.shot_type == &"direct":
 				if not pooled.has(candidate) and candidate.success_probability >= maxf(0.68, profile.minimum_success - 0.04):
 					pool.append(candidate)
 					pooled[candidate] = true
@@ -423,6 +459,11 @@ func _simulation_candidates(table: Dictionary, profile: AIDifficultyProfile) -> 
 			selected.append(candidate)
 			seen[candidate] = true
 	return selected
+
+func _candidate_scores_number(candidate: AIShotCandidate, number: int, table: Dictionary) -> bool:
+	if StringName(table.get("mode", &"")) == &"lucky_ball" and candidate.shot_type == &"combination":
+		return candidate.object_number == number
+	return candidate.target_number == number
 
 func _create_power_search_job(candidate: AIShotCandidate, table: Dictionary, profile: AIDifficultyProfile, physics: Dictionary) -> Dictionary:
 	var estimated_power := candidate.power
@@ -623,9 +664,17 @@ func _simulate_trial_incremental(candidate: AIShotCandidate, table: Dictionary, 
 	return trial
 
 func _select_candidate(profile: AIDifficultyProfile, personality: AIPersonalityProfile) -> AIShotCandidate:
-	var best := last_candidates[0]
+	var selectable: Array[AIShotCandidate] = []
+	for candidate: AIShotCandidate in last_candidates:
+		if bool(candidate.simulation.get("cue_pocketed", false)) or bool(candidate.simulation.get("projected_cue_scratch", false)):
+			continue
+		selectable.append(candidate)
+	if selectable.is_empty():
+		return null
+	selectable.sort_custom(func(a: AIShotCandidate, b: AIShotCandidate) -> bool: return a.total_score > b.total_score)
+	var best := selectable[0]
 	if _is_offensive(best) and not best.simulation.is_empty() and not bool(best.simulation.get("validated_pot", false)):
-		for alternative in last_candidates:
+		for alternative in selectable:
 			if alternative.shot_type in [&"safety", &"kick"] and bool(alternative.simulation.get("valid", false)) and not bool(alternative.simulation.get("cue_pocketed", false)):
 				return alternative
 	# Dificuldade não sorteia decisões ruins. Todos os níveis escolhem a melhor
@@ -635,7 +684,7 @@ func _select_candidate(profile: AIDifficultyProfile, personality: AIPersonalityP
 	var reliable: AIShotCandidate = null
 	var reliable_rank := -INF
 	var same_ball_reliable: AIShotCandidate = null
-	for candidate in last_candidates:
+	for candidate in selectable:
 		if not _is_offensive(candidate):
 			continue
 		# Uma encaçapada fisicamente confirmada não deve ser descartada por uma

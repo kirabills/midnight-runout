@@ -53,6 +53,14 @@ func complete_match(player_won: bool, pocketed_count: int) -> Dictionary:
 	progression_context["promoted"] = bool(season_outcome.get("promoted", false))
 	progression_context["league_champion"] = bool(season_outcome.get("champion", false))
 	var fallback_event_id := String(_app_root.get("_progression_match_event_id"))
+	SaveService.record_recent_match(player_won, pocketed_count, {
+		"event_id":"league:%s" % String(match_snapshot.get("id", fallback_event_id)),
+		"mode_id":"league_match",
+		"mode_label":"Partida de Liga",
+		"opponent":String(_app_root.get("current_npc").get("name", "Adversário")),
+		"player_score":int(result.get("player_score", -1)),
+		"opponent_score":int(result.get("opponent_score", -1)),
+	}, false)
 	var xp_result: Dictionary = ProgressionManager.award_activity(
 		"league_match",
 		progression_context,

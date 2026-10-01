@@ -209,6 +209,8 @@ func _finish_simulation_job(job: Dictionary) -> void:
 	var captured_pockets: Dictionary = job.captured_pockets
 	var target_pocketed := pocketed_numbers.has(intended_number)
 	var cue_pocketed := pocketed_numbers.has(0)
+	var cue_velocity := Vector2(cue.velocity)
+	var projected_cue_scratch := not cue_pocketed and _projects_into_pocket(Vector2(cue.position), cue_velocity, Vector2(job.table_size), Array(job.pockets), float(job.radius), Dictionary(job.physics))
 	var legal_first_hit := int(job.first_hit) == candidate.target_number
 	var final_cue := Vector2(cue.position)
 	var intended_ball := _find(states, intended_number)
@@ -221,8 +223,10 @@ func _finish_simulation_job(job: Dictionary) -> void:
 		"target_pocketed": target_pocketed,
 		"intended_pocket_matched": intended_pocket_matched,
 		"cue_pocketed": cue_pocketed,
+		"projected_cue_scratch": projected_cue_scratch,
 		"pocketed": pocketed_numbers,
 		"final_cue": final_cue,
+		"final_cue_velocity": cue_velocity,
 		"target_final": target_final,
 		"target_pocket_distance": target_final.distance_to(candidate.pocket),
 		"target_pocket_speed": float(pocket_speeds.get(intended_number, 0.0)),
@@ -230,6 +234,33 @@ func _finish_simulation_job(job: Dictionary) -> void:
 		"collisions": int(job.collision_count),
 	}
 	job.done = true
+
+func _projects_into_pocket(position: Vector2, velocity: Vector2, table_size: Vector2, pockets: Array, radius: float, physics: Dictionary) -> bool:
+	var speed := velocity.length()
+	if speed <= float(physics.get("sleep_speed", 2.6)):
+		return false
+	var direction := velocity / speed
+	var rolling_deceleration := float(physics.get("cloth_deceleration", 78.0))
+	var sliding_deceleration := float(physics.get("sliding_deceleration", 128.0)) * 0.34
+	var conservative_deceleration := maxf(minf(rolling_deceleration, sliding_deceleration), 1.0)
+	var stopping_distance := speed * speed / (2.0 * conservative_deceleration)
+	var edge_distance := INF
+	if direction.x > 0.0001:
+		edge_distance = minf(edge_distance, (table_size.x - position.x) / direction.x)
+	elif direction.x < -0.0001:
+		edge_distance = minf(edge_distance, -position.x / direction.x)
+	if direction.y > 0.0001:
+		edge_distance = minf(edge_distance, (table_size.y - position.y) / direction.y)
+	elif direction.y < -0.0001:
+		edge_distance = minf(edge_distance, -position.y / direction.y)
+	var finish := position + direction * minf(stopping_distance, maxf(edge_distance, 0.0) + radius)
+	for pocket_value: Variant in pockets:
+		var pocket := Vector2(pocket_value)
+		var capture_radius := 21.5 if absf(pocket.x - table_size.x * 0.5) <= 1.0 else 22.5
+		var closest := Geometry2D.get_closest_point_to_segment(pocket, position, finish)
+		if closest.distance_to(pocket) <= capture_radius:
+			return true
+	return false
 
 func _apply_motion_decay(ball: Dictionary, delta: float, radius: float, maximum_speed: float, physics: Dictionary) -> void:
 	var velocity := Vector2(ball.velocity)
@@ -252,7 +283,7 @@ func _apply_motion_decay(ball: Dictionary, delta: float, radius: float, maximum_
 		ball.angular_velocity = angular_velocity.lerp(rolling_angular, transition)
 	else:
 		ball.rolling_ratio = move_toward(float(ball.rolling_ratio), 1.0, float(physics.get("rolling_transition_rate", 9.0)) * delta)
-		ball.velocity = velocity.move_toward(Vector2.ZERO, float(physics.get("cloth_deceleration", 72.0)) * delta)
+		ball.velocity = velocity.move_toward(Vector2.ZERO, float(physics.get("cloth_deceleration", 78.0)) * delta)
 		if Vector2(ball.velocity).length() < sleep_speed * 4.0:
 			ball.velocity = Vector2(ball.velocity) * exp(-float(physics.get("low_speed_damping", 7.5)) * delta)
 		ball.angular_velocity = Vector2(Vector2(ball.velocity).y, -Vector2(ball.velocity).x) / radius
@@ -286,16 +317,16 @@ func _check_pocket_or_cushion(ball: Dictionary, delta: float, radius: float, tab
 	var bounced := _resolve_cushion_collision(ball, radius, table_size, cushion_segments, candidate, physics)
 	if float(Vector2(ball.position).x) < radius:
 		ball.position = Vector2(radius, Vector2(ball.position).y)
-		bounced = _apply_cushion_response(ball, Vector2.RIGHT, candidate, physics) or bounced
+		bounced = _apply_cushion_response(ball, Vector2.RIGHT, radius, candidate, physics) or bounced
 	elif float(Vector2(ball.position).x) > table_size.x - radius:
 		ball.position = Vector2(table_size.x - radius, Vector2(ball.position).y)
-		bounced = _apply_cushion_response(ball, Vector2.LEFT, candidate, physics) or bounced
+		bounced = _apply_cushion_response(ball, Vector2.LEFT, radius, candidate, physics) or bounced
 	if float(Vector2(ball.position).y) < radius:
 		ball.position = Vector2(Vector2(ball.position).x, radius)
-		bounced = _apply_cushion_response(ball, Vector2.DOWN, candidate, physics) or bounced
+		bounced = _apply_cushion_response(ball, Vector2.DOWN, radius, candidate, physics) or bounced
 	elif float(Vector2(ball.position).y) > table_size.y - radius:
 		ball.position = Vector2(Vector2(ball.position).x, table_size.y - radius)
-		bounced = _apply_cushion_response(ball, Vector2.UP, candidate, physics) or bounced
+		bounced = _apply_cushion_response(ball, Vector2.UP, radius, candidate, physics) or bounced
 
 func _resolve_cushion_collision(ball: Dictionary, radius: float, table_size: Vector2, segments: Array[PackedVector2Array], candidate: AIShotCandidate, physics: Dictionary) -> bool:
 	var collision_radius := radius + float(physics.get("jaw_face_thickness", DEFAULT_JAW_FACE_THICKNESS))
@@ -319,20 +350,27 @@ func _resolve_cushion_collision(ball: Dictionary, radius: float, table_size: Vec
 		if normal.length_squared() < 0.5:
 			normal = edge.orthogonal().normalized()
 		ball.position = closest + normal * collision_radius
-		return _apply_cushion_response(ball, normal, candidate, physics)
+		return _apply_cushion_response(ball, normal, radius, candidate, physics)
 	return false
 
-func _apply_cushion_response(ball: Dictionary, normal: Vector2, _candidate: AIShotCandidate, physics: Dictionary) -> bool:
+func _apply_cushion_response(ball: Dictionary, normal: Vector2, radius: float, _candidate: AIShotCandidate, physics: Dictionary) -> bool:
 	var incoming_speed := Vector2(ball.velocity).dot(normal)
 	if incoming_speed >= 0.0:
 		return false
 	var tangent := normal.orthogonal()
 	var tangent_speed := Vector2(ball.velocity).dot(tangent)
-	var normal_speed := -incoming_speed * float(physics.get("cushion_restitution", 0.82))
+	var normal_speed := -incoming_speed * float(physics.get("cushion_restitution", 0.72))
 	var retained_tangent := tangent_speed * (1.0 - float(physics.get("cushion_tangent_friction", 0.045)))
 	var side_kick := float(Vector2(ball.spin).x) * absf(incoming_speed) * float(physics.get("side_spin_cushion_factor", 0.18))
 	ball.velocity = normal * normal_speed + tangent * (retained_tangent + side_kick)
 	ball.spin = Vector2(float(Vector2(ball.spin).x) * 0.58, Vector2(ball.spin).y)
+	# Replica a retomada de rolamento aplicada pela mesa real depois da tabela.
+	# Sem isto a IA previa uma bola ainda deslizando, com distância e ângulo de
+	# parada diferentes dos que seriam executados no jogo.
+	var angular_velocity := Vector2(ball.angular_velocity)
+	angular_velocity.x = lerpf(angular_velocity.x, float(Vector2(ball.velocity).y) / radius, 0.42)
+	angular_velocity.y = lerpf(angular_velocity.y, -float(Vector2(ball.velocity).x) / radius, 0.42)
+	ball.angular_velocity = angular_velocity
 	return true
 
 func _cushion_collision_segments(table_size: Vector2, physics: Dictionary) -> Array[PackedVector2Array]:

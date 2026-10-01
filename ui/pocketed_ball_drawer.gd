@@ -79,10 +79,32 @@ func remove_ball(number: int) -> void:
 	for index in range(_entries.size() - 1, -1, -1):
 		if int(_entries[index].number) == number:
 			_entries.remove_at(index)
+			_compact_collection()
 			_pulse = 0.7
 			set_process(true)
 			queue_redraw()
 			return
+
+func _compact_collection() -> void:
+	# Retarget only on removal. Waiting arrivals reserve no slot; an arrival that
+	# has already pushed the collection keeps its place in the physical order.
+	var collection: Array[Dictionary] = []
+	for entry: Dictionary in _entries:
+		if float(entry.progress) >= 1.0 or bool(entry.push_started):
+			collection.append(entry)
+	if collection.is_empty():
+		return
+	collection.sort_custom(func(left: Dictionary, right: Dictionary) -> bool: return float(left.target_x) < float(right.target_x))
+	var center_x := _outlet_x(1)
+	var anchor_index := 0
+	var closest_distance := INF
+	for index: int in range(collection.size()):
+		var distance := absf(float(collection[index].target_x) - center_x)
+		if distance < closest_distance:
+			closest_distance = distance
+			anchor_index = index
+	for index: int in range(collection.size()):
+		collection[index].target_x = center_x + float(index - anchor_index) * BALL_SPACING
 
 func _process(delta: float) -> void:
 	var animating := _reveal < 1.0
@@ -111,6 +133,7 @@ func _process(delta: float) -> void:
 			var progress_per_second := BALL_CENTER_PROGRESS_PER_SECOND if route_index == 1 else BALL_ROUTE_PROGRESS_PER_SECOND
 			entry.progress = minf(1.0, old_progress + delta * progress_per_second)
 			if not bool(entry.push_started) and float(entry.progress) >= COLLECTION_PUSH_PROGRESS:
+				_prepare_arrival(entry_index)
 				entry.push_started = true
 				_apply_arrival_push(entry_index)
 			if float(entry.progress) >= 1.0:
@@ -204,8 +227,8 @@ func _prepare_arrival(entry_index: int) -> void:
 		if other_index == entry_index or float(_entries[other_index].progress) < 1.0:
 			continue
 		settled_count += 1
-		leftmost = minf(leftmost, float(_entries[other_index].x))
-		rightmost = maxf(rightmost, float(_entries[other_index].x))
+		leftmost = minf(leftmost, float(_entries[other_index].target_x))
+		rightmost = maxf(rightmost, float(_entries[other_index].target_x))
 	var target_x := center_x
 	if settled_count > 0 and route_index == 0:
 		target_x = leftmost - BALL_SPACING
@@ -224,7 +247,7 @@ func _apply_arrival_push(entry_index: int) -> void:
 	for other_index in range(_entries.size()):
 		if other_index == entry_index or float(_entries[other_index].progress) < 1.0:
 			continue
-		if float(_entries[other_index].x) < center_x - 0.5:
+		if float(_entries[other_index].target_x) < center_x - 0.5:
 			left_count += 1
 		else:
 			right_count += 1
@@ -233,7 +256,7 @@ func _apply_arrival_push(entry_index: int) -> void:
 		if other_index == entry_index or float(_entries[other_index].progress) < 1.0:
 			continue
 		var other: Dictionary = _entries[other_index]
-		var other_x := float(other.x)
+		var other_x := float(other.target_x)
 		if absf(other_x - center_x) <= 0.5 or (other_x - center_x) * center_side > 0.0:
 			other.target_x = float(other.target_x) + center_side * BALL_SPACING
 

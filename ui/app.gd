@@ -17,6 +17,7 @@ const CHALLENGE_FLOW := preload("res://ui/app/challenge_flow.gd")
 const CAREER_FLOW := preload("res://ui/app/career_flow.gd")
 const TOURNAMENT_FLOW := preload("res://ui/app/tournament_flow.gd")
 const CAMPAIGN_FLOW := preload("res://ui/app/campaign_flow.gd")
+const FIRST_RUN_AUTH_FLOW := preload("res://ui/app/first_run_auth_flow.gd")
 
 var PoolSimulationScene: Script:
 	get:
@@ -86,6 +87,7 @@ var _challenge_flow := CHALLENGE_FLOW.new(self)
 var _career_flow := CAREER_FLOW.new(self)
 var _tournament_flow := TOURNAMENT_FLOW.new(self)
 var _campaign_flow := CAMPAIGN_FLOW.new(self)
+var _first_run_auth_flow := FIRST_RUN_AUTH_FLOW.new(self)
 const EDITOR_ADMIN_UNLOCK_CODE := "MIDNIGHT-TESTE-60"
 
 const COLOR_CYAN := Color("#19dc7b")
@@ -115,6 +117,7 @@ const SPECIAL_MODES := [
 	{"id": &"precision", "name": "DESAFIO DE PRECISÃO", "subtitle": "4 alvos • 6 tacadas", "description": "Corrida contra o rival: seja o primeiro a encaçapar quatro alvos, com no máximo seis tacadas.", "reward": 100},
 	{"id": &"trick_shot", "name": "TRICK SHOT", "subtitle": "3 alvos • 3 tentativas", "description": "Use efeito e tabelas para marcar três alvos antes do rival. Faltas não pontuam.", "reward": 150},
 	{"id": &"arcade", "name": "ARCADE COMBO", "subtitle": "Meta: 1.500 pontos", "description": "Corrida até 1.500 pontos: bolas legais consecutivas multiplicam o combo; uma falta zera a sequência.", "reward": 165},
+	{"id": &"lucky_ball", "name": "BOLA DA SORTE", "subtitle": "Roleta dinâmica • alvo único", "description": "A cada turno, a roleta escolhe seu alvo. Encaçape a bola sorteada e faça mais pontos que seu adversário.", "reward": 145, "icon_slot": "lucky_ball"},
 ]
 
 
@@ -199,7 +202,8 @@ func _ready() -> void:
 	show_splash()
 	await get_tree().create_timer(1.15).timeout
 	if screen == &"splash":
-		show_main_menu()
+		if not _first_run_auth_flow.show_if_required():
+			show_main_menu()
 
 func _configure_mobile_orientation() -> void:
 	if not DisplayServer.has_feature(DisplayServer.FEATURE_ORIENTATION):
@@ -217,6 +221,8 @@ func _start_global_preload() -> void:
 	await LoadingManager.preload_resources(STARTUP_RESOURCE_PATHS, &"default")
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST and is_node_ready():
+		_app_navigator.handle_native_back()
 	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready():
 		if screen == &"menu":
 			# TranslationServer notifica a arvore enquanto ela ainda pode estar
@@ -245,6 +251,9 @@ func show_splash() -> void:
 func show_main_menu() -> void:
 	_app_shell.show_main_menu()
 
+func show_first_run_auth(force: bool = false) -> void:
+	_first_run_auth_flow.show(force)
+
 func show_play_mode_selection() -> void:
 	_app_shell.show_play_mode_selection()
 
@@ -253,6 +262,9 @@ func show_competition_hub(section: StringName = &"leagues") -> void:
 
 func show_rewards_hub() -> void:
 	_app_shell.show_rewards_hub()
+
+func show_events() -> void:
+	_app_shell.show_events()
 
 func show_challenge_map() -> void:
 	_challenge_flow.show_map()
@@ -369,6 +381,9 @@ func _start_special_mode(mode: StringName) -> void:
 func show_lan_lobby() -> void:
 	_online_flow.show_lobby()
 
+func show_online_room_setup() -> void:
+	_online_flow.show_room_setup()
+
 func _leave_lan_lobby() -> void:
 	_online_flow.leave_lobby()
 
@@ -396,6 +411,9 @@ func _on_lan_match_started(player: int) -> void:
 func _on_lan_state_received(state: Dictionary) -> void:
 	_online_flow.on_state_received(state)
 
+func _on_online_profile_received(profile: Dictionary) -> void:
+	_match_hud.on_remote_profile_received(profile)
+
 func _on_lan_remote_shot(angle: float, power: float, spin: Vector2, cue_id: String) -> void:
 	_online_flow.on_remote_shot(angle, power, spin, cue_id)
 
@@ -416,6 +434,9 @@ func _on_online_connection_recovered() -> void:
 
 func _on_lan_opponent_disconnected() -> void:
 	_online_flow.on_opponent_disconnected()
+
+func _on_online_rematch_started() -> void:
+	_online_flow.on_rematch_started()
 
 func show_modes() -> void:
 	screen = &"modes"
@@ -550,12 +571,12 @@ func show_match() -> void:
 	_app_navigator.attach_match_layer(game)
 	_match_hud.build_match(game)
 	var editor_story_test := story_match_active and _editor_story_unlock_all
-	if current_mode == &"mode_61" and not bool(SaveService.data.get("mode_61_tutorial_complete", false)) and not _automated_preview and not editor_story_test:
+	if current_mode == &"mode_61" and not MultiplayerManager.active and not bool(SaveService.data.get("mode_61_tutorial_complete", false)) and not _automated_preview and not editor_story_test:
 		show_mode_61_tutorial.call_deferred()
-	elif current_mode != &"lan_versus" and not bool(SaveService.data.tutorial_complete) and not _automated_preview and not editor_story_test:
+	elif not MultiplayerManager.active and current_mode != &"lan_versus" and not bool(SaveService.data.tutorial_complete) and not _automated_preview and not editor_story_test:
 		show_controls_tutorial.call_deferred()
 	if mode_61_hud != null:
-		mode_61_hud.update_scores(game.point_rules.scores.duplicate(), game.point_rules.current_player, -1, 0, [], "PRIMEIRO A 61 VENCE", false)
+		_match_hud.reset_mode_61(game)
 	_sync_match_input_state.call_deferred()
 
 func _powerup_total() -> int:
@@ -698,7 +719,7 @@ func _start_new_story_campaign() -> void:
 	_campaign_flow.start_new()
 
 func _is_special_mode() -> bool:
-	return current_mode in [&"nine_ball", &"ten_ball", &"odd_even", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade", &"challenge"]
+	return current_mode in [&"nine_ball", &"ten_ball", &"odd_even", &"mode_61", &"time_attack", &"precision", &"trick_shot", &"arcade", &"lucky_ball", &"challenge"]
 
 func _current_mode_name() -> String:
 	if current_mode == &"challenge":
@@ -748,6 +769,15 @@ func _on_monetization_message(message: String) -> void:
 
 func show_settings() -> void:
 	_commerce_flow.show_settings()
+
+func _on_runtime_profile_applied(game_state: Dictionary) -> void:
+	_commerce_flow.apply_preferences(Dictionary(game_state.get("settings", {})))
+
+func _on_event_notification(event_id: String, reward_id: String = "") -> void:
+	if reward_id.is_empty():
+		_app_shell.on_event_started(event_id)
+	else:
+		_app_shell.on_event_reward_available(event_id, reward_id)
 
 func _on_settings_finished(_saved: bool, was_playing: bool) -> void:
 	_close_modal()
