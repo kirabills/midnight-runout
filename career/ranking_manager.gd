@@ -1,27 +1,32 @@
 class_name CareerRankingManager
 extends RefCounted
 
-static func update_after_match(state: Dictionary, player: Dictionary, won: bool, opponent_overall: int, importance: float = 1.0) -> Dictionary:
+static func update_after_match(state: Dictionary, player: Dictionary, _won: bool, _opponent_overall: int, _importance: float = 1.0) -> Dictionary:
 	var ranking: Dictionary = state.get("ranking", {})
-	var points: int = int(ranking.get("points", 120))
-	var player_overall: int = int(player.get("overall", 55))
-	var delta: int = roundi((10.0 + maxf(0.0, float(opponent_overall - player_overall)) * 0.7) * importance) if won else -roundi(4.0 * importance)
-	points = maxi(0, points + delta)
+	var old_points: int = int(ranking.get("points", player.get("ranking_points", 0)))
 	var old_position: int = int(ranking.get("position", 72))
-	var ranked: Array[Dictionary] = rebuild_rankings(Dictionary(state.get("season", {})))
-	var new_position: int = old_position
-	for index in range(ranked.size()):
-		if String(ranked[index].get("id", "")) == CareerSeasonManager.PLAYER_ID:
-			new_position = index + 1
-			break
-	ranking["points"] = points
-	ranking["position"] = new_position
-	ranking["best_position"] = mini(int(ranking.get("best_position", old_position)), new_position)
+	sync_state(state)
+	var updated: Dictionary = state.get("ranking", {})
+	return {"delta":int(updated.get("points", 0)) - old_points,
+		"old_position":old_position, "new_position":int(updated.get("position", old_position))}
+
+static func sync_state(state: Dictionary) -> void:
+	var ranking: Dictionary = state.get("ranking", {})
+	var season: Dictionary = state.get("season", {})
+	for competitor: Dictionary in rebuild_rankings(season):
+		var source: Dictionary = CareerSeasonManager.competitor_by_id(season, String(competitor.get("id", "")))
+		source["ranking_position"] = int(competitor["ranking_position"])
+		source["best_ranking"] = mini(int(source.get("best_ranking", 72)), int(competitor["ranking_position"]))
+		if String(competitor.get("id", "")) == CareerSeasonManager.PLAYER_ID:
+			ranking["points"] = int(competitor.get("ranking_points", 0))
+			ranking["position"] = int(competitor["ranking_position"])
+			ranking["best_position"] = mini(int(ranking.get("best_position", 72)), int(competitor["ranking_position"]))
 	state["ranking"] = ranking
-	return {"delta":delta, "old_position":old_position, "new_position":new_position}
 
 static func rebuild_rankings(season: Dictionary) -> Array[Dictionary]:
-	var competitors: Array[Dictionary] = CareerSeasonManager.all_competitors(season)
+	var competitors: Array[Dictionary] = []
+	for source: Dictionary in CareerSeasonManager.all_competitors(season):
+		competitors.append(source.duplicate(true))
 	competitors.sort_custom(func(left: Dictionary, right: Dictionary) -> bool:
 		if int(left.get("ranking_points", 0)) == int(right.get("ranking_points", 0)):
 			if int(left.get("wins", 0)) == int(right.get("wins", 0)):
@@ -31,7 +36,6 @@ static func rebuild_rankings(season: Dictionary) -> Array[Dictionary]:
 	)
 	for index in range(competitors.size()):
 		competitors[index]["ranking_position"] = index + 1
-		competitors[index]["best_ranking"] = mini(int(competitors[index].get("best_ranking", index + 1)), index + 1)
 	return competitors
 
 static func ranking_scope(season: Dictionary, division_id: String = "") -> Array[Dictionary]:

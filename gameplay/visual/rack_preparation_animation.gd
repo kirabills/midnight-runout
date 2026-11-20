@@ -3,13 +3,18 @@ extends Node2D
 ## Apresentação visual do rack. Não altera posições, velocidades ou regras físicas.
 
 signal completed
+signal balls_arrived
 
 const DURATION := 2.0
-const ARRIVAL_END := 0.66
-const EXIT_START := 0.72
+const TRAVEL_DURATION := 0.95
+const RELEASE_INTERVAL := 0.095
+const EXIT_START := 0.84
+const PATH_STEPS := 32
 
 var _active := false
 var _elapsed := 0.0
+var _first_frame := false
+var _started_at_usec: int = 0
 var _entries: Array[Dictionary] = []
 var _entry_by_number: Dictionary = {}
 var _table_origin := Vector2.ZERO
@@ -29,29 +34,45 @@ func configure_layout(table_origin: Vector2, table_scale: float, accent: Color) 
 	if _active:
 		queue_redraw()
 
-func play(entries: Array[Dictionary], shape: StringName) -> bool:
+func play(entries: Array[Dictionary], shape: StringName, pockets: Array[Vector2], ball_radius: float = 12.0) -> bool:
 	cancel()
-	if entries.size() < 3:
+	if entries.size() < 3 or pockets.size() < 2:
 		return false
 	_entries = entries.duplicate(true)
-	_entry_by_number.clear()
+	# Fill the far side first so later arrivals approach from behind the rack.
+	_entries.sort_custom(func(left: Dictionary, right: Dictionary) -> bool:
+		var left_position := Vector2(left.position)
+		var right_position := Vector2(right.position)
+		return left_position.y < right_position.y if is_equal_approx(left_position.x, right_position.x) else left_position.x < right_position.x
+	)
+	var right_pockets: Array[Vector2] = pockets.duplicate()
+	right_pockets.sort_custom(func(left: Vector2, right: Vector2) -> bool: return left.y < right.y if is_equal_approx(left.x, right.x) else left.x > right.x)
+	var upper_pocket := right_pockets[0]
+	var lower_pocket := right_pockets[1]
 	var center := Vector2.ZERO
 	for entry: Dictionary in _entries:
 		center += Vector2(entry.position)
 	center /= float(_entries.size())
-	for index: int in range(_entries.size()):
-		var entry: Dictionary = _entries[index]
+	var released: Array[int] = [0, 0]
+	for entry: Dictionary in _entries:
 		var target := Vector2(entry.position)
-		var vertical_lane := sin(float(index + 1) * 2.17) * (52.0 + float(index % 3) * 8.0)
-		var start := target + Vector2(118.0 + float(index % 4) * 15.0, vertical_lane)
-		var path_bend := clampf((target.y - center.y) * -0.22, -18.0, 18.0)
+		var route := 0 if target.y < center.y else 1
+		if is_equal_approx(target.y, center.y):
+			route = 0 if released[0] <= released[1] else 1
+		var start := upper_pocket if route == 0 else lower_pocket
+		var vertical_sign := 1.0 if route == 0 else -1.0
 		entry["start"] = start
-		entry["delay"] = float(index) / float(maxi(1, _entries.size() - 1)) * 0.18
-		entry["bend"] = path_bend
-		_entries[index] = entry
+		entry["delay"] = 0.04 + float(released[route]) * RELEASE_INTERVAL
+		entry["arrived"] = false
+		entry["visual_position"] = start
+		entry["visual_scale"] = 0.0
+		_build_roll_path(entry, start + Vector2(-85.0, 85.0 * vertical_sign), target + Vector2(65.0, -45.0 * vertical_sign), ball_radius)
+		released[route] += 1
 		_entry_by_number[int(entry.number)] = entry
 	_outline_points = _build_outline(entries, shape)
 	_elapsed = 0.0
+	_started_at_usec = Time.get_ticks_usec()
+	_first_frame = true
 	_active = true
 	visible = true
 	set_process(true)
@@ -61,6 +82,7 @@ func play(entries: Array[Dictionary], shape: StringName) -> bool:
 func cancel() -> void:
 	_active = false
 	_elapsed = 0.0
+	_first_frame = false
 	_entries.clear()
 	_entry_by_number.clear()
 	_outline_points.clear()
@@ -77,26 +99,78 @@ func normalized_progress() -> float:
 func visual_position(ball_number: int, final_position: Vector2) -> Vector2:
 	if not _active or not _entry_by_number.has(ball_number):
 		return final_position
-	var entry: Dictionary = _entry_by_number[ball_number]
-	var delay := float(entry.delay)
-	var arrival := clampf((normalized_progress() - delay) / maxf(0.01, ARRIVAL_END - delay), 0.0, 1.0)
-	var eased := _smooth(arrival)
-	var target_position := Vector2(entry.start).lerp(final_position, eased)
-	target_position.y += sin(eased * PI) * float(entry.bend)
-	if arrival > 0.82 and arrival < 1.0:
-		target_position.x += sin((arrival - 0.82) / 0.18 * PI) * 1.8
-	return target_position
+	return Vector2(_entry_by_number[ball_number].visual_position)
+
+func visual_orientation(ball_number: int, final_orientation: Quaternion) -> Quaternion:
+	if not _active or not _entry_by_number.has(ball_number):
+		return final_orientation
+	return Quaternion(_entry_by_number[ball_number].visual_orientation)
+
+func visual_scale(ball_number: int) -> float:
+	if not _active or not _entry_by_number.has(ball_number):
+		return 1.0
+	return float(_entry_by_number[ball_number].visual_scale)
+
+func _build_roll_path(entry: Dictionary, first_control: Vector2, second_control: Vector2, ball_radius: float) -> void:
+	# Cache curve and surface rotation once; each frame only interpolates samples.
+	var start := Vector2(entry.start)
+	var target := Vector2(entry.position)
+	var positions := PackedVector2Array([start])
+	var orientations: Array[Quaternion] = [Quaternion()]
+	for step: int in range(1, PATH_STEPS + 1):
+		var progress := float(step) / float(PATH_STEPS)
+		var remaining := 1.0 - progress
+		var point := start * remaining * remaining * remaining + first_control * 3.0 * remaining * remaining * progress + second_control * 3.0 * remaining * progress * progress + target * progress * progress * progress
+		var movement := point - positions[step - 1]
+		var axis := Vector3(movement.y, -movement.x, 0.0).normalized()
+		orientations.append((Quaternion(axis, movement.length() / maxf(1.0, ball_radius)) * orientations.back()).normalized())
+		positions.append(point)
+	var final_orientation: Quaternion = entry.get("orientation", Quaternion())
+	var correction: Quaternion = orientations.back().inverse() * final_orientation
+	for step: int in range(orientations.size()):
+		orientations[step] = (orientations[step] * correction).normalized()
+	entry["path"] = positions
+	entry["orientations"] = orientations
+	entry["visual_orientation"] = orientations[0]
 
 func advance_for_test(delta: float) -> void:
 	_advance(delta)
 
 func _process(delta: float) -> void:
-	_advance(delta)
+	var active_delta := delta
+	if _first_frame:
+		# The frame creating the match also includes UI loading before play().
+		# Count only time after activation so that loading cannot shorten it.
+		active_delta = minf(delta, float(Time.get_ticks_usec() - _started_at_usec) / 1000000.0)
+		_first_frame = false
+	_advance(active_delta)
 
 func _advance(delta: float) -> void:
 	if not _active:
 		return
 	_elapsed = minf(DURATION, _elapsed + maxf(0.0, delta))
+	var arrival_sound := false
+	for entry: Dictionary in _entries:
+		if bool(entry.arrived):
+			continue
+		var travel_time := _elapsed - float(entry.delay)
+		if travel_time < 0.0:
+			continue
+		var arrival := clampf(travel_time / TRAVEL_DURATION, 0.0, 1.0)
+		var eased := 1.0 - (1.0 - arrival) * (1.0 - arrival)
+		var sample := eased * float(PATH_STEPS)
+		var sample_index := mini(floori(sample), PATH_STEPS - 1)
+		var blend := sample - float(sample_index)
+		var path: PackedVector2Array = entry.path
+		var orientations: Array[Quaternion] = entry.orientations
+		entry.visual_position = path[sample_index].lerp(path[sample_index + 1], blend)
+		entry.visual_orientation = orientations[sample_index].slerp(orientations[sample_index + 1], blend)
+		entry.visual_scale = lerpf(0.25, 1.0, _smooth(travel_time / 0.07))
+		if arrival >= 1.0:
+			entry.arrived = true
+			arrival_sound = true
+	if arrival_sound:
+		balls_arrived.emit()
 	queue_redraw()
 	if _elapsed < DURATION:
 		return

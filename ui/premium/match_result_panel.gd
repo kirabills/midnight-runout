@@ -9,9 +9,11 @@ var _rematch_status: Label
 var _rematch_action: Callable
 var _result_host: Control
 var _rematch_popup: Control
+var _compact := false
 
 func build(host: Control, result_data: Dictionary, replay_action: Callable, continue_action: Callable) -> void:
 	_result_host = host
+	_compact = MOBILE_UI.is_compact(host.get_viewport_rect().size)
 	name = "PremiumMatchResultPanel"
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -33,15 +35,15 @@ func build(host: Control, result_data: Dictionary, replay_action: Callable, cont
 	add_child(score_card)
 	var score_row := HBoxContainer.new()
 	score_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	score_row.add_theme_constant_override("separation", 18)
+	score_row.add_theme_constant_override("separation", 8 if _compact else 18)
 	score_card.add_child(score_row)
 	var profile: Dictionary = SaveService.player_profile()
 	score_row.add_child(_player_identity(host, int(profile.get("avatar", 0)), String(profile.get("name", "Jogador")), "VOCÊ"))
 	var score_box := VBoxContainer.new()
-	score_box.custom_minimum_size.x = 330
+	score_box.custom_minimum_size.x = 200 if _compact else 330
 	score_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	score_row.add_child(score_box)
-	score_box.add_child(SHELL.label(String(result_data.get("headline", "EMPATE" if is_draw else ("VITÓRIA" if won else "DERROTA"))), 34, SHELL.COLOR_GOLD if won or is_draw else SHELL.COLOR_DANGER, HORIZONTAL_ALIGNMENT_CENTER))
+	score_box.add_child(SHELL.label(String(result_data.get("headline", "EMPATE" if is_draw else ("VITÓRIA" if won else "DERROTA"))), 26 if _compact else 34, SHELL.COLOR_GOLD if won or is_draw else SHELL.COLOR_DANGER, HORIZONTAL_ALIGNMENT_CENTER))
 	var score: Array = result_data.get("score", [1 if won else 0, 0 if won else 1])
 	score_box.add_child(SHELL.label("%d   ×   %d" % [int(score[0]), int(score[1])], 42, SHELL.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
 	score_box.add_child(SHELL.label(String(result_data.get("mode", "PARTIDA")).to_upper(), 11, SHELL.COLOR_GREEN, HORIZONTAL_ALIGNMENT_CENTER))
@@ -286,15 +288,20 @@ func _player_identity(host: Control, avatar_index: int, player_name: String, rol
 	var box := VBoxContainer.new()
 	var is_rival := role.begins_with("RIVAL")
 	box.name = "ResultOpponentIdentity" if is_rival else "ResultPlayerIdentity"
-	box.custom_minimum_size.x = 210
+	box.custom_minimum_size.x = 130 if _compact else 210
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	var portrait_value: Variant = host.call("_portrait", avatar_index, Vector2(72, 72))
 	var portrait := portrait_value as TextureRect
 	if portrait != null:
 		portrait.name = "ResultOpponentPortrait" if is_rival else "ResultPlayerPortrait"
+		portrait.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		box.add_child(portrait)
 	var name_label := SHELL.label(player_name.to_upper(), 18, SHELL.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	name_label.name = "ResultOpponentName" if is_rival else "ResultPlayerName"
+	if _compact:
+		name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		name_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	box.add_child(name_label)
 	var role_label := SHELL.label(role, 10, SHELL.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 	role_label.name = "ResultOpponentRole" if is_rival else "ResultPlayerRole"

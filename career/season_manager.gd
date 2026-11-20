@@ -10,6 +10,8 @@ static func create_season(season_number: int = 1, seed_value: int = 31771, playe
 	return _build_season(season_number, seed_value, competitors)
 
 static func create_next_season(previous_season: Dictionary, player_name: String = "Você", seed_value: int = 31771) -> Dictionary:
+	if String(previous_season.get("phase", "regular")) == "playoffs" and not bool(previous_season.get("finished", false)):
+		return {}
 	if not bool(previous_season.get("finalized", false)):
 		finalize_season(previous_season)
 	var previous_world: Dictionary = previous_season.get("world", {})
@@ -39,6 +41,8 @@ static func create_next_season(previous_season: Dictionary, player_name: String 
 	return _build_season(int(previous_season.get("number", 1)) + 1, seed_value, competitors)
 
 static func next_match(season: Dictionary) -> Dictionary:
+	if String(season.get("phase", "regular")) == "playoffs":
+		return LeaguePlayoffs.next_match(season)
 	if bool(season.get("finished", false)):
 		return {}
 	var division: Dictionary = player_division(season)
@@ -61,9 +65,13 @@ static func current_event(season: Dictionary) -> Dictionary:
 		"label":"Rodada %d" % int(season.get("current_round", 1)),
 	}
 
-static func record_result(season: Dictionary, player_won: bool, result_value: Dictionary) -> bool:
+static func record_result(season: Dictionary, player_won: bool, result_value: Dictionary, expected_match_id: String = "") -> bool:
+	if String(season.get("phase", "regular")) == "playoffs":
+		return LeaguePlayoffs.record_result(season, player_won, result_value, expected_match_id)
 	var player_match: Dictionary = next_match(season)
 	if player_match.is_empty() or String(player_match.get("status", "")) == MATCH_FINISHED:
+		return false
+	if not expected_match_id.is_empty() and String(player_match.get("id", "")) != expected_match_id:
 		return false
 	var round_number: int = int(season.get("current_round", 1))
 	var world: Dictionary = season.get("world", {})
@@ -87,6 +95,8 @@ static func record_result(season: Dictionary, player_won: bool, result_value: Di
 	season["last_round_results"] = Array(round_by_number(player_division(season), round_number).get("matches", [])).duplicate(true)
 	season["current_round"] = round_number + 1
 	season["finished"] = round_number >= league_round_count()
+	if bool(season["finished"]):
+		LeaguePlayoffs.begin(season)
 	return true
 
 static func standings(season: Dictionary, division_id: String = "") -> Array[Dictionary]:
@@ -260,6 +270,8 @@ static func season_outcome(season: Dictionary) -> Dictionary:
 	}
 
 static func finalize_season(season: Dictionary) -> Dictionary:
+	if String(season.get("phase", "regular")) == "playoffs" and not bool(season.get("finished", false)):
+		return {}
 	if bool(season.get("finalized", false)):
 		return Dictionary(season.get("final_report", {}))
 	var outcome: Dictionary = season_outcome(season)
@@ -322,7 +334,7 @@ static func _build_season(season_number: int, seed_value: int, competitors: Dict
 		})
 	return {
 		"version":CareerConfig.STATE_VERSION, "number":season_number, "seed":seed_value,
-		"competition":"Liga Mundial", "current_round":1, "finished":false, "finalized":false,
+		"competition":"Liga Mundial", "current_round":1, "finished":false, "finalized":false, "phase":"regular", "playoffs":{},
 		"world":{"player_id":PLAYER_ID, "competitors":competitors, "divisions":divisions},
 		"last_round_results":[], "final_report":{},
 	}
@@ -499,6 +511,11 @@ static func _zone_for_position(position: int, tier: int, competitor_count: int) 
 	return "neutral"
 
 static func _playoff_winner(season: Dictionary, rows: Array[Dictionary], tier: int) -> String:
+	var division_id := "division_%d" % (tier + 1)
+	var brackets: Dictionary = season.get("playoffs", {})
+	if brackets.has(division_id):
+		return String(Dictionary(brackets[division_id]).get("winner_id", ""))
+	# Preserve reports from old saves whose playoffs were already resolved.
 	if rows.size() < CareerConfig.PLAYOFF_LAST_POSITION:
 		return ""
 	var winner_id := ""

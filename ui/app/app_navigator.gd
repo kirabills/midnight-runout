@@ -121,6 +121,8 @@ func handle_cancel_input(event: InputEvent) -> void:
 	if not event.is_action_pressed(&"ui_cancel") and not event.is_action_pressed(&"pause"):
 		return
 	_app_root.get_viewport().set_input_as_handled()
+	if CareerManager.commit_in_progress:
+		return
 	var modal := _app_root.get("modal") as Control
 	var game := _app_root.get("game") as Node
 	if modal != null:

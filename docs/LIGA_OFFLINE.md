@@ -1,27 +1,49 @@
 # Liga competitiva offline
 
-A Liga usa a implementação competitiva existente (`CareerManager`, `CareerSeasonManager` e `CareerRankingManager`). Não existe um segundo manager, save ou inventário. Toda a temporada funciona localmente contra IA; Online, salas e EOS permanecem separados.
+A Liga usa CareerManager, CareerSeasonManager e CareerRankingManager existentes. O circuito tem seis divisões, 12 jogadores por divisão e 72 competidores locais. O ranking do circuito não representa jogadores online.
 
-## Fluxo e regras
+## Partidas e playoffs
 
-Cada divisão tem 12 jogadores e 22 rodadas em turno e returno. Uma vitória vale 3 pontos. A ordem da classificação usa pontos, vitórias, saldo de frames, frames vencidos e ID estável como desempate final. Os três primeiros sobem diretamente, posições 4–7 disputam o playoff determinístico e os quatro últimos são rebaixados, exceto na divisão inicial. Na Elite, o primeiro colocado é o campeão máximo.
+Cada temporada tem 22 rodadas em turno e returno. Novas temporadas usam melhor de três frames: o confronto termina quando um lado vence dois. Temporadas já salvas mantêm as regras dos seus confrontos, inclusive melhor de sete. O placar vem dos frames realmente disputados na mesa, aparece no HUD e é salvo entre frames. Sair durante um frame permite repetir somente esse frame; os frames anteriores continuam registrados.
 
-Os limites ficam centralizados em `CareerConfig`. O resumo competitivo calcula posição, pontos, partidas, vitórias, derrotas, rodadas restantes, distância para o título e promoção, além da margem ou distância de segurança contra o rebaixamento. O contexto da próxima partida é derivado da tabela atual e não altera resultados.
+Vitórias valem três pontos na tabela. Os três primeiros sobem diretamente. Do quarto ao sétimo, disputam semifinais (4º × 7º e 5º × 6º) e uma final de acesso em melhor de cinco. O jogador disputa seus próprios playoffs na mesa. Somente confrontos entre NPCs usam a simulação estatística determinística. A temporada não pode encerrar enquanto houver um playoff pendente do jogador. Os quatro últimos são rebaixados, exceto na divisão inicial. A Elite Mundial não tem playoffs de acesso.
 
-## Adversários e desempenho
+A dificuldade e a personalidade apresentadas antes do confronto são as mesmas usadas pela IA. Os atributos numéricos do elenco alimentam a simulação dos NPCs; a interface não os apresenta como parâmetros individuais da IA em mesa.
 
-Os adversários são locais e persistentes, com nome, nacionalidade, retrato, força, precisão, efeito, defesa, controle de potência, controle emocional e estilo. A dificuldade cresce por divisão e a IA continua usando seus parâmetros reais. Partidas de NPCs são resolvidas por uma simulação estatística determinística e leve quando a rodada avança; nenhuma mesa ou física é instanciada para esses confrontos.
+## Classificação e interface
 
-O jogador disputa sua própria partida na mesa principal. A interface pública não permite simular essa partida, preservando a Liga como progressão baseada no desempenho do jogador.
+A tabela mostra os 12 participantes, com partidas, vitórias, derrotas, saldo de frames e pontos. As zonas distinguem título, promoção direta, playoffs e rebaixamento. O ranking do circuito é paginado e oferece acesso à posição do jogador; cabeçalho e ordenação usam a mesma pontuação do elenco.
 
-## Temporadas, recompensas e integração
+Visão geral, tabela, partidas, ranking e histórico ficam no mesmo hub. O calendário mostra adversários, placares reais e chaveamento dos playoffs. A interface usa rolagem por toque e mantém áreas de toque de pelo menos 52 unidades. Em telas compactas, o botão de início fica no cabeçalho para liberar espaço vertical.
 
-O encerramento registra campeão, promovido, permaneceu ou rebaixado, armazena até 30 temporadas e inicia a divisão seguinte sem apagar ranking ou adversários. Recompensas ficam configuradas por divisão e usam somente a carteira e o inventário cosmético existentes. São moedas e itens visuais; cosméticos repetidos viram um bônus de coleção. IDs por temporada impedem concessão duplicada.
+## Gravação, XP e recompensas
 
-XP permanece independente da classificação: partidas reais concedem XP, e promoção ou título acrescentam os bônus já definidos no sistema de progressão. A faixa competitiva da divisão também aparece nos Torneios como contexto de circuito, sem substituir nem bloquear os modos de torneio existentes.
+O estado competitivo versão 7 fica dentro do perfil central existente. A normalização preserva a temporada, suas regras, os adversários, a tabela, o calendário, o histórico e um checkpoint correspondente ao confronto atual. IDs combinam temporada e confronto, impedindo colisões de XP entre temporadas.
 
-## Save e compatibilidade
+Preparação, frames e troca de temporada usam gravação assíncrona na interface. A thread recebe snapshots e serviços de arquivo RefCounted; não acessa cenas, Nodes ou física. Escritas atômicas são serializadas por mutex e preservam os checksums, a recuperação do temporário e o backup. A sincronização de perfil aguarda a gravação local.
 
-O estado competitivo versão 6 salva temporada, rodada, mundo de adversários, tabela, calendário, resultados, ranking, histórico e recompensas reivindicadas dentro do save global. Estados modernos da versão 5 são normalizados de forma aditiva e preservam a temporada em andamento. A migração do antigo modo de clube continua removendo somente os dados exclusivos daquele modo.
+XP, estatísticas globais, histórico de partidas, missões, eventos e recompensas da temporada são confirmados junto com o resultado. Callbacks repetidas não avançam outro confronto nem entregam recompensas de uma partida comum. Falha na gravação central restaura o estado anterior e permite repetir a confirmação. A cópia de compatibilidade pode falhar depois de um commit central bem-sucedido sem invalidar o progresso já durável.
 
-Não há `_process`, busca recorrente na árvore nem trabalho de Liga em segundo plano. Cálculos de contexto acontecem somente ao abrir a interface ou registrar uma rodada.
+Recompensas existentes usam a carteira e o inventário cosmético atuais. O histórico informa o que foi entregue; IDs por temporada impedem repetição. XP e ranking continuam sendo sistemas distintos.
+
+## Verificação
+
+- `tests/run_league_flow_tests.gd`: inicialização completa da cena principal, navegação real, criação de mesa, dificuldade, vitória e derrota por frames, falha de escrita, restauração, repetição, retomada, ranking e playoffs. Captura telas em 640×360, 800×450 e 1280×720 quando executado com renderer.
+- `tests/run_career_tests.gd`: calendário, classificação, simulação dos NPCs, transições e recompensas.
+- Suítes de perfil, segurança de save, eventos, missões, progressão e física verificam integrações existentes.
+
+As capturas derivam das telas e dos dados reais do jogo. Medições no PC não comprovam desempenho em Android físico. Nenhum APK ou AAB deve ser produzido sem solicitação explícita.
+
+### Resultado da verificação — 02/10/2026
+
+Inicialização completa e fluxos executados com renderer na cena principal: hub, tabela dos 12 participantes, calendário, ranking, histórico, preparação da mesa, placar por frames, resultado de vitória e derrota e retorno à liga. Foram inspecionadas capturas em 640×360, 800×450 e 1280×720, incluindo campeão, promoção, permanência e rebaixamento. O painel de resultado foi ajustado para caber na largura compacta, manter retratos proporcionais e permitir alcançar a ação de continuar por rolagem.
+
+O teste de integração usa perfil isolado e resultados de frames controlados, emitidos pelos sinais da simulação real. Não representa uma partida inteira jogada manualmente. Os testes também confirmaram restauração após falha de gravação, rejeição de callbacks repetidos, regras antigas de melhor de sete, derrota na semifinal/final sem promoção e avanço assíncrono para uma temporada com novos IDs.
+
+Regressões aprovadas: 36 suítes centrais, carreira, perfil, segurança de save, fluxo de perfil, missões, progressão, eventos, UI e preparação do rack. As últimas execuções de liga e UI não produziram warnings nem erros. O usuário confirmou também execução da liga sem erros/warnings no Debugger do editor aberto. A auditoria anterior recebeu diagnósticos dos 245 scripts sem ocorrências; os quatro scripts modificados na etapa final foram novamente analisados pela sessão existente do editor, com zero diagnósticos.
+
+Logs finais locais: `.tooling/league-delivery-final.log` e `.tooling/league-ui-acceptance.log`. Na confirmação assíncrona medida no PC, a escrita levou 312,49 ms de tempo total, com 17 frames processados durante a espera e maior intervalo de 34,02 ms entre frames. A regressão de montagem do rack mediu mediana de 16,55 ms, p95 de 21,29 ms e máximo de 28,76 ms no mesmo PC. Esses valores não são uma garantia de desempenho no Android.
+
+Uma tentativa adicional de abrir editor separado encontrou falha ao copiar a DLL de hot reload do EOS, usada pelo editor já aberto. Essa instância de verificação foi encerrada; o editor do usuário foi preservado. A tentativa não foi usada como evidência de compilação limpa. A análise final usou o servidor de linguagem da sessão existente e as execuções normais do jogo.
+
+Pendente para aceite em Android físico: medir frame time, memória, touch/mira e IA em aparelho de entrada/intermediário; validar pausa/retomada e persistência ao fechar o processo. Nenhum APK ou AAB foi gerado nesta tarefa. A sincronização entre contas/dispositivos EOS exige uma validação própria e não foi comprovada por estes testes da liga.

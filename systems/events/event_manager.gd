@@ -197,7 +197,7 @@ func get_event_progress(event_id: String) -> Dictionary:
 		return {}
 	return _ensure_event_progress(definition).duplicate(true)
 
-func record_gameplay_event(activity_type: StringName, payload: Dictionary, operation_id: String = "") -> Array[Dictionary]:
+func record_gameplay_event(activity_type: StringName, payload: Dictionary, operation_id: String = "", persist: bool = true) -> Array[Dictionary]:
 	refresh_events()
 	var all_changes: Array[Dictionary] = []
 	var timestamp := current_unix_time()
@@ -222,7 +222,7 @@ func record_gameplay_event(activity_type: StringName, payload: Dictionary, opera
 				if not reward_id.is_empty():
 					reward_available.emit(definition.event_id, reward_id)
 	if not all_changes.is_empty():
-		_commit_progress()
+		_commit_progress(persist)
 		events_changed.emit()
 	return all_changes
 
@@ -330,8 +330,8 @@ func _ensure_storage() -> Dictionary:
 		progress_provider.store_root(root, false)
 	return root
 
-func _commit_progress() -> bool:
-	return progress_provider.store_root(_ensure_storage(), true) if progress_provider != null else false
+func _commit_progress(persist: bool = true) -> bool:
+	return progress_provider.store_root(_ensure_storage(), persist) if progress_provider != null else false
 
 func _ensure_event_progress(definition: EventDefinition) -> Dictionary:
 	var root := _ensure_storage()

@@ -5,12 +5,15 @@ const SHELL := preload("res://ui/premium/premium_shell.gd")
 const MOBILE_UI := preload("res://ui/core/mobile_ui_policy.gd")
 const TROPHY_ROOM := preload("res://ui/screens/trophy_room_screen.gd")
 const TOUCH_SCROLL := preload("res://ui/touch_scroll_container.gd")
+const SYNC_CONFLICT_DIALOG := preload("res://ui/premium/profile_sync_conflict_dialog.gd")
 
 var _host: Control
 var _compact_layout := false
+var _refresh_queued := false
 
 func build(host: Control) -> void:
 	_host = host
+	PlayerProfileManager.runtime_profile_applied.connect(_on_runtime_profile_applied)
 	var viewport_size := host.get_viewport_rect().size
 	_compact_layout = MOBILE_UI.is_compact(viewport_size) or viewport_size.y < 760.0
 	name = "PremiumProfileScreen"
@@ -54,7 +57,9 @@ func _identity_card(host: Control) -> PanelContainer:
 	var portrait := portrait_value as TextureRect
 	if portrait != null:
 		box.add_child(portrait)
-	box.add_child(SHELL.label(String(profile.get("name", "Jogador")).to_upper(), 21 if _compact_layout else 24, SHELL.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	var display_name := SHELL.label(String(profile.get("name", "Jogador")).to_upper(), 21 if _compact_layout else 24, SHELL.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	display_name.name = "ProfileDisplayName"
+	box.add_child(display_name)
 	var progression: Dictionary = ProgressionManager.snapshot()
 	box.add_child(SHELL.label("NÍVEL %d" % int(progression.get("level", 1)), 14 if _compact_layout else 15, SHELL.COLOR_GREEN, HORIZONTAL_ALIGNMENT_CENTER))
 	box.add_child(SHELL.progress_bar(float(progression.get("progress_ratio", 0.0)), Color("#20c9f4"), 7 if _compact_layout else 9))
@@ -95,6 +100,10 @@ func _online_identity_panel() -> VBoxContainer:
 	var sync_button := SHELL.button("SINCRONIZAR AGORA", Callable(self, "_sync_profile_now").bind(status_label))
 	sync_button.name = "SyncProfileButton"
 	online_box.add_child(sync_button)
+	var conflict_button := SHELL.button("RESOLVER CONFLITO", SYNC_CONFLICT_DIALOG.show_dialog.bind(_host))
+	conflict_button.name = "ResolveSyncConflictButton"
+	online_box.add_child(conflict_button)
+	PlayerProfileManager.sync_state_changed.connect(_on_sync_state_changed.bind(online_box))
 	PlayerProfileManager.identity_state_changed.connect(_refresh_online_identity_panel.bind(online_box))
 	EOSManager.ready_changed.connect(_on_online_ready_changed.bind(online_box))
 	_refresh_online_identity_panel(online_box)
@@ -103,11 +112,16 @@ func _online_identity_panel() -> VBoxContainer:
 func _on_online_ready_changed(_is_ready: bool, panel: VBoxContainer) -> void:
 	_refresh_online_identity_panel(panel)
 
+func _on_sync_state_changed(_state_value: String, _details: Dictionary, panel: VBoxContainer) -> void:
+	_refresh_online_identity_panel(panel)
+
 func _refresh_online_identity_panel(panel: VBoxContainer) -> void:
 	if not is_instance_valid(panel):
 		return
 	var status_label := panel.get_node("EpicIdentityStatus") as Label
 	status_label.text = _online_identity_status()
+	var conflict_button := panel.get_node("ResolveSyncConflictButton") as Button
+	conflict_button.visible = PlayerProfileManager.last_sync_status() == "SYNC_CONFLICT"
 	var google_button := panel.get_node_or_null("ConnectGoogleAccountButton") as Button
 	if google_button != null:
 		google_button.text = "GOOGLE CONECTADO" if PlayerProfileManager.is_google_account_connected() \
@@ -132,6 +146,10 @@ func _should_show_google_button() -> bool:
 	return false
 
 func _online_identity_status() -> String:
+	if PlayerProfileManager.last_sync_status() == "SYNC_CONFLICT":
+		return "CONFLITO DE PROGRESSO • SAVE LOCAL PRESERVADO"
+	if PlayerProfileManager.cloud_dirty and EOSManager.is_ready():
+		return "SINCRONIZAÇÃO PENDENTE • SAVE LOCAL PRESERVADO"
 	if PlayerProfileManager.is_google_account_connected():
 		return "CONTA GOOGLE CONECTADA" if EOSManager.is_cloud_storage_configured() else "CONTA GOOGLE • CLOUD SAVE NAO CONFIGURADO"
 	if PlayerProfileManager.auth_mode() == PlayerProfileManager.AUTH_MODE_GOOGLE:
@@ -188,8 +206,17 @@ func _login_result_status(authenticated: bool) -> String:
 	return _online_identity_status()
 
 func _refresh_after_account_restore() -> void:
-	if is_instance_valid(_host):
-		_host.call_deferred("show_progression")
+	if not _refresh_queued:
+		_refresh_queued = true
+		_rebuild_after_profile_apply.call_deferred()
+
+func _on_runtime_profile_applied(_game_state: Dictionary) -> void:
+	_refresh_after_account_restore()
+
+func _rebuild_after_profile_apply() -> void:
+	_refresh_queued = false
+	if is_inside_tree() and is_instance_valid(_host) and _host.get("screen") == &"progression":
+		_host.call("show_progression")
 
 func _statistics_card() -> PanelContainer:
 	var card := SHELL.panel(SHELL.COLOR_GREEN, true)

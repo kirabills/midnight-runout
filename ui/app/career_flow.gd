@@ -10,14 +10,31 @@ const COLOR_TEXT := Color("#f3f6f4")
 const COLOR_MUTED := Color("#aab7b4")
 
 var _app_root: Control
+var _active_match_key := ""
+var _active_frame_index := 1
+var _frame_result_processed := false
+var _saving_result := false
+var _frame_finished := false
 
 func _init(app_root: Control) -> void:
 	_app_root = app_root
 
 func start_match() -> void:
-	var context: Dictionary = CareerManager.prepare_match()
-	if context.is_empty():
+	if _saving_result or CareerManager.commit_in_progress:
 		return
+	_saving_result = true
+	_show_commit_status("PREPARANDO CONFRONTO")
+	var context := await CareerManager.prepare_match_async()
+	_saving_result = false
+	_close_modal()
+	if context.is_empty():
+		show_message("CONFRONTO INDISPONÍVEL", "Não foi possível preparar ou salvar o confronto. Seu progresso foi preservado.", show_career_hub)
+		return
+	var session: Dictionary = context.get("session", {})
+	_active_match_key = String(session.get("match_id", ""))
+	_active_frame_index = int(session.get("frame_index", 1))
+	_frame_result_processed = false
+	_frame_finished = false
 	var opponent: Dictionary = context.get("opponent", {})
 	_app_root.set("current_npc", {
 		"id": String(opponent.get("id", "league_opponent")),
@@ -37,125 +54,65 @@ func start_match() -> void:
 	_app_root.call("show_match")
 
 func complete_match(player_won: bool, pocketed_count: int) -> Dictionary:
-	var match_snapshot: Dictionary = CareerManager.next_match().duplicate(true)
-	var result: Dictionary = CareerManager.complete_real_match(
-		player_won,
-		4 if player_won else 2,
-		2 if player_won else 4,
-	)
-	var progression_context: Dictionary = _app_root.call(
-		"_match_progression_context",
-		player_won,
-		pocketed_count,
-	)
-	progression_context["activity_id"] = "league_match"
-	var season_outcome: Dictionary = result.get("season_outcome", {})
-	progression_context["promoted"] = bool(season_outcome.get("promoted", false))
-	progression_context["league_champion"] = bool(season_outcome.get("champion", false))
-	var fallback_event_id := String(_app_root.get("_progression_match_event_id"))
-	SaveService.record_recent_match(player_won, pocketed_count, {
-		"event_id":"league:%s" % String(match_snapshot.get("id", fallback_event_id)),
-		"mode_id":"league_match",
-		"mode_label":"Partida de Liga",
-		"opponent":String(_app_root.get("current_npc").get("name", "Adversário")),
-		"player_score":int(result.get("player_score", -1)),
-		"opponent_score":int(result.get("opponent_score", -1)),
-	}, false)
-	var xp_result: Dictionary = ProgressionManager.award_activity(
-		"league_match",
-		progression_context,
-		"league:%s" % String(match_snapshot.get("id", fallback_event_id)),
-	)
-	_app_root.set("career_match_active", false)
-	return {
-		"result": result,
-		"xp_result": xp_result,
-	}
+	if _frame_result_processed or _saving_result:
+		return {"ok":false, "reason":"duplicate_frame"}
+	var progression_context: Dictionary = _app_root.call("_match_progression_context", player_won, pocketed_count)
+	_frame_finished = true
+	_saving_result = true
+	var match_game := _app_root.get("game") as PoolSimulation
+	if match_game != null:
+		match_game.paused = true
+		match_game.status_changed.emit("SALVANDO CONFRONTO…")
+	var result := await CareerManager.complete_frame(_active_match_key, _active_frame_index, player_won, pocketed_count, progression_context, true)
+	_saving_result = false
+	if bool(result.get("ok", false)):
+		_frame_result_processed = true
+	return result
 
 func finish_match(player_won: bool, pocketed_count: int) -> void:
-	var completion := complete_match(player_won, pocketed_count)
-	var result: Dictionary = completion.result
+	var result := await complete_match(player_won, pocketed_count)
+	if not bool(result.get("ok", false)):
+		if String(result.get("reason", "")) == "duplicate_frame":
+			return
+		if String(result.get("reason", "")) in ["stale_match", "missing_session"]:
+			show_message("CONFRONTO ATUALIZADO", "O perfil mudou. Volte à liga para continuar o confronto atual.", show_career_hub)
+			return
+		var retry := func() -> void:
+			_close_modal()
+			finish_match(player_won, pocketed_count)
+		show_message("RESULTADO AINDA NÃO SALVO", "Seu confronto foi preservado. Toque em continuar para tentar salvar novamente.", retry)
+		return
+	var series_finished := bool(result.get("series_finished", false))
+	var won := bool(result.get("won", player_won))
 	var competitive_context: Dictionary = result.get("competitive_context", {})
-	var note := "PARTIDA DE LIGA • CLASSIFICAÇÃO #%d • %d PTS" % [int(competitive_context.get("position", 0)), int(competitive_context.get("points", 0))]
-	if bool(result.get("season_finished", false)):
-		var completed_outcome: Dictionary = result.get("season_outcome", {})
-		var outcome_label := "CAMPEÃO" if bool(completed_outcome.get("champion", false)) else ("PROMOVIDO" if bool(completed_outcome.get("promoted", false)) else ("REBAIXADO" if bool(completed_outcome.get("relegated", false)) else "PERMANECEU"))
-		note += " • TEMPORADA CONCLUÍDA: %s" % outcome_label
-	var continue_league := func() -> void:
-		_app_root.call("_close_modal")
-		_app_root.call("show_career_hub")
-	_app_root.call("_show_premium_match_result", player_won, pocketed_count, 0, completion.xp_result, {
-		"mode":"PARTIDA DE LIGA", "note":note,
-		"score":[int(result.get("player_score", 0)), int(result.get("opponent_score", 0))],
-		"stats":[
-			{"label":"BOLAS ENCAÇAPADAS", "value":str(pocketed_count), "icon":"●"},
-			{"label":"RANKING", "value":"%+d" % int(result.get("ranking_delta", 0)), "icon":"♛"},
-			{"label":"PONTOS NA LIGA", "value":str(int(competitive_context.get("points", 0))), "icon":"◆"},
-		],
-		"show_replay":false, "continue_label":"CONTINUAR NA LIGA", "continue_action":continue_league,
+	var note := "PLACAR DO CONFRONTO • %d × %d" % [int(result.get("player_score", 0)), int(result.get("opponent_score", 0))]
+	if series_finished:
+		note = "CLASSIFICAÇÃO #%d • %d PTS" % [int(competitive_context.get("position", 0)), int(competitive_context.get("points", 0))]
+		if bool(result.get("season_finished", false)):
+			var outcome: Dictionary = result.get("season_outcome", {})
+			note += " • " + ("CAMPEÃO" if bool(outcome.get("champion", false)) else ("PROMOVIDO" if bool(outcome.get("promoted", false)) else ("REBAIXADO" if bool(outcome.get("relegated", false)) else "PERMANECEU")))
+
+		_app_root.set("career_match_active", false)
+	var continue_action := func() -> void:
+		_close_modal()
+		if series_finished:
+			show_career_hub()
+		else:
+			start_match()
+	var stats: Array[Dictionary] = [{"label":"BOLAS ENCAÇAPADAS", "value":str(int(result.get("pocketed", pocketed_count))), "icon":"●"}]
+	if series_finished:
+		stats.append({"label":"RANKING", "value":"%+d" % int(result.get("ranking_delta", 0)), "icon":"♛"})
+		stats.append({"label":"PONTOS NA LIGA", "value":str(int(competitive_context.get("points", 0))), "icon":"◆"})
+	_app_root.call("_show_premium_match_result", won, pocketed_count, 0, Dictionary(result.get("xp_result", {})), {
+		"mode":"PARTIDA DE LIGA" if series_finished else "FRAME CONCLUÍDO", "note":note,
+		"score":[int(result.get("player_score", 0)), int(result.get("opponent_score", 0))], "stats":stats,
+		"show_replay":false, "continue_label":"CONTINUAR NA LIGA" if series_finished else "JOGAR PRÓXIMO FRAME",
+		"continue_action":continue_action,
 	})
 
 func show_career_hub() -> void:
-	_app_root.set("screen", &"career_hub")
 	_app_root.set("career_match_active", false)
-	_clear_screen()
-	if not CareerManager.has_career():
-		_show_career_welcome()
-		return
-	if not Dictionary(CareerManager.state.get("pending_match", {})).is_empty():
-		CareerManager.recover_interrupted_match()
-	var summary: Dictionary = CareerManager.summary()
-	var season: Dictionary = summary.get("season", {})
-	var division: Dictionary = summary.get("division", {})
-	var standing: Dictionary = summary.get("standing", {})
-	var ranking: Dictionary = summary.get("ranking", {})
-	var competitive_context: Dictionary = summary.get("competitive_context", {})
-	var root := _career_screen_root("LIGA COMPETITIVA", show_main_menu)
-	var overview := _panel()
-	root.add_child(overview)
-	var overview_box := VBoxContainer.new()
-	overview_box.add_theme_constant_override("separation", 9)
-	overview.add_child(overview_box)
-	overview_box.add_child(_label("%s" % String(division.get("name", "Circuito Regional")).to_upper(), 27, COLOR_GOLD))
-	overview_box.add_child(_label("TEMPORADA %02d  •  CIRCUITO DE TORNEIOS: %s" % [int(season.get("number", 1)), CareerConfig.tournament_circuit(int(division.get("tier", 0))).to_upper()], 13, COLOR_CYAN))
-	overview_box.add_child(_label("RODADA %d/%d  •  RANKING MUNDIAL #%d" % [mini(int(season.get("current_round", 1)), CareerSeasonManager.league_round_count()), CareerSeasonManager.league_round_count(), int(ranking.get("position", 72))], 13, COLOR_CYAN))
-	var metrics := GridContainer.new()
-	metrics.columns = 3 if _app_root.get_viewport_rect().size.x >= 900.0 else 2
-	metrics.add_theme_constant_override("h_separation", 10)
-	metrics.add_theme_constant_override("v_separation", 6)
-	overview_box.add_child(metrics)
-	metrics.add_child(_career_metric("POSIÇÃO", "#%d" % int(standing.get("position", 12))))
-	metrics.add_child(_career_metric("PONTOS", str(int(standing.get("points", 0)))))
-	metrics.add_child(_career_metric("PARTIDAS", str(int(standing.get("played", 0)))))
-	metrics.add_child(_career_metric("VITÓRIAS", str(int(standing.get("wins", 0)))))
-	metrics.add_child(_career_metric("DERROTAS", str(int(standing.get("losses", 0)))))
-	metrics.add_child(_career_metric("RESTANTES", str(int(competitive_context.get("matches_remaining", 0)))))
-	_add_career_competitive_context(overview_box, competitive_context)
-	if bool(season.get("finished", false)):
-		var outcome: Dictionary = CareerSeasonManager.season_outcome(season)
-		var status_text := "CAMPEÃO" if bool(outcome.get("champion", false)) else ("PROMOVIDO" if bool(outcome.get("promoted", false)) else ("REBAIXADO" if bool(outcome.get("relegated", false)) else "PERMANECEU"))
-		overview_box.add_child(_label(status_text, 22, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-		overview_box.add_child(_button("INICIAR NOVA TEMPORADA", _career_start_next_season, true))
-	else:
-		var match_data: Dictionary = summary.get("match", {})
-		if not match_data.is_empty():
-			var stakes: Dictionary = match_data.get("stakes", {})
-			overview_box.add_child(_label("PRÓXIMA PARTIDA  •  %s  •  %s" % [String(match_data.get("stage", "Rodada")), String(match_data.get("venue", "CASA"))], 13, COLOR_CYAN))
-			overview_box.add_child(_label("VOCÊ  ×  %s" % String(match_data.get("opponent_name", "Adversário")), 22, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
-			overview_box.add_child(_label("#%d  %d PTS     ×     #%d  %d PTS" % [int(stakes.get("player_position", 0)), int(stakes.get("player_points", 0)), int(stakes.get("opponent_position", 0)), int(stakes.get("opponent_points", 0))], 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-			var stakes_label := _label(String(stakes.get("statement", "Cada partida move a classificação.")), 15, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER)
-			stakes_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			overview_box.add_child(stakes_label)
-			overview_box.add_child(_button("JOGAR PRÓXIMA PARTIDA  →", show_career_pre_match, true))
-	var navigation := GridContainer.new()
-	navigation.columns = _responsive_menu_columns()
-	navigation.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	navigation.add_theme_constant_override("h_separation", 10)
-	navigation.add_theme_constant_override("v_separation", 10)
-	root.add_child(navigation)
-	for item in [["CLASSIFICAÇÃO", "standings"], ["CALENDÁRIO", "calendar"], ["RANKING", "ranking"], ["HISTÓRICO", "history"]]:
-		navigation.add_child(_button(String(item[0]), Callable(self, "show_career_section").bind(String(item[1])), false))
-	_enforce_career_touch_targets(root)
+	_app_root.call("show_competition_hub", &"leagues")
 
 func _show_career_welcome() -> void:
 	var root := _career_screen_root("LIGA COMPETITIVA", show_main_menu)
@@ -170,13 +127,38 @@ func _show_career_welcome() -> void:
 	box.add_child(_label("A liga possui 12 jogadores por divisão, turno e returno, promoção, playoffs e rebaixamento.", 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 	box.add_child(_button("INICIAR NA LIGA", _create_default_career, true))
 
+func _show_commit_status(title_text: String) -> void:
+	var dialog := _modal_panel(Vector2(420, 180))
+	var box := VBoxContainer.new()
+	dialog.add_child(box)
+	box.add_child(_label(title_text, 24, COLOR_GOLD))
+	box.add_child(_label("SALVANDO SEU PROGRESSO…", 15, COLOR_MUTED))
+
 func _create_default_career() -> void:
-	CareerManager.create_career(_progression_player_name())
-	show_career_hub()
+	if _saving_result or CareerManager.commit_in_progress:
+		return
+	_saving_result = true
+	_show_commit_status("INICIANDO A LIGA")
+	var created := await CareerManager.create_career_async(_progression_player_name())
+	_saving_result = false
+	_close_modal()
+	if created:
+		show_career_hub()
+	else:
+		show_message("NÃO FOI POSSÍVEL SALVAR", "Não foi possível iniciar a liga. Seu perfil foi preservado.", show_career_hub)
 
 func _career_start_next_season() -> void:
-	if CareerManager.start_next_season():
+	if _saving_result or CareerManager.commit_in_progress:
+		return
+	_saving_result = true
+	_show_commit_status("NOVA TEMPORADA")
+	var advanced := await CareerManager.start_next_season_async()
+	_saving_result = false
+	_close_modal()
+	if advanced:
 		show_career_hub()
+	else:
+		show_message("TEMPORADA PRESERVADA", "Não foi possível salvar a próxima temporada. Tente novamente.", show_career_hub)
 
 func _career_screen_root(title_text: String, back_action: Callable, include_currency: bool = true) -> VBoxContainer:
 	var shell := VBoxContainer.new()
@@ -193,8 +175,11 @@ func _career_screen_root(title_text: String, back_action: Callable, include_curr
 	back_button.name = "FixedBackButton"
 	back_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	top.add_child(back_button)
-	var heading := _label(title_text, 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	var compact := bool(_app_root.call("_is_compact_layout"))
+	var heading := _label(title_text, 20 if compact else 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	heading.tooltip_text = title_text
 	top.add_child(heading)
 	if include_currency:
 		var currency := _currency_chip()
@@ -248,119 +233,7 @@ func _format_number(value: int) -> String:
 	return ("-" if negative else "") + source + grouped
 
 func show_career_section(section: String) -> void:
-	if not CareerManager.has_career():
-		show_career_hub()
-		return
-	_app_root.set("screen", StringName("career_%s" % section))
-	_clear_screen()
-	var titles := {"standings":"CLASSIFICAÇÃO", "calendar":"CALENDÁRIO", "ranking":"RANKING", "history":"HISTÓRICO"}
-	var root := _career_screen_root(String(titles.get(section, "LIGA COMPETITIVA")), show_career_hub)
-	match section:
-		"standings": _populate_career_standings(root)
-		"calendar": _populate_career_calendar(root)
-		"ranking": _populate_career_ranking(root)
-		"history": _populate_career_history(root)
-		_: _populate_career_standings(root)
-	_enforce_career_touch_targets(root)
-
-func _populate_career_standings(root: VBoxContainer) -> void:
-	var season: Dictionary = CareerManager.state.get("season", {})
-	var division: Dictionary = CareerSeasonManager.player_division(season)
-	var context: Dictionary = CareerSeasonManager.competitive_context(season)
-	var compact: bool = DisplayServer.window_get_size().x < 900
-	root.add_child(_label("%s  •  TEMPORADA %d" % [String(division.get("name", "Liga")).to_upper(), int(season.get("number", 1))], 20, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-	root.add_child(_label("SUA POSIÇÃO  #%d  •  %d PTS  •  %d PJ  •  %dV/%dD" % [int(context.get("position", 0)), int(context.get("points", 0)), int(context.get("played", 0)), int(context.get("wins", 0)), int(context.get("losses", 0))], 17, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
-	var grid := GridContainer.new()
-	grid.columns = 6 if compact else 7
-	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	grid.add_theme_constant_override("h_separation", 12 if compact else 16)
-	grid.add_theme_constant_override("v_separation", 5)
-	root.add_child(grid)
-	var headers: Array[String] = ["POS", "JOGADOR", "PJ", "V", "D", "PTS"]
-	if not compact:
-		headers.insert(5, "SD")
-	for header: String in headers:
-		var alignment := HORIZONTAL_ALIGNMENT_LEFT if header == "JOGADOR" else HORIZONTAL_ALIGNMENT_CENTER
-		grid.add_child(_label(header, 16 if compact else 13, COLOR_CYAN, alignment))
-	for row: Dictionary in CareerSeasonManager.standings(season):
-		var difference: int = int(row.get("frame_difference", 0))
-		var color: Color = COLOR_CYAN if bool(row.get("player", false)) else _career_zone_color(String(row.get("zone", "neutral")))
-		var player_name := "VOCÊ" if bool(row.get("player", false)) else String(row.get("name", "Jogador")).left(22)
-		var values: Array[String] = [str(int(row.get("position", 0))), player_name, str(int(row.get("played", 0))), str(int(row.get("wins", 0))), str(int(row.get("losses", 0)))]
-		if not compact:
-			values.append("%+d" % difference)
-		values.append(str(int(row.get("points", 0))))
-		for value: String in values:
-			var alignment := HORIZONTAL_ALIGNMENT_LEFT if value == player_name else HORIZONTAL_ALIGNMENT_CENTER
-			var cell := _label(value, 18 if compact else 14, color, alignment)
-			if value == player_name:
-				cell.custom_minimum_size.x = 250.0 if compact else 290.0
-			grid.add_child(cell)
-	var legend := _label(CareerConfig.zone_legend(int(division.get("tier", 0))), 15 if compact else 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
-	legend.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	root.add_child(legend)
-
-func _career_zone_color(zone: String) -> Color:
-	return {"title":COLOR_GOLD, "direct_promotion":Color("#76e6a5"), "playoffs":Color("#5aa9ff"), "relegation":Color("#ff668c")}.get(zone, COLOR_TEXT)
-
-func _populate_career_calendar(root: VBoxContainer) -> void:
-	var season: Dictionary = CareerManager.state.get("season", {})
-	var next_match: Dictionary = CareerSeasonManager.next_match(season)
-	root.add_child(_label("TEMPORADA %d  •  %d RODADAS" % [int(season.get("number", 1)), CareerSeasonManager.league_round_count()], 18, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-	for match_data: Dictionary in CareerSeasonManager.player_calendar(season):
-		var status: String = "PRÓXIMA" if bool(match_data.get("is_next", false)) else ("ENCERRADA" if String(match_data.get("status", "")) == CareerSeasonManager.MATCH_FINISHED else "AGENDADA")
-		var location := "CASA" if bool(match_data.get("home", false)) else "FORA"
-		var line := "RODADA %02d  •  %-9s  •  %s  •  %s" % [int(match_data.get("round", 1)), status, String(match_data.get("opponent", "Adversário")), location]
-		if not Dictionary(match_data.get("result", {})).is_empty():
-			line += "  •  %d × %d" % [int(match_data.get("player_frames", 0)), int(match_data.get("opponent_frames", 0))]
-		root.add_child(_label(line, 14, COLOR_GOLD if bool(match_data.get("is_next", false)) else COLOR_TEXT))
-		if bool(match_data.get("is_next", false)):
-			var stakes: Dictionary = CareerSeasonManager.match_stakes(season, next_match)
-			root.add_child(_label("EM JOGO  •  %s" % String(stakes.get("statement", "A classificação segue aberta.")), 13, COLOR_CYAN))
-
-func _populate_career_ranking(root: VBoxContainer) -> void:
-	var ranking: Dictionary = CareerManager.state.get("ranking", {})
-	root.add_child(_label("#%d DO MUNDO" % int(ranking.get("position", 72)), 42, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-	root.add_child(_label("Melhor posição: #%d  •  Pontos: %d" % [int(ranking.get("best_position", 72)), int(ranking.get("points", 120))], 17, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
-	var season: Dictionary = CareerManager.state.get("season", {})
-	var division: Dictionary = CareerSeasonManager.player_division(season)
-	_populate_career_ranking_list(root, "RANKING MUNDIAL", CareerRankingManager.ranking_scope(season), 25)
-	_populate_career_ranking_list(root, "RANKING DA DIVISÃO", CareerRankingManager.ranking_scope(season, String(division.get("id", ""))), CareerConfig.PLAYERS_PER_DIVISION)
-
-func _populate_career_ranking_list(root: VBoxContainer, title_text: String, ranking_rows: Array[Dictionary], limit: int) -> void:
-	root.add_child(_label(title_text, 18, COLOR_GOLD))
-	for index in range(mini(limit, ranking_rows.size())):
-		var competitor: Dictionary = ranking_rows[index]
-		var is_player: bool = String(competitor.get("id", "")) == CareerSeasonManager.PLAYER_ID
-		root.add_child(_label("#%d  %s  •  %d PTS  •  %dV/%dD" % [int(competitor.get("ranking_position", index + 1)), String(competitor.get("name", "Jogador")), int(competitor.get("ranking_points", 0)), int(competitor.get("wins", 0)), int(competitor.get("losses", 0))], 13, COLOR_CYAN if is_player else COLOR_TEXT))
-
-func _populate_career_history(root: VBoxContainer) -> void:
-	var history: Array = CareerManager.state.get("history", [])
-	if history.is_empty():
-		root.add_child(_label("Nenhuma temporada concluída.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-		return
-	for outcome_value: Variant in history:
-		if not outcome_value is Dictionary:
-			continue
-		var outcome: Dictionary = outcome_value
-		var status := "CAMPEÃO" if bool(outcome.get("champion", false)) else ("PROMOVIDO" if bool(outcome.get("promoted", false)) else ("REBAIXADO" if bool(outcome.get("relegated", false)) else "PERMANECEU"))
-		var history_panel := _panel()
-		root.add_child(history_panel)
-		var history_box := VBoxContainer.new()
-		history_box.add_theme_constant_override("separation", 4)
-		history_panel.add_child(history_box)
-		history_box.add_child(_label("TEMPORADA %02d  •  %s" % [int(outcome.get("season", 1)), String(outcome.get("division", "Liga")).to_upper()], 13, COLOR_CYAN))
-		var history_color: Color = COLOR_GOLD if bool(outcome.get("champion", false)) else _career_zone_color(String(outcome.get("zone", "neutral")))
-		history_box.add_child(_label("#%d  •  %d PTS  •  %dV/%dD  •  %s" % [int(outcome.get("position", 0)), int(outcome.get("points", 0)), int(outcome.get("wins", 0)), int(outcome.get("losses", 0)), status], 17, history_color))
-		var rewards: Array = outcome.get("rewards", [])
-		if not rewards.is_empty():
-			var reward_labels: Array[String] = []
-			for reward_value: Variant in rewards:
-				if reward_value is Dictionary:
-					var reward: Dictionary = reward_value
-					var reward_suffix := " +%d" % int(reward.get("amount", 0)) if String(reward.get("type", "")) == "coins" else ""
-					reward_labels.append("%s%s" % [String(reward.get("label", "Recompensa")), reward_suffix])
-			history_box.add_child(_label("RECOMPENSAS  •  %s" % "  •  ".join(reward_labels), 12, COLOR_MUTED))
+	_app_root.call("show_competition_hub", StringName(section))
 
 func show_career_pre_match() -> void:
 	var match_data: Dictionary = CareerManager.next_match()
@@ -381,11 +254,13 @@ func show_career_pre_match() -> void:
 	details.add_child(details_box)
 	details_box.add_child(_label("ADVERSÁRIO", 15, COLOR_GOLD))
 	details_box.add_child(_label("%s  •  FORÇA %d/100  •  %s" % [CareerConfig.personality_label(opponent.get("personality", &"strategic")), int(opponent.get("overall", 55)), String(opponent.get("nationality", ""))], 16, COLOR_TEXT))
-	details_box.add_child(_label("Precisão %d  •  Defesa %d  •  Efeito %d  •  Controle %d" % [int(opponent.get("precision", 55)), int(opponent.get("defense", 55)), int(opponent.get("spin", 55)), int(opponent.get("power_control", 55))], 13, COLOR_CYAN))
+	details_box.add_child(_label("DIFICULDADE • %s" % String(_app_root.call("_match_difficulty_label", _career_difficulty_for_overall(int(opponent.get("overall", 55))))).to_upper(), 13, COLOR_CYAN))
 	var style_summary := _label(CareerConfig.personality_summary(opponent.get("personality", &"strategic")), 13, COLOR_MUTED)
 	style_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	details_box.add_child(style_summary)
-	details_box.add_child(_label("Melhor de %d frames  •  vitória vale %d pontos" % [int(Dictionary(match_data.get("rules", {})).get("best_of", 7)), CareerConfig.LEAGUE_WIN_POINTS], 13, COLOR_MUTED))
+	var playoff := String(Dictionary(CareerManager.state.get("season", {})).get("phase", "regular")) == "playoffs"
+	var rule_summary := "ELIMINATÓRIA DE ACESSO" if playoff else "VITÓRIA VALE %d PONTOS" % CareerConfig.LEAGUE_WIN_POINTS
+	details_box.add_child(_label("Melhor de %d frames • %s" % [int(Dictionary(match_data.get("rules", {})).get("best_of", 7)), rule_summary], 13, COLOR_MUTED))
 	details_box.add_child(_label("VOCÊ #%d • %d PTS     ×     ADVERSÁRIO #%d • %d PTS" % [int(stakes.get("player_position", 0)), int(stakes.get("player_points", 0)), int(stakes.get("opponent_position", 0)), int(stakes.get("opponent_points", 0))], 14, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
 	var stakes_summary := _label(String(stakes.get("statement", "Cada partida move a classificação.")), 15, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER)
 	stakes_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -394,7 +269,10 @@ func show_career_pre_match() -> void:
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 10)
 	root.add_child(actions)
-	actions.add_child(_button("JOGAR", _start_career_match, true))
+	var pending: Dictionary = CareerManager.state.get("pending_match", {})
+	if not pending.is_empty():
+		details_box.add_child(_label("CONFRONTO SALVO • %d × %d • FRAME %d" % [int(pending.get("player_frames", 0)), int(pending.get("opponent_frames", 0)), int(pending.get("frame_index", 1))], 15, COLOR_GOLD))
+	actions.add_child(_button("RETOMAR CONFRONTO" if not pending.is_empty() else "JOGAR", _start_career_match, true))
 	_enforce_career_touch_targets(root)
 
 func _career_difficulty_for_overall(overall: int) -> StringName:

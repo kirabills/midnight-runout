@@ -17,7 +17,8 @@ O adapter usa exatamente os callbacks expostos por essa versão:
 - `playerdatastorage_interface_delete_file_callback`.
 
 Cada chamada recebe um `client_data` exclusivo. Assim, chunks e conclusões de
-operações concorrentes não são confundidos.
+operações antigas não são confundidos. O adapter permite somente uma operação
+nativa crítica por vez, inclusive quando a espera expira antes do callback final.
 
 ## Arquitetura
 
@@ -27,6 +28,10 @@ operações concorrentes não são confundidos.
   eventos de ciclo de vida e sincronização assíncrona.
 - `LocalProfileSaveService`: gravação em `user://profile`, verificação do JSON,
   backup e restauração.
+- `AtomicSaveFile`: escrita temporária, integridade SHA-256, backup validado e
+  substituição sem remover antecipadamente o principal.
+- `EOSSaveRequestWaiter`: timeout, identificação da requisição, conclusão adiada
+  para fora da pilha nativa e cancelamento no shutdown.
 - `ProfilePlatformService`: gera um UUID de instalação sem hardware ID.
 - `ProfileTransactionQueue`: persiste operações idempotentes e só as remove
   depois da confirmação do upload.
@@ -41,6 +46,9 @@ operações concorrentes não são confundidos.
 Cada gravação válida atualiza o perfil central, que contém também `game_state`
 para preservar sem perda carreira, história, missões, torneios, desafios,
 cosméticos e configurações já implementados.
+O booleano de gravação reflete esse commit central quando o perfil está ativo.
+Falha somente do espelho legado é registrada como pendência, sem desfazer uma
+recompensa já persistida; a gravação seguinte refaz o espelho.
 
 ## Arquivos locais
 
@@ -48,6 +56,7 @@ cosméticos e configurações já implementados.
 user://profile/
   player_profile.json
   player_profile.backup.json
+  player_profile.tmp
   pending_operations.json
   save_metadata.json
   eos_persistent_auth.marker
@@ -55,9 +64,12 @@ user://profile/
   conflicts/<id>-cloud.json
 ```
 
-O arquivo temporário é validado antes de substituir o principal. Se a troca
-falhar, o backup é restaurado. Saves inválidos tentam o backup antes de criar um
-perfil padrão.
+A escrita verifica o schema em memória e os bytes após flush/close. Somente um
+principal válido pode substituir o backup. Na abertura, um temporário completo
+com revision maior pode ser recuperado; principal inválido tenta o backup.
+Saves anteriores sem checksum continuam aceitos. Novas gravações incluem
+`_integrity_format=json-bytes-v1` e `_integrity_sha256`, sem alterar o schema do
+perfil. Formatos anteriores com checksum canônico também continuam legíveis.
 
 ## Identidade e login
 
@@ -189,6 +201,18 @@ foram confirmadas.
 - Cloud inalterado e local avançado: upload.
 - Ambos avançados: merge seguro ou `SYNC_CONFLICT`.
 
+Cloud com revision menor nunca é adotado automaticamente na mesma identidade.
+Uma troca explícita para outra conta mantém o fluxo de restauração de conta e
+guarda uma cópia do convidado. Suas operações são isoladas no próprio perfil
+local antes de remover a fila, impedindo replay incorreto após um crash entre
+as duas gravações. IDs de operações ainda pendentes não são limitados a 512;
+esse limite vale somente para o histórico já confirmado.
+
+O estado local é consultado novamente depois das esperas de rede. Um upload da
+revision 153 confirma somente essa revision; se o gameplay produziu 154, ela
+permanece ativa e pendente. Metadados incluem fingerprints do último estado
+confirmado para distinguir revisões numericamente iguais com conteúdo diferente.
+
 Um conflito grava as duas cópias antes de emitir o sinal. A API permite resolver
 explicitamente escolhendo a cópia local ou a cloud; nenhuma das duas é apagada
 automaticamente. Moedas e premium currency nunca usam `max()`, inventário com
@@ -197,12 +221,22 @@ outro aparelho conectou.
 
 ## Android e desempenho
 
-Não há polling por frame, busca recorrente na árvore nem serialização em
-`_process()`. O EOS mantém budget de 1 ms por tick; autosave consolidado ocorre a
-cada 20 segundos somente com dirty flag, e a tentativa de sincronização ocorre a
-cada 30 segundos apenas quando há trabalho pendente. Pausa, perda de foco e
-fechamento salvam localmente; retorno/foco solicita sincronização sem bloquear a
-thread principal.
+Não há polling de sincronização por frame nem serialização em `_process()`.
+O EOS mantém budget de 1 ms por tick; autosave ocorre a cada 20 segundos somente
+com dirty flag. Erros recuperáveis usam timer único com intervalos de 2, 5, 10,
+30 e 60 segundos, permanecendo em 60 enquanto houver pendências. Erros permanentes
+e conflitos interrompem o retry automático. Pausa impede novas operações;
+retorno solicita sincronização. A gravação local continua síncrona e seu custo
+precisa ser medido no aparelho, especialmente em perfis grandes.
+
+Autenticação exige Connect realmente autenticado, além do SDK inicializado.
+Login persistente que falha preserva a conta local e fica offline. Callbacks de
+autenticação sem identificador que expiram bloqueiam novas autenticações até
+reiniciar, para não consumir uma resposta antiga em outra tentativa. O shutdown
+interrompe HAuth, as esperas, o processamento e as entradas do mediador P2P antes
+de liberar a plataforma; essa liberação fica fora da pilha de callback do EOS.
+
+Evidências, limitações e roteiro Android: [auditoria de save/EOS](SAVE_SYNC_AUDIT.md).
 
 Cloud Save não é anti-cheat. Compras, premium currency, ranking competitivo e
 recompensas administrativas continuam marcados para autoridade futura de
@@ -221,6 +255,19 @@ Godot. A gravação também limita cada cópia ao buffer informado por
 `DataBufferLengthBytes`, impedindo overflow quando o SDK oferece um buffer menor
 que o chunk solicitado. O callback opcional de progresso permanece desativado,
 pois o serviço de save não o consome.
+
+### Referência confirmada e mudanças já incluídas na nuvem
+
+`last_synced_profile.json` preserva uma referência atômica da última confirmação.
+Instalações antigas podem recuperar a referência de um backup validado com a
+revisão confirmada. A inicialização captura essa referência antes de emitir
+notificações que possam substituir o backup. Com revisão remota maior e histórico
+transacional descendente, `ProfileSyncAncestry` permite baixar quando todas as
+mudanças locais já aparecem no remoto; histórico de missões é comparado por
+período e por conclusões. Mudanças exclusivas continuam gerando conflito.
+Atualizar o horário de último login durante um request não caracteriza mudança
+de progresso. A escolha Epic persistida também permite restaurar a sessão em
+instalações antigas sem o arquivo marcador.
 
 ### Preferências opcionais na nuvem
 

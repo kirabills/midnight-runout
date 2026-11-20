@@ -13,7 +13,18 @@ func resolve(local_profile: Dictionary, cloud_profile: Dictionary, last_common_r
 	for inventory_key: String in SENSITIVE_INVENTORY_KEYS:
 		if Dictionary(local_profile.inventory).get(inventory_key) != Dictionary(cloud_profile.inventory).get(inventory_key):
 			return _conflict("sensitive_inventory_diverged", local_profile, cloud_profile, last_common_revision)
+	# Campaign, consumables, leagues, missions and purchase receipts live in the
+	# gameplay save and are not all represented by the canonical summary above.
+	var local_game := Dictionary(local_profile.game_state).duplicate(true)
+	var cloud_game := Dictionary(cloud_profile.game_state).duplicate(true)
+	for key: String in ["settings", "coins", "premium_currency", "wins", "losses", "balls_pocketed", "selected_cue", "unlocked_cues", "cosmetics", "player_profile"]:
+		local_game.erase(key)
+		cloud_game.erase(key)
+	if not PlayerProfile.game_states_equal(local_game, cloud_game):
+		return _conflict("gameplay_progress_diverged", local_profile, cloud_profile, last_common_revision)
 	var merged := cloud_profile.duplicate(true)
+	if local_profile.metadata.has("isolated_transaction_ids"):
+		merged.metadata["isolated_transaction_ids"] = Array(local_profile.metadata.isolated_transaction_ids).duplicate()
 	merged.settings = local_profile.settings.duplicate(true)
 	merged.gameplay = local_profile.gameplay.duplicate(true)
 	for inventory_key: String in ["cues", "table_skins", "avatars", "cosmetic_items"]:
@@ -25,7 +36,7 @@ func resolve(local_profile: Dictionary, cloud_profile: Dictionary, last_common_r
 	for transaction_id: Variant in Array(Dictionary(local_profile.metadata).get("applied_transaction_ids", [])):
 		if not cloud_ids.has(transaction_id):
 			cloud_ids.append(transaction_id)
-	merged.metadata.applied_transaction_ids = cloud_ids.slice(maxi(0, cloud_ids.size() - 512))
+	merged.metadata.applied_transaction_ids = cloud_ids
 	merged.metadata.revision = maxi(int(local_profile.metadata.revision), int(cloud_profile.metadata.revision)) + 1
 	merged.metadata.last_common_revision = last_common_revision
 	merged.metadata.last_modified = int(Time.get_unix_time_from_system())

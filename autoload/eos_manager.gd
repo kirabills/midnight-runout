@@ -2,6 +2,8 @@ extends Node
 
 signal status_changed(message: String, is_error: bool)
 signal ready_changed(is_ready: bool)
+signal stopping
+signal setup_finished
 
 const PRODUCT_NAME_SETTING := "eos/product_name"
 const PRODUCT_VERSION_SETTING := "eos/product_version"
@@ -24,14 +26,20 @@ var _platform_created := false
 var _shutting_down := false
 var _device_product_user_id := ""
 var _native_release_pending := false
+var _authentication_timed_out := false
+var _last_auth_result_code: int = EOS.Result.Success
 var _local_credentials := ConfigFile.new()
 var _local_credentials_loaded := false
 
 func _ready() -> void:
 	EOSGRuntime.set_process(false)
+	HAuth.callback_waiter = _await_eos
 
 func is_ready() -> bool:
-	return state == ServiceState.READY and not HAuth.product_user_id.is_empty()
+	return not _shutting_down and not _authentication_timed_out and _platform_created and state == ServiceState.READY and not HAuth.product_user_id.is_empty() and EOS.Connect.ConnectInterface.get_login_status(HAuth.product_user_id) == EOS.LoginStatus.LoggedIn
+
+func is_authentication_retryable() -> bool:
+	return not _shutting_down and not _authentication_timed_out and _last_auth_result_code in [EOS.Result.Success, EOS.Result.DuplicateNotAllowed, EOS.Result.NoConnection, EOS.Result.NetworkDisconnected, EOS.Result.ServiceFailure, EOS.Result.TooManyRequests, EOS.Result.ApplicationSuspended, EOS.Result.OperationWillRetry]
 
 func is_configured() -> bool:
 	return not _credential(PRODUCT_ID_SETTING, "EOS_PRODUCT_ID").is_empty() \
@@ -51,13 +59,12 @@ func configuration_error() -> String:
 	return "EOS ainda não foi configurado. Execute tools/provision_eos_credentials.ps1 antes de iniciar ou exportar o jogo."
 
 func ensure_ready(allow_persistent_account_auth: bool = true) -> bool:
-	if _shutting_down:
+	if _shutting_down or _authentication_timed_out:
 		return false
 	if is_ready():
 		return true
 	if _setup_started:
-		while _setup_started:
-			await get_tree().process_frame
+		await setup_finished
 		return is_ready()
 	if not is_configured():
 		_fail(configuration_error())
@@ -96,14 +103,18 @@ func ensure_ready(allow_persistent_account_auth: bool = true) -> bool:
 	status_changed.emit("Autenticando jogador no EOS…", false)
 	if not await _login_preferred(allow_persistent_account_auth):
 		_setup_started = false
+		setup_finished.emit()
 		if _shutting_down:
 			return false
 		_fail("Não foi possível autenticar este aparelho no EOS.")
 		return false
 
 	_setup_started = false
+	if _shutting_down:
+		return false
 	state = ServiceState.READY
 	last_error = ""
+	setup_finished.emit()
 	status_changed.emit("EOS conectado.", false)
 	ready_changed.emit(true)
 	return true
@@ -111,20 +122,27 @@ func ensure_ready(allow_persistent_account_auth: bool = true) -> bool:
 func _login_preferred(allow_persistent_account_auth: bool = true) -> bool:
 	if _shutting_down:
 		return false
-	if not HAuth.product_user_id.is_empty():
+	if not HAuth.product_user_id.is_empty() and EOS.Connect.ConnectInterface.get_login_status(HAuth.product_user_id) == EOS.LoginStatus.LoggedIn:
 		return true
-	# Account Portal stores an EOS refresh token. Failure here is expected on a
-	# first run, so the installation-scoped Device ID remains the offline-safe
-	# guest fallback until the player explicitly links an Epic account.
-	if allow_persistent_account_auth and FileAccess.file_exists(PERSISTENT_AUTH_MARKER_PATH):
-		if await HAuth.login_persistent_auth_async():
-			return true
-		_remove_persistent_auth_marker()
+	# A saved account must stay offline when its login fails. Falling back to a
+	# different Device ID here would redirect its progress to the guest identity.
+	if allow_persistent_account_auth and has_persisted_epic_choice():
+		return await HAuth.login_persistent_auth_async()
 	if _shutting_down:
 		return false
 	return await _login_device_id()
 
+func has_persisted_epic_choice() -> bool:
+	if FileAccess.file_exists(PERSISTENT_AUTH_MARKER_PATH):
+		return true
+	# Older installations saved the account choice without the marker file.
+	# Try the SDK's persistent credential rather than changing to a Device ID.
+	var metadata := AtomicSaveFile.read("user://profile/save_metadata.json")
+	return String(metadata.get("auth_mode", "")) == "EPIC" and bool(metadata.get("auth_choice_completed", false))
+
 func sign_in_with_account_portal() -> bool:
+	if _shutting_down or _authentication_timed_out:
+		return false
 	if not _platform_created and not await ensure_ready():
 		return false
 	if not HAuth.epic_account_id.is_empty() and not HAuth.product_user_id.is_empty():
@@ -133,7 +151,10 @@ func sign_in_with_account_portal() -> bool:
 		await HAuth.logout_async()
 	state = ServiceState.AUTHENTICATING
 	status_changed.emit("Abrindo autenticação da conta Epic…", false)
-	if not await HAuth.login_account_portal_async():
+	var account_login_ok: bool = await HAuth.login_account_portal_async()
+	if _shutting_down:
+		return false
+	if not account_login_ok:
 		_fail("A autenticação da conta Epic não foi concluída.")
 		return false
 	var marker := FileAccess.open(PERSISTENT_AUTH_MARKER_PATH, FileAccess.WRITE)
@@ -147,6 +168,8 @@ func sign_in_with_account_portal() -> bool:
 	return true
 
 func sign_in_with_google_id_token(id_token: String, display_name: String = "", expected_product_user_id: String = "") -> bool:
+	if _shutting_down or _authentication_timed_out:
+		return false
 	if id_token.strip_edges().is_empty():
 		set_identity_error("O Google nao forneceu uma credencial valida.")
 		return false
@@ -162,7 +185,7 @@ func sign_in_with_google_id_token(id_token: String, display_name: String = "", e
 	login_options.user_login_info = EOS.Connect.UserLoginInfo.new()
 	login_options.user_login_info.display_name = display_name.strip_edges().left(80)
 	EOS.Connect.ConnectInterface.login(login_options)
-	var login_result: Dictionary = await IEOS.connect_interface_login_callback
+	var login_result: Dictionary = await _await_eos(IEOS.connect_interface_login_callback)
 	id_token = ""
 	var result_code := int(login_result.get("result_code", EOS.Result.UnexpectedError))
 	var product_user_id := ""
@@ -177,7 +200,7 @@ func sign_in_with_google_id_token(id_token: String, display_name: String = "", e
 			link_options.local_user_id = fallback_product_user_id
 			link_options.continuance_token = continuance_token
 			EOS.Connect.ConnectInterface.link_account(link_options)
-			var link_result: Dictionary = await IEOS.connect_interface_link_account_callback
+			var link_result: Dictionary = await _await_eos(IEOS.connect_interface_link_account_callback)
 			if not EOS.is_success(link_result):
 				return _google_login_failed(_google_result_message(int(link_result.get("result_code", EOS.Result.UnexpectedError))), fallback_product_user_id)
 			product_user_id = String(link_result.get("local_user_id", fallback_product_user_id))
@@ -185,7 +208,7 @@ func sign_in_with_google_id_token(id_token: String, display_name: String = "", e
 			var create_options := EOS.Connect.CreateUserOptions.new()
 			create_options.continuance_token = continuance_token
 			EOS.Connect.ConnectInterface.create_user(create_options)
-			var create_result: Dictionary = await IEOS.connect_interface_create_user_callback
+			var create_result: Dictionary = await _await_eos(IEOS.connect_interface_create_user_callback)
 			if not EOS.is_success(create_result):
 				return _google_login_failed(_google_result_message(int(create_result.get("result_code", EOS.Result.UnexpectedError))), fallback_product_user_id)
 			product_user_id = String(create_result.get("local_user_id", ""))
@@ -240,7 +263,7 @@ func _transfer_device_id_account(primary_product_user_id: String, device_product
 	options.local_device_user_id = device_product_user_id
 	options.product_user_id_to_preserve = primary_product_user_id
 	EOS.Connect.ConnectInterface.transfer_device_id_account(options)
-	var response: Dictionary = await IEOS.connect_interface_transfer_device_id_account_callback
+	var response: Dictionary = await _await_eos(IEOS.connect_interface_transfer_device_id_account_callback)
 	var result_code := int(response.get("result_code", EOS.Result.UnexpectedError))
 	var preserved_product_user_id := String(response.get("local_user_id", primary_product_user_id))
 	return {
@@ -255,6 +278,8 @@ func set_identity_error(message: String) -> void:
 	status_changed.emit(last_error, true)
 
 func _google_login_failed(message: String, fallback_product_user_id: String) -> bool:
+	if _shutting_down:
+		return false
 	# Raw Connect callbacks also update EOSGRuntime. A rejected account must
 	# restore both IDs before any later cloud request can run.
 	HAuth.product_user_id = fallback_product_user_id
@@ -272,9 +297,9 @@ func _google_result_message(result_code: int) -> String:
 	return "O EOS recusou o login Google (%s)." % result_name
 
 func _login_device_id() -> bool:
-	if _shutting_down:
+	if _shutting_down or _authentication_timed_out:
 		return false
-	if not HAuth.product_user_id.is_empty():
+	if not HAuth.product_user_id.is_empty() and EOS.Connect.ConnectInterface.get_login_status(HAuth.product_user_id) == EOS.LoginStatus.LoggedIn:
 		return true
 	var device_product_user_id := await _authenticate_device_identity()
 	if device_product_user_id.is_empty():
@@ -289,19 +314,19 @@ func _login_device_id() -> bool:
 	return true
 
 func _authenticate_device_identity() -> String:
-	if not _device_product_user_id.is_empty():
+	if not _device_product_user_id.is_empty() and EOS.Connect.ConnectInterface.get_login_status(_device_product_user_id) == EOS.LoginStatus.LoggedIn:
 		return _device_product_user_id
 	var create_options := EOS.Connect.CreateDeviceIdOptions.new()
 	create_options.device_model = "%s %s" % [OS.get_name(), OS.get_model_name()]
 	EOS.Connect.ConnectInterface.create_device_id(create_options)
-	var create_result: Dictionary = await IEOS.connect_interface_create_device_id_callback
+	var create_result: Dictionary = await _await_eos(IEOS.connect_interface_create_device_id_callback)
 	if _shutting_down:
 		return ""
 	var result_code: int = int(create_result.get("result_code", EOS.Result.UnexpectedError))
 	if not EOS.is_success(result_code) and result_code != EOS.Result.DuplicateNotAllowed:
 		return ""
 	EOS.Connect.ConnectInterface.login(_device_login_options())
-	var login_result: Dictionary = await IEOS.connect_interface_login_callback
+	var login_result: Dictionary = await _await_eos(IEOS.connect_interface_login_callback)
 	if _shutting_down:
 		return ""
 	result_code = int(login_result.get("result_code", EOS.Result.UnexpectedError))
@@ -311,7 +336,7 @@ func _authenticate_device_identity() -> String:
 		if create_user_options.continuance_token == null:
 			return ""
 		EOS.Connect.ConnectInterface.create_user(create_user_options)
-		login_result = await IEOS.connect_interface_create_user_callback
+		login_result = await _await_eos(IEOS.connect_interface_create_user_callback)
 		result_code = int(login_result.get("result_code", EOS.Result.UnexpectedError))
 	if _shutting_down or not EOS.is_success(result_code):
 		return ""
@@ -364,10 +389,20 @@ func _load_local_credentials() -> void:
 	_local_credentials.load(LOCAL_CREDENTIALS_PATH)
 
 func shutdown() -> void:
-	_shutting_down = true
-	if not _platform_created:
+	if _shutting_down:
 		return
-	if _setup_started:
+	_shutting_down = true
+	HAuth.prepare_shutdown()
+	_stop_packet_mediator()
+	stopping.emit()
+	setup_finished.emit()
+	var profile_manager := get_node_or_null("/root/PlayerProfileManager")
+	if profile_manager != null:
+		var cloud_service: Variant = profile_manager.get("cloud_save")
+		if is_instance_valid(cloud_service):
+			cloud_service.stop()
+	HAuth.set("_last_connect_login_opts", null)
+	if not _platform_created:
 		return
 	# The native wrapper retains its platform handle after release. Stop ticks
 	# before releasing it so a deferred SceneTree shutdown cannot tick freed EOS.
@@ -379,6 +414,26 @@ func shutdown() -> void:
 	# Awaited EOS signals resume inside IEOS.tick(). Releasing the platform there
 	# invalidates the SDK stack still delivering that callback. Leave it first.
 	_release_native_platform.call_deferred()
+
+func _stop_packet_mediator() -> void:
+	# A late successful Connect callback delivered by platform release can
+	# initialize EOSG 2.3.0's mediator after its P2P interface became null. After
+	# initialization it disconnects login itself but keeps processing frames.
+	var count := _disconnect_packet_mediator(IEOS.connect_interface_login_callback, "_on_connect_interface_login")
+	if get_tree() != null:
+		count += _disconnect_packet_mediator(get_tree().process_frame, "_on_process_frame")
+	if count > 0:
+		print("[CLOUD_SAVE] EOS_P2P_MEDIATOR_STOPPED")
+
+func _disconnect_packet_mediator(source: Signal, method_name: String) -> int:
+	var count := 0
+	for connection: Dictionary in source.get_connections():
+		var callback: Callable = connection.callable
+		var target := callback.get_object()
+		if is_instance_valid(target) and target.get_class() == "EOSGPacketPeerMediator" and callback.get_method() == method_name:
+			source.disconnect(callback)
+			count += 1
+	return count
 
 func _release_native_platform() -> void:
 	if not _native_release_pending:
@@ -394,5 +449,41 @@ func _exit_tree() -> void:
 func _fail(message: String) -> void:
 	state = ServiceState.ERROR
 	last_error = message
+	setup_finished.emit()
 	status_changed.emit(message, true)
 	ready_changed.emit(false)
+
+func _notification(notification_code: int) -> void:
+	if not _platform_created or _shutting_down:
+		return
+	if notification_code == NOTIFICATION_APPLICATION_PAUSED:
+		EOS.Platform.PlatformInterface.set_application_status(EOS.Platform.ApplicationStatus.BackgroundConstrained)
+		print("[CLOUD_SAVE] EOS_BACKGROUND")
+	elif notification_code == NOTIFICATION_APPLICATION_RESUMED:
+		EOS.Platform.PlatformInterface.set_application_status(EOS.Platform.ApplicationStatus.Foreground)
+		print("[CLOUD_SAVE] EOS_FOREGROUND")
+
+func _await_eos(source: Signal) -> Dictionary:
+	if _shutting_down:
+		return {"result_code":EOS.Result.Canceled}
+	var waiter := EOSSaveRequestWaiter.new()
+	waiter.pending_result_codes = [EOS.Result.OperationWillRetry]
+	waiter.timeout_code = EOS.Result.TimedOut
+	waiter.stopped_code = EOS.Result.Canceled
+	source.connect(waiter.receive)
+	stopping.connect(waiter.stopped)
+	var timer := get_tree().create_timer(45.0, true, false, true)
+	timer.timeout.connect(waiter.timeout)
+	var response: Dictionary = await waiter.finished
+	source.disconnect(waiter.receive)
+	stopping.disconnect(waiter.stopped)
+	if timer.timeout.is_connected(waiter.timeout):
+		timer.timeout.disconnect(waiter.timeout)
+	if String(response.get("error", "")) == "callback_timeout":
+		# Connect callbacks cannot be canceled in EOSG. Never start another login
+		# that could consume the previous attempt's late, untagged callback.
+		_authentication_timed_out = true
+		HAuth.prepare_shutdown()
+	_last_auth_result_code = int(response.get("result_code", EOS.Result.UnexpectedError))
+	print("[CLOUD_SAVE] AUTH_RESULT code=%d" % _last_auth_result_code)
+	return response

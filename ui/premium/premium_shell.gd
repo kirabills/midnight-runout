@@ -214,11 +214,55 @@ static func metric(title_text: String, value_text: String, icon_text: String = "
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_theme_constant_override("separation", 2)
 	result.add_child(box)
-	if not icon_text.is_empty():
-		box.add_child(label(icon_text, 19, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var icon := TextureRect.new()
+	icon.texture = ICONS.texture(_metric_icon_id(title_text, value_text, icon_text))
+	icon.custom_minimum_size = Vector2(23, 23)
+	icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.modulate = COLOR_GOLD
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.accessibility_description = title_text
+	box.add_child(icon)
 	box.add_child(label(title_text, 10, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 	box.add_child(label(value_text, 22, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
 	return result
+
+static func _metric_icon_id(title_text: String, value_text: String, supplied_icon: String) -> StringName:
+	var title := title_text.to_upper()
+	if "MOEDA" in title:
+		return &"coins"
+	if "EXPERIÊNCIA" in title or " XP" in title:
+		return &"sparkles"
+	if "NÍVEL" in title:
+		return &"graduation-cap"
+	if "RANKING" in title or "PONTOS" in title or "APROVEITAMENTO" in title:
+		return &"chart-no-axes-column-increasing"
+	if "BOLA" in title:
+		return &"circle-dot"
+	if "PARTIDA" in title or "JOGO" in title:
+		return &"calendar-days"
+	if "VITÓRIA" in title or "VENCEU" in title:
+		return &"check"
+	if "DERROTA" in title or "PERDEU" in title:
+		return &"x"
+	if "TÍTULO" in title or "ETAPA" in title:
+		return &"trophy"
+	if "SEQUÊNCIA" in title:
+		return &"history"
+	if "DESAFIO" in title or "TENTATIVA" in title or "FÔLEGO" in title:
+		return &"target"
+	if title == "RESULTADO":
+		if "VENCEU" in value_text or "VITÓRIA" in value_text:
+			return &"check"
+		if "PERDEU" in value_text or "DERROTA" in value_text:
+			return &"x"
+		return &"badge-info"
+	var candidate := StringName(supplied_icon)
+	if not supplied_icon.is_empty() and ResourceLoader.exists(ICONS.ICON_ROOT + supplied_icon + ".svg"):
+		return candidate
+	var title_icon := ICONS.icon_id_for_text(title_text)
+	return title_icon if title_icon != &"" else &"badge-info"
 
 static func format_number(value: int) -> String:
 	var source := str(absi(value))

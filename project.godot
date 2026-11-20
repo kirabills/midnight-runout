@@ -11,10 +11,10 @@ config_version=5
 [application]
 
 config/name="Midnight Runout"
-config/version="0.2.1"
-config/quit_on_go_back=false
 config/description="Sinuca original para Android e PC com Modo História offline e versus online por salas"
+config/version="0.2.1"
 run/main_scene="res://ui/main.tscn"
+config/quit_on_go_back=false
 config/features=PackedStringArray("4.7")
 boot_splash/show_image=false
 config/icon="res://assets/icons/midnight_runout_icon.png"

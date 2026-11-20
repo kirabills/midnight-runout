@@ -81,7 +81,7 @@ func _run() -> void:
 	profile_manager.set("current_profile", local_profile)
 	_expect(local_save.save_profile(local_profile), "perfil local do cenário de abertura deve ser salvo")
 	var startup_metadata := local_save.load_metadata()
-	startup_metadata.last_synced_revision = int(local_profile.metadata.revision) - 1
+	startup_metadata.last_synced_revision = int(local_profile.metadata.revision)
 	startup_metadata.last_cloud_revision = int(local_profile.metadata.revision) - 1
 	startup_metadata.last_common_revision = int(local_profile.metadata.revision) - 1
 	_expect(local_save.save_metadata(startup_metadata), "metadados do cenário de abertura devem ser salvos")

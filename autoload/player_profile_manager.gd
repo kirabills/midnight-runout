@@ -35,6 +35,12 @@ var _retry_timer: Timer
 var _google_session_active := false
 var _authentication_in_progress := false
 var _last_sync_result: Dictionary = {}
+var cloud_dirty := true
+var _retry_attempt := 0
+var _backgrounded := false
+var _closing := false
+var _local_commit_in_progress := false
+const RETRY_DELAYS: Array[float] = [2.0, 5.0, 10.0, 30.0, 60.0]
 
 func _ready() -> void:
 	google_identity_provider = GOOGLE_IDENTITY_PROVIDER.new()
@@ -46,6 +52,9 @@ func _ready() -> void:
 		push_error("Nao foi possivel limpar o perfil isolado dos testes.")
 	installation_id = platform_service.load_or_create_installation_id(local_save)
 	current_profile = local_save.load_profile()
+	# Reload listeners may save during normalization. Capture the confirmed base
+	# first, before those writes can rotate the previous profile backup.
+	var confirmed_context := local_save.load_confirmed_profile()
 	if current_profile.is_empty():
 		current_profile = local_save.create_default_profile(installation_id, platform_service.platform_name(), SaveService.data)
 		local_save.save_profile(current_profile)
@@ -67,7 +76,8 @@ func _ready() -> void:
 	sync_manager = ProfileSyncManager.new()
 	sync_manager.name = "ProfileSyncManager"
 	add_child(sync_manager)
-	sync_manager.configure(local_save, cloud_save, transaction_queue)
+	sync_manager.configure(local_save, cloud_save, transaction_queue, confirmed_context)
+	sync_manager.current_profile_provider = _sync_snapshot
 	sync_manager.conflict_detected.connect(_on_conflict_detected)
 	_autosave_timer = Timer.new()
 	_autosave_timer.wait_time = AUTOSAVE_SECONDS
@@ -76,7 +86,7 @@ func _ready() -> void:
 	add_child(_autosave_timer)
 	_retry_timer = Timer.new()
 	_retry_timer.wait_time = RETRY_SECONDS
-	_retry_timer.autostart = true
+	_retry_timer.one_shot = true
 	_retry_timer.timeout.connect(_on_retry_timeout)
 	add_child(_retry_timer)
 	profile_loaded.emit(snapshot())
@@ -85,17 +95,27 @@ func _ready() -> void:
 func snapshot() -> Dictionary:
 	return current_profile.duplicate(true)
 
-func capture_game_state(game_state: Dictionary) -> bool:
+func _sync_snapshot() -> Dictionary:
+	# Gameplay may be inside a batched operation using persist=false. Capture it
+	# before applying a remote response rather than overlooking unsaved edits.
+	if not _applying_profile:
+		capture_game_state(SaveService.data)
+	return snapshot()
+
+func capture_game_state(game_state: Dictionary, persist: bool = true) -> bool:
 	if _applying_profile or current_profile.is_empty():
 		return true
 	var stored_game_state: Variant = current_profile.get("game_state")
 	if stored_game_state is Dictionary and PlayerProfile.game_states_equal(stored_game_state, game_state):
-		return true
+		return save_local() if profile_dirty and persist else true
 	current_profile = PlayerProfile.refresh_from_game_state(current_profile, game_state, true)
 	current_profile.metadata.installation_id = installation_id
 	current_profile.metadata.device_id = installation_id
 	current_profile.metadata.platform = platform_service.platform_name()
 	profile_dirty = true
+	cloud_dirty = true
+	if not persist:
+		return true
 	var saved := save_local()
 	if saved:
 		profile_changed.emit(snapshot())
@@ -103,11 +123,15 @@ func capture_game_state(game_state: Dictionary) -> bool:
 	return saved
 
 func save_local() -> bool:
+	if _local_commit_in_progress:
+		return false
 	if current_profile.is_empty():
 		return false
 	var saved := local_save.save_profile(current_profile)
 	if saved:
 		profile_dirty = false
+	else:
+		print("[LOCAL_SAVE] PROFILE_COMMIT_FAILED revision=%d" % int(current_profile.metadata.revision))
 	return saved
 
 func mark_dirty() -> void:
@@ -124,14 +148,20 @@ func record_transaction(operation: String, item_id: String, amount: int, source:
 		return {}
 	var applied: Array = current_profile.metadata.get("applied_transaction_ids", [])
 	applied.append(String(transaction.transaction_id))
-	if applied.size() > 512:
-		applied = applied.slice(applied.size() - 512)
-	current_profile.metadata.applied_transaction_ids = applied
+	current_profile.metadata.applied_transaction_ids = PlayerProfile.retain_transaction_ids(applied, transaction_queue.pending_ids())
 	profile_dirty = true
 	return transaction
 
 func request_sync() -> void:
+	if _local_commit_in_progress:
+		_sync_requested = true
+		return
+	if _closing or not is_inside_tree():
+		return
 	_sync_requested = true
+	cloud_dirty = true
+	if _retry_timer != null and _retry_timer.is_stopped() and not _backgrounded and not _closing and last_sync_status() != "SYNC_CONFLICT" and _storage_directory() == "user://profile" and EOSManager.is_configured():
+		_retry_timer.start(RETRY_DELAYS[mini(_retry_attempt, RETRY_DELAYS.size() - 1)])
 
 func requires_first_run_auth() -> bool:
 	if local_save == null or local_save.base_dir != "user://profile":
@@ -176,23 +206,26 @@ func is_authenticating() -> bool:
 
 func can_synchronize_identity() -> bool:
 	return not _authentication_in_progress \
-		and (auth_mode() != AUTH_MODE_GOOGLE or is_google_account_connected())
+		and (auth_mode() != AUTH_MODE_GOOGLE or is_google_account_connected()) \
+		and (auth_mode() != AUTH_MODE_EPIC or can_reuse_persisted_epic_identity(saved_account_product_user_id(), HAuth.product_user_id))
 
 func synchronize_now(prefer_existing_cloud: bool = false) -> Dictionary:
+	if _closing or _backgrounded:
+		return {"status":"OFFLINE", "profile":snapshot()}
 	if not can_synchronize_identity():
 		return {"status":"OFFLINE", "error":"account_identity_not_restored", "profile":snapshot()}
-	if _sync_in_progress or current_profile.is_empty():
+	if _local_commit_in_progress or _sync_in_progress or current_profile.is_empty():
 		return {"status":"BUSY", "profile":snapshot()}
 	_sync_in_progress = true
 	_sync_requested = false
 	sync_state_changed.emit("SYNCING", {})
-	var result: Dictionary = await sync_manager.sync_profile(current_profile, prefer_existing_cloud)
+	var result: Dictionary = await sync_manager.sync_profile(snapshot(), prefer_existing_cloud)
 	var status_value := String(result.get("status", "ERROR"))
-	if result.get("profile") is Dictionary:
+	if result.get("profile") is Dictionary and (bool(result.get("local_committed", false)) or status_value not in ["ERROR", "OFFLINE", "BUSY", "SYNC_CONFLICT", "LOCAL_CHANGED"]):
 		var synced_profile: Dictionary = result.profile
 		if synced_profile != current_profile:
 			current_profile = synced_profile.duplicate(true)
-			if _status_applies_cloud_profile(status_value):
+			if _status_applies_cloud_profile(status_value) or bool(result.get("apply_game_state", false)):
 				_apply_profile_game_state(current_profile)
 		var rebound_profile := _restore_authenticated_identity(current_profile)
 		if rebound_profile != current_profile:
@@ -204,14 +237,28 @@ func synchronize_now(prefer_existing_cloud: bool = false) -> Dictionary:
 		result["profile"] = snapshot()
 	_last_sync_result = result.duplicate(true)
 	_sync_in_progress = false
+	cloud_dirty = bool(result.get("cloud_dirty", status_value in ["ERROR", "OFFLINE", "BUSY", "SYNC_CONFLICT", "LOCAL_CHANGED"]))
+	if status_value in ["ERROR", "OFFLINE"] and bool(result.get("retryable", true)):
+		_retry_attempt = mini(_retry_attempt + 1, RETRY_DELAYS.size() - 1)
+		request_sync()
+	elif cloud_dirty and status_value != "SYNC_CONFLICT" and bool(result.get("retryable", true)):
+		_retry_attempt = 0
+		request_sync()
+	else:
+		_retry_attempt = 0
+		_sync_requested = false
+		_retry_timer.stop()
 	sync_state_changed.emit(status_value, result.duplicate(true))
 	return result
 
 func last_sync_status() -> String:
 	return String(_last_sync_result.get("status", ""))
 
+func last_sync_result() -> Dictionary:
+	return _last_sync_result.duplicate(true)
+
 func sign_in_with_epic_account() -> bool:
-	if _authentication_in_progress:
+	if _local_commit_in_progress or _authentication_in_progress:
 		return false
 	_authentication_in_progress = true
 	identity_state_changed.emit()
@@ -236,7 +283,7 @@ func sign_in_with_google_account() -> bool:
 	# Repeated taps or revisiting the profile must reuse the current session.
 	if is_google_account_connected():
 		return true
-	if _authentication_in_progress:
+	if _local_commit_in_progress or _authentication_in_progress:
 		return false
 	_authentication_in_progress = true
 	identity_state_changed.emit()
@@ -256,20 +303,34 @@ func sign_in_with_google_account() -> bool:
 	return true
 
 func resolve_conflict_with_local() -> Dictionary:
-	var result: Dictionary = await sync_manager.force_upload(current_profile, "RESOLVED_LOCAL")
-	if result.get("profile") is Dictionary:
+	if _local_commit_in_progress or _sync_in_progress or _authentication_in_progress or _closing:
+		return {"status":"BUSY", "profile":snapshot()}
+	_sync_in_progress = true
+	var result: Dictionary = await sync_manager.force_upload(snapshot(), "RESOLVED_LOCAL")
+	if result.get("profile") is Dictionary and (String(result.get("status", "")) == "RESOLVED_LOCAL" or bool(result.get("local_committed", false))):
 		current_profile = Dictionary(result.profile).duplicate(true)
+	_sync_in_progress = false
+	_finish_resolution(result)
 	return result
 
 func resolve_conflict_with_cloud() -> Dictionary:
-	var download: Dictionary = await cloud_save.download_profile()
-	if not bool(download.get("ok", false)) or not bool(download.get("exists", false)):
-		return {"status":"ERROR", "profile":snapshot()}
-	var result := sync_manager.force_adopt(download.profile, "RESOLVED_CLOUD")
-	if result.get("profile") is Dictionary:
+	if _local_commit_in_progress or _sync_in_progress or _authentication_in_progress or _closing:
+		return {"status":"BUSY", "profile":snapshot()}
+	_sync_in_progress = true
+	var result := await sync_manager.resolve_with_cloud(snapshot())
+	if result.get("profile") is Dictionary and (String(result.get("status", "")) == "RESOLVED_CLOUD" or bool(result.get("local_committed", false))):
 		current_profile = Dictionary(result.profile).duplicate(true)
 		_apply_profile_game_state(current_profile)
+	_sync_in_progress = false
+	_finish_resolution(result)
 	return result
+
+func _finish_resolution(result: Dictionary) -> void:
+	_last_sync_result = result.duplicate(true)
+	cloud_dirty = bool(result.get("cloud_dirty", String(result.get("status", "")) in ["ERROR", "BUSY", "LOCAL_CHANGED"]))
+	sync_state_changed.emit(String(result.get("status", "ERROR")), result)
+	if cloud_dirty and bool(result.get("retryable", true)):
+		request_sync()
 
 func _start_online_services() -> void:
 	if _storage_directory() != "user://profile":
@@ -279,20 +340,31 @@ func _start_online_services() -> void:
 	# Never invoke Credential Manager on startup: even its auto-select flow can
 	# display UI. A mismatched installation stays offline with its account saved.
 	if await EOSManager.ensure_ready(not persisted_google_login):
+		if _closing or not is_inside_tree():
+			return
 		if persisted_google_login and not _restore_persisted_google_identity():
 			identity_state_changed.emit()
 			sync_state_changed.emit("OFFLINE", {"reason":"google_reauthentication_required"})
+			return
+		if auth_mode() == AUTH_MODE_EPIC and not can_reuse_persisted_epic_identity(saved_account_product_user_id(), HAuth.product_user_id):
+			identity_state_changed.emit()
+			sync_state_changed.emit("OFFLINE", {"reason":"epic_reauthentication_required"})
+			return
+		while _local_commit_in_progress:
+			await get_tree().process_frame
+		if _closing:
 			return
 		_bind_authenticated_identity(AUTH_MODE_GOOGLE if _google_session_active else auth_mode())
 		identity_state_changed.emit()
 		await _synchronize_on_startup()
 	else:
 		sync_state_changed.emit("OFFLINE", {"error":EOSManager.last_error})
-		request_sync()
+		if EOSManager.is_authentication_retryable():
+			request_sync()
 
 func _synchronize_on_startup(prefer_existing_cloud: bool = false) -> Dictionary:
 	var result := await synchronize_now(prefer_existing_cloud)
-	if String(result.get("status", "ERROR")) in ["ERROR", "OFFLINE", "BUSY"]:
+	if String(result.get("status", "ERROR")) in ["ERROR", "OFFLINE", "BUSY"] and bool(result.get("retryable", true)):
 		request_sync()
 	return result
 
@@ -318,6 +390,11 @@ func _authenticate_with_google(interactive: bool) -> bool:
 
 func can_reuse_persisted_google_identity(stored_product_user_id: String, active_product_user_id: String) -> bool:
 	return auth_mode() == AUTH_MODE_GOOGLE \
+		and not stored_product_user_id.is_empty() \
+		and stored_product_user_id == active_product_user_id
+
+func can_reuse_persisted_epic_identity(stored_product_user_id: String, active_product_user_id: String) -> bool:
+	return auth_mode() == AUTH_MODE_EPIC \
 		and not stored_product_user_id.is_empty() \
 		and stored_product_user_id == active_product_user_id
 
@@ -378,11 +455,16 @@ func _apply_profile_game_state(profile: Dictionary) -> void:
 	runtime_profile_applied.emit(SaveService.data.duplicate(true))
 
 func _on_autosave_timeout() -> void:
+	if _local_commit_in_progress:
+		return
 	if profile_dirty:
-		save_local()
+		# A caller can roll gameplay back after a failed save. Capture the active
+		# data again rather than later committing the failed attempt's snapshot.
+		capture_game_state(SaveService.data)
 
 func _on_retry_timeout() -> void:
-	if _sync_in_progress or _authentication_in_progress:
+	if _sync_in_progress or _authentication_in_progress or _backgrounded or _closing:
+		_sync_requested = not _closing
 		return
 	if _sync_requested or not transaction_queue.pending().is_empty():
 		if not EOSManager.is_ready():
@@ -394,16 +476,38 @@ func _on_retry_timeout() -> void:
 			return
 		if EOSManager.is_ready():
 			await synchronize_now()
+		else:
+			if EOSManager.is_authentication_retryable():
+				_retry_attempt = mini(_retry_attempt + 1, RETRY_DELAYS.size() - 1)
+				request_sync()
 
 func _on_conflict_detected(conflict: Dictionary) -> void:
 	sync_conflict.emit(conflict)
 
 func _notification(notification_code: int) -> void:
+	if notification_code == NOTIFICATION_APPLICATION_PAUSED:
+		_backgrounded = true
+		if _retry_timer != null:
+			_retry_timer.stop()
+	elif notification_code == NOTIFICATION_APPLICATION_RESUMED:
+		_backgrounded = false
+		_retry_attempt = 0
+	elif notification_code == NOTIFICATION_WM_CLOSE_REQUEST:
+		_closing = true
+		if _retry_timer != null:
+			_retry_timer.stop()
 	if notification_code in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_WM_CLOSE_REQUEST]:
 		if profile_dirty:
 			save_local()
 	elif notification_code in [NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_WM_WINDOW_FOCUS_IN]:
 		request_sync()
+
+func _exit_tree() -> void:
+	_closing = true
+	if is_instance_valid(_retry_timer):
+		_retry_timer.stop()
+	if is_instance_valid(_autosave_timer):
+		_autosave_timer.stop()
 
 func _storage_directory() -> String:
 	for argument_value: Variant in OS.get_cmdline_args() + OS.get_cmdline_user_args():

@@ -2,7 +2,7 @@ extends SceneTree
 
 const Catalog := preload("res://data/mission_catalog.gd")
 const Tracker := preload("res://gameplay/mission_match_tracker.gd")
-const CosmeticData := preload("res://data/cosmetic_data.gd")
+const COSMETIC_DATA := preload("res://data/cosmetic_data.gd")
 
 var failures: Array[String] = []
 
@@ -244,12 +244,13 @@ func _test_rewards(missions: Node, progression: Node, save: Node, cosmetics: Nod
 	var state_before: Dictionary = missions.state.duplicate(true)
 	var progression_before: Dictionary = progression.state.duplicate(true)
 	var cosmetics_before: Dictionary = cosmetics.state.duplicate(true)
-	var old_path: String = save._temp_path
-	save._temp_path = "user://missing-mission-directory/save.tmp"
+	var profiles: Node = root.get_node("PlayerProfileManager")
+	var old_path: String = profiles.local_save.temporary_path
+	profiles.local_save.temporary_path = "user://missing-mission-directory/profile.tmp"
 	missions.persistence_enabled = true
 	check(not missions.claim(failure_definition.id, "lifetime").ok, "Falha de gravação reportou sucesso")
 	check(missions.state == state_before and progression.state == progression_before and cosmetics.state == cosmetics_before, "Falha de gravação não desfez o resgate")
-	save._temp_path = old_path
+	profiles.local_save.temporary_path = old_path
 	missions.persistence_enabled = false
 
 func _test_resets(missions: Node) -> void:
@@ -326,7 +327,7 @@ func _validate_reward(definition: Dictionary) -> void:
 	elif reward_type in ["title", "badge"]:
 		check(not String(reward.get("value", "")).is_empty(), "Desbloqueio textual inválido: %s" % definition.id)
 	elif reward_type == "cosmetic":
-		check(not CosmeticData.item(String(reward.get("item_id", ""))).is_empty(), "Cosmético inexistente: %s" % definition.id)
+		check(not COSMETIC_DATA.item(String(reward.get("item_id", ""))).is_empty(), "Cosmético inexistente: %s" % definition.id)
 
 func _validate_requirements(definition: Dictionary) -> void:
 	var requirements: Dictionary = definition.requirements

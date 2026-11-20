@@ -15,7 +15,7 @@ func synchronize(server_unix_time: int) -> bool:
 func unix_time() -> int:
 	if _server_unix_anchor <= 0:
 		return 0
-	return _server_unix_anchor + maxi(0, Time.get_ticks_msec() - _local_ticks_anchor) / 1000
+	return _server_unix_anchor + floori(maxi(0, Time.get_ticks_msec() - _local_ticks_anchor) / 1000.0)
 
 func source_name() -> String:
 	return "server_anchor"

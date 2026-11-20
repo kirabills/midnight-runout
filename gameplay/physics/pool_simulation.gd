@@ -268,6 +268,8 @@ var _remote_cue_sprite: Sprite2D
 var _ball_sphere_sprites: Array[Sprite2D] = []
 var _ball_sphere_last_orientations: Array[Quaternion] = []
 var _ball_sphere_last_diameter: float = -1.0
+var _ball_sphere_base_scale := Vector2.ONE
+var _ball_sphere_preparation_was_active := false
 var _rack_preparation = null
 var _duel_rng := RandomNumberGenerator.new()
 var _rack_rng := RandomNumberGenerator.new()
@@ -353,6 +355,7 @@ func _ready() -> void:
 	_rack_preparation = RACK_PREPARATION_ANIMATION.new()
 	_rack_preparation.name = "RackPreparationAnimation"
 	_rack_preparation.completed.connect(_on_rack_preparation_completed)
+	_rack_preparation.balls_arrived.connect(_on_rack_preparation_balls_arrived)
 	add_child(_rack_preparation)
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	set_process(true)
@@ -973,9 +976,12 @@ func _start_rack_preparation_if_enabled() -> void:
 	var entries: Array[Dictionary] = []
 	for ball: BallState in balls:
 		if ball.number > 0 and not ball.pocketed:
-			entries.append({"number":ball.number, "position":ball.position})
+			entries.append({"number":ball.number, "position":ball.position, "orientation":ball.orientation})
 	var shape := &"diamond" if game_mode == &"nine_ball" else &"triangle"
-	_rack_preparation.play(entries, shape)
+	_rack_preparation.play(entries, shape, _pocket_positions(), BALL_RADIUS)
+
+func _on_rack_preparation_balls_arrived() -> void:
+	_play_audio(&"play_ball_collision", 0.12)
 
 func _on_rack_preparation_completed() -> void:
 	_sync_ball_sphere_sprites(true)
@@ -4225,8 +4231,11 @@ func _draw_table_pockets(render_scale: float) -> void:
 		draw_arc(pocket_center, capture_radius * 1.02 * render_scale, PI * 1.02, PI * 1.98, 30, Color("#596273"), 1.7 * render_scale, true)
 
 func _draw_ball_shadow(ball: BallState) -> void:
+	var preparation_scale: float = _rack_preparation.visual_scale(ball.number) if _rack_preparation_active() else 1.0
+	if preparation_scale <= 0.0:
+		return
 	var center: Vector2 = _table_to_screen(_visual_ball_position(ball))
-	var radius: float = BALL_RADIUS * _render_scale
+	var radius: float = BALL_RADIUS * _render_scale * preparation_scale
 	var emission := float(ball_cosmetic_visual.get("emission", 0.0))
 	if emission > 0.0 and cosmetic_effect_quality in [&"medium", &"high", &"ultra"]:
 		var tint := Color(String(ball_cosmetic_visual.get("tint", "#ffffff")))
@@ -4617,10 +4626,13 @@ func _draw_challenge_obstacle(obstacle: StaticObstacle, table_scale: float) -> v
 	draw_circle(center, radius * 0.20, rim_color.darkened(0.28), true, -1.0, true)
 
 func _draw_ball(ball: BallState) -> void:
+	var preparation_scale: float = _rack_preparation.visual_scale(ball.number) if _rack_preparation_active() else 1.0
+	if preparation_scale <= 0.0:
+		return
 	var center := _table_to_screen(_visual_ball_position(ball))
 	var visual_angle := _visual_ball_rotation_angle(ball)
 	var frame: int = BallSpriteSheet.frame_for_angle(visual_angle)
-	_draw_ball_atlas(center, BALL_RADIUS * 2.0 * _render_scale, ball.number, frame)
+	_draw_ball_atlas(center, BALL_RADIUS * 2.0 * _render_scale * preparation_scale, ball.number, frame)
 
 func _setup_ball_sphere_sprites() -> void:
 	if not _ball_sphere_sprites.is_empty():
@@ -4673,21 +4685,26 @@ func _sync_ball_sphere_sprites(force: bool = false) -> void:
 	if _ball_sphere_sprites.size() != 16:
 		return
 	var diameter := BALL_RADIUS * 2.0 * _render_scale
-	var scale_changed := force or not is_equal_approx(diameter, _ball_sphere_last_diameter)
+	var preparation_active := _rack_preparation_active()
+	var scale_changed := force or not is_equal_approx(diameter, _ball_sphere_last_diameter) or (_ball_sphere_preparation_was_active and not preparation_active)
 	if scale_changed:
 		var atlas_size := Vector2(BALL_SURFACE_ATLAS.get_size())
-		var sprite_scale := Vector2(diameter / atlas_size.x, diameter / atlas_size.y)
+		_ball_sphere_base_scale = Vector2(diameter / atlas_size.x, diameter / atlas_size.y)
 		for sprite in _ball_sphere_sprites:
-			sprite.scale = sprite_scale
+			sprite.scale = _ball_sphere_base_scale
 		_ball_sphere_last_diameter = diameter
+	_ball_sphere_preparation_was_active = preparation_active
 	for ball in balls:
 		if ball.number < 0 or ball.number >= _ball_sphere_sprites.size():
 			continue
 		var sprite := _ball_sphere_sprites[ball.number]
 		var hidden_by_hand_visual := ball.number == 0 and _cue_ball_uses_hand_visual()
-		sprite.visible = not ball.pocketed and not hidden_by_hand_visual
-		if ball.pocketed or hidden_by_hand_visual:
+		var preparation_scale: float = _rack_preparation.visual_scale(ball.number) if preparation_active else 1.0
+		sprite.visible = not ball.pocketed and not hidden_by_hand_visual and preparation_scale > 0.0
+		if not sprite.visible:
 			continue
+		if preparation_active:
+			sprite.scale = _ball_sphere_base_scale * preparation_scale
 		sprite.position = _table_to_screen(_visual_ball_position(ball))
 		var orientation := _visual_ball_orientation(ball)
 		if force or not orientation.is_equal_approx(_ball_sphere_last_orientations[ball.number]):
@@ -4696,6 +4713,8 @@ func _sync_ball_sphere_sprites(force: bool = false) -> void:
 			_ball_sphere_last_orientations[ball.number] = orientation
 
 func _visual_ball_orientation(ball: BallState) -> Quaternion:
+	if ball.number > 0 and _rack_preparation_active():
+		return _rack_preparation.visual_orientation(ball.number, ball.orientation)
 	if not _shot_active or (lan_mode and not lan_authoritative):
 		return ball.orientation
 	var interpolation := clampf(_accumulator / FIXED_STEP, 0.0, 1.0)

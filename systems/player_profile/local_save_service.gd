@@ -9,6 +9,7 @@ var backup_path := ""
 var temporary_path := ""
 var pending_operations_path := ""
 var metadata_path := ""
+var confirmed_profile_path := ""
 
 func _init(custom_base_dir: String = "user://profile") -> void:
 	base_dir = custom_base_dir.trim_suffix("/")
@@ -17,6 +18,7 @@ func _init(custom_base_dir: String = "user://profile") -> void:
 	temporary_path = base_dir.path_join("player_profile.tmp")
 	pending_operations_path = base_dir.path_join("pending_operations.json")
 	metadata_path = base_dir.path_join("save_metadata.json")
+	confirmed_profile_path = base_dir.path_join("last_synced_profile.json")
 	_prune_conflict_copies(base_dir.path_join("conflicts"))
 
 func ensure_directory() -> bool:
@@ -33,7 +35,17 @@ func reset_test_storage() -> bool:
 		temporary_path,
 		pending_operations_path,
 		pending_operations_path + ".backup",
+		pending_operations_path + ".tmp",
+		pending_operations_path + ".backup.tmp",
+		confirmed_profile_path,
+		confirmed_profile_path + ".backup",
+		confirmed_profile_path + ".tmp",
+		confirmed_profile_path + ".backup.tmp",
 		metadata_path,
+		metadata_path + ".tmp",
+		metadata_path + ".backup",
+		metadata_path + ".backup.tmp",
+		backup_path + ".tmp",
 	]:
 		if FileAccess.file_exists(path_value):
 			cleared = DirAccess.remove_absolute(ProjectSettings.globalize_path(path_value)) == OK and cleared
@@ -45,6 +57,13 @@ func reset_test_storage() -> bool:
 	return cleared
 
 func load_profile() -> Dictionary:
+	# A validated temp can be newer than the primary after an interrupted commit.
+	var pending := AtomicSaveFile.read(temporary_path, _valid_profile)
+	var primary := AtomicSaveFile.read(profile_path, _valid_profile)
+	if not pending.is_empty() and (primary.is_empty() or int(pending.metadata.revision) > int(primary.metadata.revision)):
+		if save_profile(pending):
+			print("[LOCAL_SAVE] RECOVER_TEMP revision=%d" % int(pending.metadata.revision))
+		return pending
 	for path_value: String in [profile_path, backup_path]:
 		var loaded := _read_json_dictionary(path_value)
 		if not loaded.is_empty() and bool(PlayerProfile.validate(loaded).ok):
@@ -56,22 +75,24 @@ func load_profile() -> Dictionary:
 func save_profile(profile: Dictionary) -> bool:
 	if not bool(PlayerProfile.validate(profile).ok) or not ensure_directory():
 		return false
-	if not _write_verified_json(temporary_path, profile):
-		return false
-	if FileAccess.file_exists(profile_path):
-		if DirAccess.copy_absolute(ProjectSettings.globalize_path(profile_path), ProjectSettings.globalize_path(backup_path)) != OK:
-			_remove_file(temporary_path)
-			return false
-	if FileAccess.file_exists(profile_path):
-		if DirAccess.remove_absolute(ProjectSettings.globalize_path(profile_path)) != OK:
-			_remove_file(temporary_path)
-			return false
-	var rename_error := DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary_path), ProjectSettings.globalize_path(profile_path))
-	if rename_error == OK:
-		return true
-	if FileAccess.file_exists(backup_path):
-		DirAccess.copy_absolute(ProjectSettings.globalize_path(backup_path), ProjectSettings.globalize_path(profile_path))
-	return false
+	return AtomicSaveFile.write(profile_path, profile, _valid_profile, backup_path, temporary_path)
+
+func _valid_profile(profile: Dictionary) -> bool:
+	return bool(PlayerProfile.validate(profile).ok)
+
+func load_confirmed_profile() -> Dictionary:
+	var confirmed_revision := int(load_metadata().get("last_synced_revision", -1))
+	if confirmed_revision < 0:
+		return {}
+	# The previous valid profile migrates installations without a sync baseline.
+	for path_value: String in [confirmed_profile_path, confirmed_profile_path + ".backup", backup_path, profile_path]:
+		var candidate := AtomicSaveFile.read(path_value, _valid_profile)
+		if not candidate.is_empty() and int(candidate.metadata.revision) == confirmed_revision:
+			return candidate
+	return {}
+
+func save_confirmed_profile(profile: Dictionary) -> bool:
+	return ensure_directory() and AtomicSaveFile.write(confirmed_profile_path, profile, _valid_profile)
 
 func create_default_profile(installation_id: String, platform_name: String, game_state: Dictionary = {}) -> Dictionary:
 	return PlayerProfile.create_default(installation_id, platform_name, game_state)
@@ -80,7 +101,7 @@ func validate_profile(profile: Variant) -> Dictionary:
 	return PlayerProfile.validate(profile)
 
 func backup_profile() -> bool:
-	if not FileAccess.file_exists(profile_path) or not ensure_directory():
+	if AtomicSaveFile.read(profile_path, _valid_profile).is_empty() or not ensure_directory():
 		return false
 	return DirAccess.copy_absolute(ProjectSettings.globalize_path(profile_path), ProjectSettings.globalize_path(backup_path)) == OK
 
@@ -88,10 +109,14 @@ func restore_backup() -> bool:
 	var backup := _read_json_dictionary(backup_path)
 	if backup.is_empty() or not bool(PlayerProfile.validate(backup).ok):
 		return false
-	return _write_verified_json(profile_path, backup)
+	return save_profile(backup)
 
 func load_metadata() -> Dictionary:
-	return _read_json_dictionary(metadata_path)
+	for path_value: String in [metadata_path, metadata_path + ".tmp", metadata_path + ".backup"]:
+		var loaded := _read_json_dictionary(path_value)
+		if not loaded.is_empty():
+			return loaded
+	return {}
 
 func save_metadata(metadata: Dictionary) -> bool:
 	return ensure_directory() and _write_verified_json(metadata_path, metadata)
@@ -132,25 +157,10 @@ func _prune_conflict_copies(conflict_dir: String) -> void:
 		DirAccess.remove_absolute(expired_path)
 
 func _read_json_dictionary(path_value: String) -> Dictionary:
-	if not FileAccess.file_exists(path_value):
-		return {}
-	var file := FileAccess.open(path_value, FileAccess.READ)
-	if file == null:
-		return {}
-	var parser := JSON.new()
-	if parser.parse(file.get_as_text()) != OK:
-		return {}
-	var parsed: Variant = parser.data
-	return parsed if parsed is Dictionary else {}
+	return AtomicSaveFile.read(path_value)
 
 func _write_verified_json(path_value: String, value: Dictionary) -> bool:
-	var file := FileAccess.open(path_value, FileAccess.WRITE)
-	if file == null:
-		return false
-	file.store_string(JSON.stringify(value, "  "))
-	file.flush()
-	file.close()
-	return not _read_json_dictionary(path_value).is_empty()
+	return AtomicSaveFile.write(path_value, value)
 
 func _remove_file(path_value: String) -> void:
 	if FileAccess.file_exists(path_value):

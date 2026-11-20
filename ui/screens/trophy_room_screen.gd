@@ -4,6 +4,7 @@ extends VBoxContainer
 const TROPHY_CATALOG := preload("res://data/trophy_catalog.gd")
 const DISPLAY_OBJECT := preload("res://ui/trophy_display_object.gd")
 const MOBILE_UI_POLICY := preload("res://ui/core/mobile_ui_policy.gd")
+const PREMIUM_ICONS := preload("res://ui/core/app_icon_library.gd")
 
 var app: Control
 
@@ -55,7 +56,17 @@ func _room_intro(summary_data: Dictionary) -> PanelContainer:
 	var title_box := VBoxContainer.new()
 	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(title_box)
-	title_box.add_child(app._label("GALERIA MIDNIGHT", 22, app.COLOR_GOLD))
+	var gallery_heading := HBoxContainer.new()
+	gallery_heading.add_theme_constant_override("separation", 8)
+	title_box.add_child(gallery_heading)
+	var gallery_icon := TextureRect.new()
+	gallery_icon.texture = PREMIUM_ICONS.texture(&"trophy")
+	gallery_icon.custom_minimum_size = Vector2(24, 24)
+	gallery_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	gallery_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	gallery_icon.modulate = app.COLOR_GOLD
+	gallery_heading.add_child(gallery_icon)
+	gallery_heading.add_child(app._label("GALERIA MIDNIGHT", 22, app.COLOR_GOLD))
 	var description: Label = app._label("Cada objeto desta sala corresponde a um feito salvo no seu perfil.", 13, app.COLOR_MUTED)
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title_box.add_child(description)
@@ -70,7 +81,17 @@ func _collection_section(title_text: String, subtitle: String, entries: Array[Di
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 10)
 	panel.add_child(box)
-	box.add_child(app._label(title_text, 18, app.COLOR_CYAN))
+	var section_heading := HBoxContainer.new()
+	section_heading.add_theme_constant_override("separation", 8)
+	box.add_child(section_heading)
+	var section_icon := TextureRect.new()
+	section_icon.texture = PREMIUM_ICONS.texture(&"trophy" if kind == &"trophy" else &"badge-info")
+	section_icon.custom_minimum_size = Vector2(22, 22)
+	section_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	section_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	section_icon.modulate = app.COLOR_GOLD if kind == &"trophy" else app.COLOR_CYAN
+	section_heading.add_child(section_icon)
+	section_heading.add_child(app._label(title_text, 18, app.COLOR_CYAN))
 	box.add_child(app._label(subtitle, 12, app.COLOR_MUTED))
 	var grid := GridContainer.new()
 	grid.name = "TrophyGrid" if kind == &"trophy" else "MedalGrid"
@@ -102,6 +123,7 @@ func _object_card(entry: Dictionary) -> PanelContainer:
 	box.add_theme_constant_override("separation", 4)
 	panel.add_child(box)
 	var display := DISPLAY_OBJECT.new()
+	display.name = "TrophyDisplayObject"
 	display.setup(entry)
 	display.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	box.add_child(display)

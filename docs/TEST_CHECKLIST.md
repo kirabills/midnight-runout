@@ -83,3 +83,49 @@ deve ser exportado mediante pedido explícito.
   Confere reposição, turno, feedback, métricas de missão, canaleta e frame time.
 - `run_ai_table_safety_tests.gd`: a IA diferencia carambola com primeiro contato
   no alvo de uma bola errada, preservando os testes de segurança existentes.
+
+## Orientação horizontal independente do bloqueio do Android
+
+- `run_mobile_orientation_tests.gd`: ponte AndroidRuntime com thread de UI
+  controlada, troca de USER_LANDSCAPE para SENSOR_LANDSCAPE, chamadas repetidas,
+  Activity encerrada/recriada e ausência temporária da ponte.
+- A mesma suíte inicia a cena principal desde o processo fechado, abre uma
+  partida de treino e aciona a retomada e as callbacks dos dois sentidos
+  horizontais. Confere preservação da partida, física, coordenadas de touch
+  em 16:9/20:9/16:10 e margens de recorte à esquerda/direita.
+- Repetir `run_mobile_layout_regression.gd -- --profile-google-layout-test`
+  e `run_tests.gd`, além de verificar Debugger e logs atuais sem erros/warnings.
+- No aparelho com a versão atualizada, desativar a rotação automática do
+  Android, abrir o jogo e girar entre paisagem normal e invertida no menu e
+  durante uma partida. Repetir com rotação automática ativada e após
+  minimizar/retomar. Não deve permitir retrato, reiniciar a partida ou deslocar
+  mira/controles; o recorte e a barra de gestos devem trocar de lado corretamente.
+- A suíte do PC usa uma ponte simulada e não comprova a rotação física do
+  Android. Atualizar/exportar APK ou AAB exige solicitação explícita.
+
+## Preparação do rack pelas caçapas da direita
+
+- `run_rack_preparation_animation_tests.gd`: saída das duas caçapas reais da
+  direita, espera oculta, rolamento da superfície, encaixe e orientação final,
+  cancelamento, som por chegada e duração exata de 2 segundos.
+- `run_rack_preparation_integration.gd`: inicialização completa da cena principal
+  e preparação nos oito modos que usam rack. Confere posições físicas intactas,
+  bloqueio da tacada, restauração do renderer, opção desativada e espera da IA.
+  Exercita LOW/MEDIUM/HIGH e layouts 16:9, 20:9 e 16:10.
+- Executar com `-- --capture-ui` para capturas do renderer real nas fases de
+  saída, chegada e conclusão. Executar novamente sem esse argumento para medir
+  frame time e duração real, sem interferência de readback GPU e gravação PNG.
+- Repetir `run_rack_variation_tests.gd` e `run_online_opening_sync_tests.gd` para
+  conferir montagem regulamentar, física da saída e sincronização online.
+
+
+## Liga por frames e playoffs jogáveis
+
+- Executar `run_league_flow_tests.gd` com renderer desde um processo novo; verificar Debugger, saída e log da execução atual.
+- Conferir todos os 12 participantes por rolagem, zonas de acesso/rebaixamento, placares do calendário e acesso à própria linha no ranking.
+- Jogar/encerrar frames com vitória e derrota, retomar o checkpoint e confirmar que rodada, XP, estatísticas, missões e eventos contam uma vez por confronto.
+- Forçar falha na escrita central: restaurar carteira, temporada, XP, missões e eventos; repetir o mesmo resultado com sucesso.
+- Disputar semifinal e final de acesso. Uma semifinal perdida encerra a participação sem promover o jogador; a final vencida promove.
+- Conferir campeão, promoção direta, permanência e rebaixamento, recompensas do histórico e início da temporada seguinte.
+- Repetir as suítes de carreira, perfil, segurança de save, eventos, missões, progressão e testes gerais.
+- Em Android físico, medir frame time e spikes ao salvar, finalizar rodada e criar temporada; conferir rolagem e áreas de toque. Essa verificação não autoriza exportar APK/AAB.

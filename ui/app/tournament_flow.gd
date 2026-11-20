@@ -3,6 +3,7 @@ extends RefCounted
 ## Ciclo de entrada e continuidade das partidas de torneio.
 
 const TOUCH_SCROLL := preload("res://ui/touch_scroll_container.gd")
+const PREMIUM_SHELL := preload("res://ui/premium/premium_shell.gd")
 const COLOR_GOLD := Color("#e5b94f")
 const COLOR_CYAN := Color("#19dc7b")
 const COLOR_TEXT := Color("#f3f6f4")
@@ -93,9 +94,9 @@ func finish_match(player_won: bool, pocketed_count: int) -> void:
 		"note":continuation,
 		"score":[human_score, opponent_score],
 		"stats":[
-			{"label":"BOLAS ENCAÇAPADAS", "value":str(pocketed_count), "icon":"●"},
-			{"label":"RESULTADO", "value":"VENCEU" if player_won else "PERDEU", "icon":"✓" if player_won else "×"},
-			{"label":"ETAPA", "value":String(finished_match.stage).to_upper(), "icon":"◆"},
+			{"label":"BOLAS ENCAÇAPADAS", "value":str(pocketed_count), "icon":"circle-dot"},
+			{"label":"RESULTADO", "value":"VENCEU" if player_won else "PERDEU", "icon":"check" if player_won else "x"},
+			{"label":"ETAPA", "value":String(finished_match.stage).to_upper(), "icon":"trophy"},
 		],
 		"replay_label":"MENU PRINCIPAL", "replay_action":Callable(_app_root, "_return_to_menu"),
 		"continue_label":"CONTINUAR TORNEIO", "continue_action":Callable(_app_root, "_continue_tournament_after_match"),
@@ -110,46 +111,84 @@ func show_tournament() -> void:
 
 func show_tournament_mode_selection() -> void:
 	var root_box := _tournament_screen_root("NOVO TORNEIO", show_main_menu)
-	root_box.add_child(_label("ESCOLHA A MODALIDADE", 30, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	var intro_panel := PREMIUM_SHELL.panel(PREMIUM_SHELL.COLOR_GOLD, true, 16)
+	if _is_compact_layout():
+		var intro_style := intro_panel.get_theme_stylebox("panel") as StyleBoxFlat
+		if intro_style != null:
+			intro_style.content_margin_top = 6.0
+			intro_style.content_margin_bottom = 6.0
+	root_box.add_child(intro_panel)
+	var intro := VBoxContainer.new()
+	intro.alignment = BoxContainer.ALIGNMENT_CENTER
+	intro.add_theme_constant_override("separation", 5)
+	intro_panel.add_child(intro)
+	intro.add_child(PREMIUM_SHELL.label("A CORRIDA PELO TROFÉU", 22, PREMIUM_SHELL.COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	intro.add_child(PREMIUM_SHELL.label("32 PARTICIPANTES  •  8 GRUPOS  •  16 VAGAS NO MATA-MATA", 12, PREMIUM_SHELL.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	if not _is_compact_layout():
+		intro.add_child(PREMIUM_SHELL.label("Três partidas no grupo. Os dois primeiros avançam; cada eliminatória decide quem continua.", 12, PREMIUM_SHELL.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 	if CareerManager.has_career():
 		var league_division: Dictionary = CareerSeasonManager.player_division(Dictionary(CareerManager.state.get("season", {})))
-		root_box.add_child(_label("FAIXA COMPETITIVA DA LIGA  •  %s" % CareerConfig.tournament_circuit(int(league_division.get("tier", 0))).to_upper(), 13, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-	var introduction := _label("A modalidade escolhida permanece durante toda a competição: fase de grupos, mata-mata e final.", 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
-	introduction.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	root_box.add_child(introduction)
+		root_box.add_child(PREMIUM_SHELL.label("FAIXA COMPETITIVA  •  %s" % CareerConfig.tournament_circuit(int(league_division.get("tier", 0))).to_upper(), 11, PREMIUM_SHELL.COLOR_GREEN, HORIZONTAL_ALIGNMENT_CENTER))
 	var scroll: ScrollContainer = TOUCH_SCROLL.new()
+	scroll.name = "TournamentModeSelectionScroll"
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_child(scroll)
 	var grid := GridContainer.new()
-	grid.columns = _responsive_menu_columns()
+	grid.name = "TournamentModeSelectionCards"
+	grid.columns = 1 if _is_compact_layout() else 3
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 18)
-	grid.add_theme_constant_override("v_separation", 18)
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 12)
 	scroll.add_child(grid)
-	var tournament_modes: Array[Dictionary] = [
-		{"id": &"eight_ball", "label": "8 BALL", "subtitle": "Clássico competitivo", "description": "Grupos e eliminatórias usando integralmente as regras atuais do 8 Ball."},
-		{"id": &"nine_ball", "label": "9 BALL", "subtitle": "Ordem e pressão", "description": "Todos os confrontos seguem a ordem legal e a vitória pela bola 9."},
-		{"id": &"mode_61", "label": "61", "subtitle": "Corrida por pontos", "description": "Cada bola soma seu número. O primeiro participante a alcançar 61 vence."},
+	var modes: Array[Dictionary] = [
+		{"id":&"eight_ball", "title":"8 BALL", "subtitle":"CLÁSSICO", "description":"Controle os grupos e organize suas bolas para encaçapar a bola 8 na caçapa chamada.", "icon":&"circle-dot", "accent":PREMIUM_SHELL.COLOR_GOLD},
+		{"id":&"nine_ball", "title":"9 BALL", "subtitle":"PRECISÃO", "description":"Acerte primeiro a bola de menor número e conquiste a partida com a bola 9.", "icon":&"target", "accent":Color("#5fc7ff")},
+		{"id":&"mode_61", "title":"61", "subtitle":"CORRIDA DE PONTOS", "description":"Cada bola encaçapada soma seu número. Alcance 61 pontos antes do adversário.", "icon":&"zap", "accent":Color("#c18aff")},
 	]
-	for mode_data in tournament_modes:
-		var card := _panel()
-		card.custom_minimum_size.y = 300
+	for mode_data: Dictionary in modes:
+		var card := PREMIUM_SHELL.panel(mode_data.accent, true, 16)
+		card.name = "TournamentMode_%s" % String(mode_data.id)
+		card.custom_minimum_size.y = 175 if _is_compact_layout() else 250
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		grid.add_child(card)
 		var box := VBoxContainer.new()
-		box.add_theme_constant_override("separation", 13)
+		box.alignment = BoxContainer.ALIGNMENT_CENTER
+		box.add_theme_constant_override("separation", 5)
 		card.add_child(box)
-		box.add_child(_label(String(mode_data.label), 34, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-		box.add_child(_label(String(mode_data.subtitle).to_upper(), 14, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
-		var description := _label(String(mode_data.description), 15, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+		var mode_icon := TextureRect.new()
+		mode_icon.texture = PREMIUM_SHELL.ICONS.texture(mode_data.icon)
+		mode_icon.custom_minimum_size = Vector2(36, 36)
+		mode_icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		mode_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		mode_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		mode_icon.modulate = mode_data.accent
+		if _is_compact_layout():
+			var mode_header := HBoxContainer.new()
+			mode_header.alignment = BoxContainer.ALIGNMENT_CENTER
+			mode_header.add_theme_constant_override("separation", 8)
+			box.add_child(mode_header)
+			mode_header.add_child(mode_icon)
+			var mode_heading := VBoxContainer.new()
+			mode_heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			mode_heading.alignment = BoxContainer.ALIGNMENT_CENTER
+			mode_heading.add_theme_constant_override("separation", 0)
+			mode_header.add_child(mode_heading)
+			mode_heading.add_child(PREMIUM_SHELL.label(String(mode_data.title), 21, mode_data.accent, HORIZONTAL_ALIGNMENT_CENTER))
+			mode_heading.add_child(PREMIUM_SHELL.label(String(mode_data.subtitle), 9, PREMIUM_SHELL.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+		else:
+			mode_icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			box.add_child(mode_icon)
+			box.add_child(PREMIUM_SHELL.label(String(mode_data.title), 28, mode_data.accent, HORIZONTAL_ALIGNMENT_CENTER))
+			box.add_child(PREMIUM_SHELL.label(String(mode_data.subtitle), 10, PREMIUM_SHELL.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+		var description := PREMIUM_SHELL.label(String(mode_data.description), 12, PREMIUM_SHELL.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 		description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		description.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 		description.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		box.add_child(description)
-		box.add_child(_label("32 PARTICIPANTES  •  8 GRUPOS  •  OITAVAS  •  FINAL", 12, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
-		box.add_child(_button("CRIAR TORNEIO", Callable(self, "_create_tournament_from_ui").bind(StringName(mode_data.id)), true))
+		box.add_child(PREMIUM_SHELL.button("CRIAR TORNEIO", Callable(self, "_create_tournament_from_ui").bind(StringName(mode_data.id)), true))
 
 func _create_tournament_from_ui(game_mode: StringName) -> void:
 	if TournamentManager.create_tournament(game_mode, 32):
@@ -162,41 +201,62 @@ func show_tournament_resume() -> void:
 	var root_box := _tournament_screen_root("TORNEIO", show_main_menu)
 	var tournament_state: Dictionary = TournamentManager.state
 	var completed := String(tournament_state.status) == "completed"
-	root_box.add_child(_label("TORNEIO CONCLUÍDO" if completed else "TORNEIO EM ANDAMENTO", 31, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-	root_box.add_child(_label("%s  •  %d PARTICIPANTES  •  %s" % [String(tournament_state.mode_label), tournament_state.participants.size(), TournamentManager.stage_label(String(tournament_state.get("current_stage", tournament_state.phase)))], 15, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	var compact := _is_compact_layout()
+	root_box.add_child(_label("TORNEIO CONCLUÍDO" if completed else "TORNEIO EM ANDAMENTO", 22 if compact else 31, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	root_box.add_child(_label("%s  •  %d PARTICIPANTES  •  %s" % [String(tournament_state.mode_label), tournament_state.participants.size(), TournamentManager.stage_label(String(tournament_state.get("current_stage", tournament_state.phase)))], 12 if compact else 15, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
 	var summary_panel := _panel()
-	summary_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	summary_panel.custom_minimum_size.y = 118 if compact else 180
+	if not compact:
+		summary_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_box.add_child(summary_panel)
 	var summary_box := VBoxContainer.new()
 	summary_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	summary_box.add_theme_constant_override("separation", 14)
+	summary_box.add_theme_constant_override("separation", 5 if compact else 14)
 	summary_panel.add_child(summary_box)
 	var campaign := TournamentManager.player_campaign()
-	summary_box.add_child(_label("SUA CAMPANHA", 18, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
-	summary_box.add_child(_label("%d partidas  •  %d vitórias  •  %d derrotas" % [int(campaign.played), int(campaign.wins), int(campaign.losses)], 21, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	summary_box.add_child(_label("SUA CAMPANHA", 14 if compact else 18, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	summary_box.add_child(_label("%d partidas  •  %d vitórias  •  %d derrotas" % [int(campaign.played), int(campaign.wins), int(campaign.losses)], 16 if compact else 21, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	if not completed:
 		var next_match := TournamentManager.current_human_match()
 		if not next_match.is_empty():
 			var opponent := TournamentManager.opponent_for_match(next_match)
-			summary_box.add_child(_label("PRÓXIMO: VOCÊ × %s" % String(opponent.get("name", "RIVAL")).to_upper(), 17, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
-	root_box.add_child(_button("CONTINUAR", show_tournament_hub, true))
+			summary_box.add_child(_label("PRÓXIMO: VOCÊ × %s" % String(opponent.get("name", "RIVAL")).to_upper(), 13 if compact else 17, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 8)
+	root_box.add_child(actions)
+	actions.add_child(_tournament_action_button("CONTINUAR", "CONTINUAR TORNEIO", &"play", show_tournament_hub, true))
 	if not tournament_state.bracket_rounds.is_empty():
-		root_box.add_child(_button("VER CHAVE", show_tournament_bracket, false))
-	root_box.add_child(_button("EXCLUIR TORNEIO", _confirm_delete_tournament, false))
+		actions.add_child(_tournament_action_button("CHAVE" if compact else "VER CHAVE", "VER CHAVE", &"trophy", show_tournament_bracket, false))
+	actions.add_child(_tournament_action_button("EXCLUIR" if compact else "EXCLUIR TORNEIO", "EXCLUIR TORNEIO", &"x", _confirm_delete_tournament, false))
 
 func show_tournament_draw() -> void:
 	if not TournamentManager.has_tournament():
 		show_tournament_mode_selection()
 		return
 	var root_box := _tournament_screen_root("SORTEIO DOS GRUPOS", show_tournament_resume)
-	root_box.add_child(_label("SORTEIO CONCLUÍDO", 30, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-	root_box.add_child(_label("Os participantes foram distribuídos sem repetição. Todos jogam contra todos dentro do grupo.", 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	var content_scroll: ScrollContainer = TOUCH_SCROLL.new()
+	content_scroll.name = "TournamentDrawContentScroll"
+	content_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	content_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	content_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_box.add_child(content_scroll)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 6)
+	content_scroll.add_child(content)
+	var compact := _is_compact_layout()
+	content.add_child(_label("SORTEIO CONCLUÍDO", 20 if compact else 30, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var draw_description := _label("Os participantes foram distribuídos sem repetição. Todos jogam contra todos dentro do grupo.", 11 if compact else 14, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	draw_description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	draw_description.custom_minimum_size.y = 28 if compact else 0
+	content.add_child(draw_description)
 	var scroll: ScrollContainer = TOUCH_SCROLL.new()
+	scroll.name = "TournamentDrawGroupsScroll"
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true
+	scroll.custom_minimum_size.y = 210 if compact else 0
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	root_box.add_child(scroll)
+	content.add_child(scroll)
 	var groups_row := HBoxContainer.new()
 	groups_row.add_theme_constant_override("separation", 18)
 	scroll.add_child(groups_row)
@@ -204,18 +264,18 @@ func show_tournament_draw() -> void:
 	var groups: Array = TournamentManager.state.groups
 	for group_data: Dictionary in groups:
 		var card := _panel()
-		card.custom_minimum_size = Vector2(520 if not _is_compact_layout() else 330, 380)
+		card.custom_minimum_size = Vector2(520 if not compact else 330, 380 if not compact else 228)
 		card.modulate = Color(1, 1, 1, 0)
 		groups_row.add_child(card)
 		reveal_cards.append(card)
 		var box := VBoxContainer.new()
-		box.add_theme_constant_override("separation", 10)
+		box.add_theme_constant_override("separation", 6 if compact else 10)
 		card.add_child(box)
 		box.add_child(_label(String(group_data.name), 27, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
 		var participant_ids: Array = group_data.participant_ids
 		for participant_value: Variant in participant_ids:
 			_add_tournament_identity(box, String(participant_value), COLOR_TEXT)
-	root_box.add_child(_button("VER FASE DE GRUPOS  →", show_tournament_groups, true))
+	root_box.add_child(_tournament_action_button("VER GRUPOS" if compact else "VER FASE DE GRUPOS", "VER FASE DE GRUPOS", &"chart-no-axes-column-increasing", show_tournament_groups, true))
 	var reveal_tween := _app_root.create_tween()
 	for card in reveal_cards:
 		reveal_tween.tween_property(card, "modulate", Color.WHITE, 0.24)
@@ -260,14 +320,30 @@ func show_tournament_groups() -> void:
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 8)
 		card.add_child(box)
-		box.add_child(_label(String(group_data.name), 24, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+		var group_heading := HBoxContainer.new()
+		group_heading.alignment = BoxContainer.ALIGNMENT_CENTER
+		group_heading.add_theme_constant_override("separation", 7)
+		box.add_child(group_heading)
+		group_heading.add_child(_icon_texture(&"chart-no-axes-column-increasing", COLOR_CYAN, 22))
+		group_heading.add_child(_label(String(group_data.name), 24, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
 		var table := GridContainer.new()
 		table.columns = 7
 		table.add_theme_constant_override("h_separation", 8)
 		table.add_theme_constant_override("v_separation", 7)
 		box.add_child(table)
-		for header in ["POS", "JOGADOR", "J", "V", "D", "PTS", "SITUAÇÃO"]:
-			table.add_child(_label(header, 11, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		var standings_headers: Array[Dictionary] = [
+			{"label":"POS", "icon":&"trophy"}, {"label":"JOGADOR", "icon":&"user-round"},
+			{"label":"J", "icon":&"calendar-days"}, {"label":"V", "icon":&"check"},
+			{"label":"D", "icon":&"x"}, {"label":"PTS", "icon":&"chart-no-axes-column-increasing"},
+			{"label":"SITUAÇÃO", "icon":&"badge-info"},
+		]
+		for header: Dictionary in standings_headers:
+			var header_box := VBoxContainer.new()
+			header_box.alignment = BoxContainer.ALIGNMENT_CENTER
+			header_box.add_theme_constant_override("separation", 1)
+			table.add_child(header_box)
+			header_box.add_child(_icon_texture(header.icon, COLOR_GOLD, 15))
+			header_box.add_child(_label(String(header.label), 10, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 		var standings := TournamentManager.group_standings(String(group_data.id))
 		for standing in standings:
 			var finished := bool(standing.get("qualified", false)) or int(standing.played) >= 3
@@ -279,7 +355,11 @@ func show_tournament_groups() -> void:
 			table.add_child(_label(str(int(standing.wins)), 13, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
 			table.add_child(_label(str(int(standing.losses)), 13, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 			table.add_child(_label(str(int(standing.points)), 13, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-			table.add_child(_label(status_text, 10, row_color, HORIZONTAL_ALIGNMENT_CENTER))
+			var status_icon_id: StringName = &"check" if status_text == "CLASSIFICADO" else (&"x" if status_text == "ELIMINADO" else &"target")
+			var status_icon := _icon_texture(status_icon_id, row_color, 18)
+			status_icon.tooltip_text = status_text
+			status_icon.accessibility_description = status_text
+			table.add_child(status_icon)
 		box.add_child(_label("Vitória = %d pontos  •  Desempate: vitórias, confronto direto e desempenho" % int(TournamentManager.state.win_points), 11, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 
 func show_tournament_bracket() -> void:
@@ -293,7 +373,12 @@ func show_tournament_bracket() -> void:
 		var final_box := VBoxContainer.new()
 		final_box.add_theme_constant_override("separation", 4)
 		final_banner.add_child(final_box)
-		final_box.add_child(_label("◆  FINAL DO TORNEIO  ◆", 28, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		var final_heading := HBoxContainer.new()
+		final_heading.alignment = BoxContainer.ALIGNMENT_CENTER
+		final_heading.add_theme_constant_override("separation", 8)
+		final_box.add_child(final_heading)
+		final_heading.add_child(_icon_texture(&"trophy", COLOR_GOLD, 26))
+		final_heading.add_child(_label("FINAL DO TORNEIO", 28, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 		final_box.add_child(_label("Uma partida decide o campeão de %s." % String(TournamentManager.state.mode_label), 14, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
 		_animate_tournament_highlight.call_deferred(final_banner)
 	_add_tournament_next_match(root_box)
@@ -318,7 +403,12 @@ func show_tournament_bracket() -> void:
 		var round_box := VBoxContainer.new()
 		round_box.add_theme_constant_override("separation", 13)
 		round_panel.add_child(round_box)
-		round_box.add_child(_label(String(round_data.label), 21, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+		var round_heading := HBoxContainer.new()
+		round_heading.alignment = BoxContainer.ALIGNMENT_CENTER
+		round_heading.add_theme_constant_override("separation", 6)
+		round_box.add_child(round_heading)
+		round_heading.add_child(_icon_texture(&"trophy", COLOR_CYAN, 20))
+		round_heading.add_child(_label(String(round_data.label), 21, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
 		var match_ids: Array = round_data.match_ids
 		for match_value: Variant in match_ids:
 			var match_data := TournamentManager.match_by_id(String(match_value))
@@ -331,7 +421,12 @@ func show_tournament_bracket() -> void:
 			_add_tournament_bracket_row(match_box, String(match_data.player_a), match_data)
 			_add_tournament_bracket_row(match_box, String(match_data.player_b), match_data)
 			var match_status := "AGUARDANDO" if String(match_data.status) != TournamentManager.MATCH_FINISHED else "%d × %d" % [int(match_data.score_a), int(match_data.score_b)]
-			match_box.add_child(_label(match_status, 11, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+			var match_outcome := HBoxContainer.new()
+			match_outcome.alignment = BoxContainer.ALIGNMENT_CENTER
+			match_outcome.add_theme_constant_override("separation", 5)
+			match_box.add_child(match_outcome)
+			match_outcome.add_child(_icon_texture(&"check" if String(match_data.status) == TournamentManager.MATCH_FINISHED else &"history", COLOR_GOLD, 14))
+			match_outcome.add_child(_label(match_status, 11, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	var bracket_blueprint: Array[Dictionary] = [
 		{"id":"round_of_16", "matches":8},
 		{"id":"quarterfinal", "matches":4},
@@ -347,7 +442,12 @@ func show_tournament_bracket() -> void:
 		var future_box := VBoxContainer.new()
 		future_box.add_theme_constant_override("separation", 13)
 		future_panel.add_child(future_box)
-		future_box.add_child(_label(TournamentManager.stage_label(String(future_round.id)), 20, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+		var future_heading := HBoxContainer.new()
+		future_heading.alignment = BoxContainer.ALIGNMENT_CENTER
+		future_heading.add_theme_constant_override("separation", 6)
+		future_box.add_child(future_heading)
+		future_heading.add_child(_icon_texture(&"lock", COLOR_MUTED, 17))
+		future_heading.add_child(_label(TournamentManager.stage_label(String(future_round.id)), 20, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 		for _future_match_index in range(int(future_round.matches)):
 			var future_match_panel := _panel()
 			future_match_panel.custom_minimum_size.y = 88
@@ -363,43 +463,60 @@ func show_tournament_bracket() -> void:
 func show_tournament_eliminated() -> void:
 	var root_box := _tournament_screen_root("RESULTADO DO TORNEIO", show_main_menu)
 	var campaign := TournamentManager.player_campaign()
-	root_box.add_child(_label("VOCÊ FOI ELIMINADO", 35, Color("#ff7b82"), HORIZONTAL_ALIGNMENT_CENTER))
+	var compact := _is_compact_layout()
+	var content_scroll: ScrollContainer = TOUCH_SCROLL.new()
+	content_scroll.name = "TournamentResultContentScroll"
+	content_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	content_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	content_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_box.add_child(content_scroll)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 6)
+	content_scroll.add_child(content)
+	var elimination_heading := HBoxContainer.new()
+	elimination_heading.alignment = BoxContainer.ALIGNMENT_CENTER
+	elimination_heading.add_theme_constant_override("separation", 8)
+	content.add_child(elimination_heading)
+	elimination_heading.add_child(_icon_texture(&"x", Color("#ff7b82"), 24 if compact else 30))
+	elimination_heading.add_child(_label("VOCÊ FOI ELIMINADO", 24 if compact else 35, Color("#ff7b82"), HORIZONTAL_ALIGNMENT_CENTER))
 	var eliminated_stage := String(campaign.eliminated_stage)
 	var detail := "%s  •  %s" % [String(TournamentManager.state.mode_label), TournamentManager.stage_label(eliminated_stage)]
 	if eliminated_stage == "groups":
 		detail += "  •  %dº NO GRUPO" % int(campaign.group_position)
-	root_box.add_child(_label(detail, 16, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	content.add_child(_label(detail, 12 if compact else 16, COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 	var champion := TournamentManager.participant(String(TournamentManager.state.champion_id))
 	var champion_panel := _panel()
-	root_box.add_child(champion_panel)
+	content.add_child(champion_panel)
 	var champion_box := VBoxContainer.new()
-	champion_box.add_theme_constant_override("separation", 8)
+	champion_box.add_theme_constant_override("separation", 4 if compact else 8)
 	champion_panel.add_child(champion_box)
-	champion_box.add_child(_label("CAMPEÃO DO TORNEIO", 15, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	champion_box.add_child(_icon_texture(&"trophy", COLOR_GOLD, 22 if compact else 32))
+	champion_box.add_child(_label("CAMPEÃO DO TORNEIO", 12 if compact else 15, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	_add_tournament_identity(champion_box, String(champion.get("id", "")), COLOR_GOLD)
-	champion_box.add_child(_label("Sua campanha: %d partidas  •  %d vitórias  •  %d derrotas" % [int(campaign.played), int(campaign.wins), int(campaign.losses)], 16, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
-	_add_tournament_campaign_results(root_box)
+	champion_box.add_child(_label("Sua campanha: %d partidas  •  %d vitórias  •  %d derrotas" % [int(campaign.played), int(campaign.wins), int(campaign.losses)], 12 if compact else 16, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	_add_tournament_campaign_results(content)
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 10)
 	root_box.add_child(actions)
-	actions.add_child(_button("VER CHAVE", show_tournament_bracket, true))
-	actions.add_child(_button("NOVO TORNEIO", _start_new_tournament, false))
-	actions.add_child(_button("MENU PRINCIPAL", show_main_menu, false))
+	actions.add_child(_tournament_action_button("CHAVE" if compact else "VER CHAVE", "VER CHAVE", &"trophy", show_tournament_bracket, true))
+	actions.add_child(_tournament_action_button("NOVO" if compact else "NOVO TORNEIO", "NOVO TORNEIO", &"trophy", _start_new_tournament, false))
+	actions.add_child(_tournament_action_button("MENU" if compact else "MENU PRINCIPAL", "MENU PRINCIPAL", &"house", show_main_menu, false))
 
 func show_tournament_champion() -> void:
 	var root_box := _tournament_screen_root("CAMPEÃO", show_main_menu)
 	var trophy_panel := _panel()
-	trophy_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var compact := _is_compact_layout()
+	trophy_panel.custom_minimum_size.y = 168 if compact else 250
 	root_box.add_child(trophy_panel)
 	var trophy_box := VBoxContainer.new()
 	trophy_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	trophy_box.add_theme_constant_override("separation", 8)
+	trophy_box.add_theme_constant_override("separation", 5 if compact else 8)
 	trophy_panel.add_child(trophy_box)
-	trophy_box.add_child(_label("🏆", 72, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-	trophy_box.add_child(_label("CAMPEÃO DO TORNEIO", 38, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-	trophy_box.add_child(_label("VOCÊ  •  %s" % String(TournamentManager.state.mode_label), 23, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	trophy_box.add_child(_icon_texture(&"trophy-large", COLOR_GOLD, 46 if compact else 64))
+	trophy_box.add_child(_label("CAMPEÃO DO TORNEIO", 26 if compact else 38, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	trophy_box.add_child(_label("VOCÊ  •  %s" % String(TournamentManager.state.mode_label), 17 if compact else 23, COLOR_CYAN, HORIZONTAL_ALIGNMENT_CENTER))
 	var campaign := TournamentManager.player_campaign()
-	trophy_box.add_child(_label("%d partidas  •  %d vitórias  •  %d derrotas" % [int(campaign.played), int(campaign.wins), int(campaign.losses)], 17, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	trophy_box.add_child(_label("%d partidas  •  %d vitórias  •  %d derrotas" % [int(campaign.played), int(campaign.wins), int(campaign.losses)], 13 if compact else 17, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
 	var defeated_names: Array[String] = []
 	var defeated_ids: Array = campaign.opponents_defeated
 	for opponent_value: Variant in defeated_ids:
@@ -413,25 +530,70 @@ func show_tournament_champion() -> void:
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 10)
 	root_box.add_child(actions)
-	actions.add_child(_button("VER CHAVE", show_tournament_bracket, true))
-	actions.add_child(_button("NOVO TORNEIO", _start_new_tournament, false))
-	actions.add_child(_button("MENU PRINCIPAL", show_main_menu, false))
+	actions.add_child(_tournament_action_button("CHAVE" if compact else "VER CHAVE", "VER CHAVE", &"trophy", show_tournament_bracket, true))
+	actions.add_child(_tournament_action_button("NOVO" if compact else "NOVO TORNEIO", "NOVO TORNEIO", &"trophy", _start_new_tournament, false))
+	actions.add_child(_tournament_action_button("MENU" if compact else "MENU PRINCIPAL", "MENU PRINCIPAL", &"house", show_main_menu, false))
 
 func _tournament_screen_root(title_text: String, back_action: Callable) -> VBoxContainer:
 	_app_root.set("screen", &"tournament")
 	_clear_screen()
 	var root_box := VBoxContainer.new()
-	root_box.add_theme_constant_override("separation", 13)
+	root_box.add_theme_constant_override("separation", 7 if _is_compact_layout() else 13)
 	(_app_root.get("safe_root") as Control).add_child(root_box)
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 10)
 	root_box.add_child(top)
-	top.add_child(_button("‹  VOLTAR", back_action, false, 145))
-	var heading := _label(title_text, 25 if _is_compact_layout() else 29, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
+	var back_button := _button("‹  VOLTAR", back_action, false, 145)
+	back_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	top.add_child(back_button)
+	var compact := _is_compact_layout()
+	var title_icon := _icon_texture(_screen_icon(title_text), COLOR_GOLD, 24 if compact else 28)
+	title_icon.name = "TournamentScreenIcon"
+	title_icon.accessibility_description = title_text
+	top.add_child(title_icon)
+	var compact_title := title_text
+	if compact:
+		compact_title = compact_title.replace("FASE DE GRUPOS", "GRUPOS").replace("CHAVE DO TORNEIO", "CHAVE").replace("RESULTADO DO TORNEIO", "RESULTADO")
+	var heading := _label(compact_title, 18 if compact else 29, COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	heading.tooltip_text = title_text
 	top.add_child(heading)
-	top.add_child(_currency_chip())
+	var currency := _currency_chip()
+	currency.size_flags_horizontal = Control.SIZE_SHRINK_END
+	top.add_child(currency)
 	return root_box
+
+func _screen_icon(title_text: String) -> StringName:
+	var title := title_text.to_upper()
+	if "SORTEIO" in title:
+		return &"sparkles"
+	if "GRUPO" in title:
+		return &"chart-no-axes-column-increasing"
+	if "CHAVE" in title or "CAMPEÃO" in title:
+		return &"trophy"
+	if "RESULTADO" in title:
+		return &"badge-info"
+	return &"trophy"
+
+func _icon_texture(icon_id: StringName, tint: Color, icon_size: float) -> TextureRect:
+	var icon := TextureRect.new()
+	icon.texture = PREMIUM_SHELL.ICONS.texture(icon_id)
+	icon.custom_minimum_size = Vector2(icon_size, icon_size)
+	icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.modulate = tint
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return icon
+
+func _tournament_action_button(label_text: String, accessibility_text: String, icon_id: StringName, action: Callable, primary: bool) -> Button:
+	var action_button := _button(label_text, action, primary)
+	action_button.icon = PREMIUM_SHELL.ICONS.texture(icon_id)
+	action_button.expand_icon = false
+	action_button.add_theme_constant_override("icon_max_width", 20)
+	action_button.accessibility_name = accessibility_text
+	return action_button
 
 func _add_tournament_next_match(parent: VBoxContainer) -> void:
 	var match_data := TournamentManager.current_human_match()
@@ -439,11 +601,17 @@ func _add_tournament_next_match(parent: VBoxContainer) -> void:
 		return
 	var opponent := TournamentManager.opponent_for_match(match_data)
 	var panel := _panel()
+	panel.name = "TournamentNextMatch"
 	parent.add_child(panel)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	panel.add_child(box)
-	box.add_child(_label("PRÓXIMA PARTIDA  •  %s" % TournamentManager.stage_label(String(match_data.stage)), 14, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var match_heading := HBoxContainer.new()
+	match_heading.alignment = BoxContainer.ALIGNMENT_CENTER
+	match_heading.add_theme_constant_override("separation", 7)
+	box.add_child(match_heading)
+	match_heading.add_child(_icon_texture(&"target", COLOR_GOLD, 20))
+	match_heading.add_child(_label("PRÓXIMA PARTIDA  •  %s" % TournamentManager.stage_label(String(match_data.stage)), 14, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	var versus := HBoxContainer.new()
 	versus.alignment = BoxContainer.ALIGNMENT_CENTER
 	versus.add_theme_constant_override("separation", 16)
@@ -458,24 +626,26 @@ func _add_tournament_identity(parent: VBoxContainer, participant_id: String, nam
 	if participant_data.is_empty():
 		return
 	var row := HBoxContainer.new()
-	row.custom_minimum_size.y = 62
-	row.add_theme_constant_override("separation", 12)
+	var compact := _is_compact_layout()
+	var portrait_size := 38.0 if compact else 54.0
+	row.custom_minimum_size.y = 42 if compact else 62
+	row.add_theme_constant_override("separation", 8 if compact else 12)
 	parent.add_child(row)
 	if bool(participant_data.get("is_human", false)):
 		var player_icon := TextureRect.new()
 		player_icon.texture = _app_root.get("ICON") as Texture2D
-		player_icon.custom_minimum_size = Vector2(54, 54)
+		player_icon.custom_minimum_size = Vector2(portrait_size, portrait_size)
 		player_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		player_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		row.add_child(player_icon)
 	else:
-		row.add_child(_portrait(int(participant_data.get("portrait", 0)), Vector2(54, 54)))
+		row.add_child(_portrait(int(participant_data.get("portrait", 0)), Vector2(portrait_size, portrait_size)))
 	var identity := VBoxContainer.new()
 	identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(identity)
-	identity.add_child(_label(String(participant_data.name), 18, name_color))
+	identity.add_child(_label(String(participant_data.name), 14 if compact else 18, name_color))
 	var subtitle := "JOGADOR HUMANO" if bool(participant_data.is_human) else "%s  •  IA %s" % [String(participant_data.personality).to_upper(), String(participant_data.difficulty).to_upper()]
-	identity.add_child(_label(subtitle, 11, COLOR_MUTED))
+	identity.add_child(_label(subtitle, 9 if compact else 11, COLOR_MUTED))
 
 func _add_tournament_bracket_row(parent: VBoxContainer, participant_id: String, match_data: Dictionary) -> void:
 	var participant_data := TournamentManager.participant(participant_id)
@@ -504,18 +674,26 @@ func _add_tournament_campaign_results(parent: VBoxContainer) -> void:
 	var results := TournamentManager.human_matches().filter(func(match_data: Dictionary) -> bool: return String(match_data.status) == TournamentManager.MATCH_FINISHED)
 	if results.is_empty():
 		return
-	var scroll: ScrollContainer = TOUCH_SCROLL.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size.y = 125
-	parent.add_child(scroll)
 	var list := VBoxContainer.new()
 	list.add_theme_constant_override("separation", 5)
-	scroll.add_child(list)
-	list.add_child(_label("RESULTADOS DA CAMPANHA", 13, COLOR_CYAN))
+	parent.add_child(list)
+	var results_heading := HBoxContainer.new()
+	results_heading.add_theme_constant_override("separation", 7)
+	list.add_child(results_heading)
+	results_heading.add_child(_icon_texture(&"history", COLOR_CYAN, 18))
+	results_heading.add_child(_label("RESULTADOS DA CAMPANHA", 13, COLOR_CYAN))
 	for match_data: Dictionary in results:
 		var opponent := TournamentManager.opponent_for_match(match_data)
 		var won := String(match_data.winner_id) == TournamentManager.HUMAN_ID
-		list.add_child(_label("%s  •  %s  •  %d × %d  •  %s" % [TournamentManager.stage_label(String(match_data.stage)), String(opponent.get("name", "RIVAL")), int(match_data.score_a) if String(match_data.player_a) == TournamentManager.HUMAN_ID else int(match_data.score_b), int(match_data.score_b) if String(match_data.player_a) == TournamentManager.HUMAN_ID else int(match_data.score_a), "VITÓRIA" if won else "DERROTA"], 12, COLOR_GOLD if won else COLOR_MUTED))
+		var result_row := HBoxContainer.new()
+		result_row.add_theme_constant_override("separation", 7)
+		list.add_child(result_row)
+		result_row.add_child(_icon_texture(&"check" if won else &"x", COLOR_GOLD if won else COLOR_MUTED, 16))
+		var player_score := int(match_data.score_a) if String(match_data.player_a) == TournamentManager.HUMAN_ID else int(match_data.score_b)
+		var opponent_score := int(match_data.score_b) if String(match_data.player_a) == TournamentManager.HUMAN_ID else int(match_data.score_a)
+		var result_copy := _label("%s  •  %s  •  %d × %d  •  %s" % [TournamentManager.stage_label(String(match_data.stage)), String(opponent.get("name", "RIVAL")), player_score, opponent_score, "VITÓRIA" if won else "DERROTA"], 12, COLOR_GOLD if won else COLOR_MUTED, HORIZONTAL_ALIGNMENT_LEFT)
+		result_copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		result_row.add_child(result_copy)
 
 func _start_tournament_match(match_id: String) -> void:
 	start_match(match_id)

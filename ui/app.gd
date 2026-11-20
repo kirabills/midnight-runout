@@ -18,6 +18,7 @@ const CAREER_FLOW := preload("res://ui/app/career_flow.gd")
 const TOURNAMENT_FLOW := preload("res://ui/app/tournament_flow.gd")
 const CAMPAIGN_FLOW := preload("res://ui/app/campaign_flow.gd")
 const FIRST_RUN_AUTH_FLOW := preload("res://ui/app/first_run_auth_flow.gd")
+const MOBILE_ORIENTATION := preload("res://ui/core/mobile_orientation_controller.gd")
 
 var PoolSimulationScene: Script:
 	get:
@@ -88,6 +89,7 @@ var _career_flow := CAREER_FLOW.new(self)
 var _tournament_flow := TOURNAMENT_FLOW.new(self)
 var _campaign_flow := CAMPAIGN_FLOW.new(self)
 var _first_run_auth_flow := FIRST_RUN_AUTH_FLOW.new(self)
+var _mobile_orientation := MOBILE_ORIENTATION.new()
 const EDITOR_ADMIN_UNLOCK_CODE := "MIDNIGHT-TESTE-60"
 
 const COLOR_CYAN := Color("#19dc7b")
@@ -206,9 +208,9 @@ func _ready() -> void:
 			show_main_menu()
 
 func _configure_mobile_orientation() -> void:
+	_mobile_orientation.configure()
 	if not DisplayServer.has_feature(DisplayServer.FEATURE_ORIENTATION):
 		return
-	DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
 	if not DisplayServer.orientation_changed.is_connected(_on_device_orientation_changed):
 		DisplayServer.orientation_changed.connect(_on_device_orientation_changed)
 
@@ -221,6 +223,9 @@ func _start_global_preload() -> void:
 	await LoadingManager.preload_resources(STARTUP_RESOURCE_PATHS, &"default")
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_RESUMED and is_node_ready():
+		_mobile_orientation.configure()
+		_apply_safe_margins.call_deferred()
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST and is_node_ready():
 		_app_navigator.handle_native_back()
 	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready():
@@ -664,6 +669,8 @@ func _abandon_challenge_run() -> void:
 	_challenge_flow.abandon_run()
 
 func _resume_match() -> void:
+	if current_mode == &"career_match" and (CareerManager.commit_in_progress or bool(_career_flow.get("_frame_finished"))):
+		return
 	_close_modal()
 	if game != null:
 		game.paused = false
@@ -689,6 +696,8 @@ func _return_to_menu() -> void:
 	show_main_menu()
 
 func _leave_career_match() -> void:
+	if CareerManager.commit_in_progress:
+		return
 	_close_modal()
 	CareerManager.recover_interrupted_match()
 	career_match_active = false
@@ -876,7 +885,7 @@ func _match_difficulty_label(value: StringName) -> String:
 	return "Médio"
 
 func _rival_difficulty_for_match() -> StringName:
-	if tournament_match_active:
+	if tournament_match_active or career_match_active:
 		return StringName(current_npc.get("difficulty", current_region.difficulty))
 	if _selected_difficulty_active:
 		return selected_match_difficulty

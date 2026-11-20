@@ -156,6 +156,12 @@ func build_match(game: PoolSimulation) -> void:
 	match_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	match_center.alignment = BoxContainer.ALIGNMENT_CENTER
 	match_center.add_theme_constant_override("separation", 0)
+	if bool(_app_root.get("career_match_active")):
+		var session: Dictionary = CareerManager.state.get("pending_match", {})
+		var league_score := _app_root.call("_label", "LIGA • %d × %d • FRAME %d" % [int(session.get("player_frames", 0)), int(session.get("opponent_frames", 0)), int(session.get("frame_index", 1))], 12, COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER) as Label
+		league_score.name = "LeagueSeriesScore"
+		match_center.add_child(league_score)
+
 	if compact:
 		overlay.add_child(match_center)
 	else:
@@ -888,6 +894,8 @@ func show_spin_selector() -> void:
 	))
 
 func show_pause() -> void:
+	if CareerManager.commit_in_progress:
+		return
 	var screen: StringName = _app_root.get("screen")
 	var modal := _app_root.get("modal") as Control
 	var game := _app_root.get("game") as PoolSimulation

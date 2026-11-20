@@ -17,11 +17,14 @@ const PLAYER_NAME_MAX_LENGTH := 18
 const PLAYER_AVATAR_COUNT := 60
 
 var data: Dictionary = {}
+var _async_save_in_progress := false
+const GAME_SAVE_WORKER := preload("res://systems/player_profile/game_save_worker.gd")
 var _save_path: String = SAVE_PATH
 var _temp_path: String = TEMP_PATH
 var _backup_path: String = BACKUP_PATH
 var _storage_scope: String = ""
 var _quit_requested: bool = false
+var _validation_template: Dictionary = {}
 
 func _ready() -> void:
 	_configure_storage_scope()
@@ -127,13 +130,8 @@ func defaults() -> Dictionary:
 
 func _load_or_default() -> Dictionary:
 	for path in _save_candidates():
-		if not FileAccess.file_exists(path):
-			continue
-		var file := FileAccess.open(path, FileAccess.READ)
-		if file == null:
-			continue
-		var parsed: Variant = JSON.parse_string(file.get_as_text())
-		if parsed is Dictionary and _is_valid(parsed):
+		var parsed := AtomicSaveFile.read(path, _is_valid)
+		if not parsed.is_empty():
 			return _migrate(parsed)
 	return defaults()
 
@@ -151,7 +149,24 @@ func _save_candidates() -> Array[String]:
 	return candidates
 
 func _is_valid(candidate: Dictionary) -> bool:
-	return candidate.has("version") and candidate.has("settings") and candidate["settings"] is Dictionary
+	if not PlayerProfile.matches_shape(candidate, PlayerProfile.GAME_STATE_SHAPE):
+		return false
+	if not candidate.get("settings") is Dictionary or not PlayerProfile._valid_integer(candidate.get("version"), 1) or int(candidate.version) > CURRENT_VERSION:
+		return false
+	if _validation_template.is_empty():
+		_validation_template = defaults()
+	var template := _validation_template
+	for key: Variant in candidate:
+		if not template.has(key):
+			continue
+		var expected: Variant = template[key]
+		if expected is Dictionary and not candidate[key] is Dictionary:
+			return false
+		if expected is Array and not candidate[key] is Array:
+			return false
+		if expected is int and not PlayerProfile._valid_integer(candidate[key], 0):
+			return false
+	return true
 
 func _migrate(candidate: Dictionary) -> Dictionary:
 	var merged := defaults()
@@ -228,22 +243,75 @@ func _normalize_player_profile(value: Variant) -> Dictionary:
 	}
 
 func save_now() -> bool:
+	if _async_save_in_progress:
+		return false
 	_store_active_story_slot()
 	data.version = CURRENT_VERSION
-	var file := FileAccess.open(_temp_path, FileAccess.WRITE)
-	if file == null:
-		return false
-	file.store_string(JSON.stringify(data, "  "))
-	file.close()
-	if FileAccess.file_exists(_save_path):
-		DirAccess.copy_absolute(_save_path, _backup_path)
-	var result := DirAccess.rename_absolute(_temp_path, _save_path)
-	if result != OK:
-		return false
 	var profile_manager := get_node_or_null("/root/PlayerProfileManager")
+	var central_committed := false
 	if profile_manager != null and profile_manager.has_method("capture_game_state"):
-		profile_manager.call("capture_game_state", data)
-	return true
+		if not bool(profile_manager.call("capture_game_state", data)):
+			return false
+		var profile: Variant = profile_manager.get("current_profile")
+		central_committed = profile is Dictionary and not profile.is_empty()
+	var mirror_saved := AtomicSaveFile.write(_save_path, data, _is_valid, _backup_path, _temp_path)
+	if central_committed and not mirror_saved:
+		# Returning failure after the authoritative commit makes callers undo a
+		# reward in memory even though its receipt is already durable on disk.
+		print("[LOCAL_SAVE] LEGACY_MIRROR_PENDING central_profile_committed=true")
+	return central_committed or mirror_saved
+
+func save_now_async() -> bool:
+	if _async_save_in_progress:
+		return false
+	_async_save_in_progress = true
+	var profile_manager := get_node_or_null("/root/PlayerProfileManager")
+	if profile_manager != null:
+		profile_manager.set("_local_commit_in_progress", true)
+	# Snapshot staging and profile conversion occupy separate frames.
+	await get_tree().process_frame
+	_store_active_story_slot()
+	data.version = CURRENT_VERSION
+	# The profile is immutable while this commit owns the local-save gate.
+	var previous_profile: Dictionary = {}
+	var local_save: LocalProfileSaveService
+	var profile_metadata: Dictionary = {}
+	if profile_manager != null:
+		previous_profile = profile_manager.get("current_profile")
+		local_save = profile_manager.get("local_save")
+		var platform: ProfilePlatformService = profile_manager.get("platform_service")
+		profile_metadata = {
+			"installation_id":String(profile_manager.get("installation_id")),
+			"device_id":String(profile_manager.get("installation_id")),
+			"platform":platform.platform_name(),
+		}
+	if _validation_template.is_empty():
+		_validation_template = defaults()
+	var game_snapshot := data.duplicate(true)
+	var thread := Thread.new()
+	var paths: Array[String] = [_save_path, _backup_path, _temp_path]
+	var callback := GAME_SAVE_WORKER.persist.bind(local_save, previous_profile, game_snapshot, paths, _validation_template.duplicate(true), profile_metadata)
+	var started := thread.start(callback, Thread.PRIORITY_LOW)
+	var saved := false
+	var saved_profile: Dictionary = {}
+	if started == OK:
+		while thread.is_alive():
+			await get_tree().process_frame
+		var result: Dictionary = thread.wait_to_finish()
+		saved = bool(result.get("ok", false))
+		saved_profile = result.get("profile", {})
+		if saved and not bool(result.get("mirror_saved", false)):
+			print("[LOCAL_SAVE] LEGACY_MIRROR_PENDING central_profile_committed=true")
+	_async_save_in_progress = false
+	if profile_manager != null:
+		profile_manager.set("_local_commit_in_progress", false)
+		if saved:
+			if not saved_profile.is_empty():
+				profile_manager.set("current_profile", saved_profile)
+			profile_manager.set("profile_dirty", false)
+			profile_manager.emit_signal("profile_changed", profile_manager.call("snapshot"))
+			profile_manager.call("request_sync")
+	return saved
 
 func record_match(player_won: bool, pocketed: int, reward: int = 75, persist: bool = true, history_details: Dictionary = {}) -> int:
 	data.balls_pocketed = int(data.balls_pocketed) + pocketed
@@ -575,6 +643,8 @@ func _notification(what: int) -> void:
 		_finish_close_request.call_deferred()
 
 func _finish_close_request() -> void:
+	while _async_save_in_progress:
+		await get_tree().process_frame
 	var audio_service: Node = get_node_or_null("/root/AudioService")
 	if audio_service != null and audio_service.has_method("shutdown_music_for_quit"):
 		await audio_service.call("shutdown_music_for_quit")

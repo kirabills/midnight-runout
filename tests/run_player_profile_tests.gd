@@ -112,7 +112,7 @@ func _run() -> void:
 	_expect(int(unsafe_merge.last_common_revision) == 4, "conflito deve manter revisão comum")
 	await _test_existing_account_save_replaces_guest_snapshot()
 	await _test_same_account_relogin_preserves_newer_local()
-	await _test_newer_cloud_transaction_history_wins()
+	await _test_lower_cloud_transaction_history_requires_resolution()
 	await _test_android_pending_purchase_history_wins()
 	await _test_cloud_numeric_types_do_not_create_conflict()
 
@@ -345,7 +345,7 @@ func _test_cloud_numeric_types_do_not_create_conflict() -> void:
 	sync_manager.free()
 	fake_cloud.free()
 
-func _test_newer_cloud_transaction_history_wins() -> void:
+func _test_lower_cloud_transaction_history_requires_resolution() -> void:
 	var test_dir := "user://profile-cloud-descendant-%d" % Time.get_ticks_usec()
 	var local_save := LocalProfileSaveService.new(test_dir)
 	var local_profile := PlayerProfile.create_default("WINDOWS-CURRENT", "WINDOWS", {"coins":686641})
@@ -370,8 +370,8 @@ func _test_newer_cloud_transaction_history_wins() -> void:
 	sync_manager.configure(local_save, fake_cloud, queue)
 	var result: Dictionary = await sync_manager.sync_profile(local_profile, false)
 	var downloaded_profile: Dictionary = result.get("profile", {}) if result.get("profile") is Dictionary else {}
-	_expect(String(result.get("status", "")) == "DOWNLOADED_NEWER", "PC deve baixar o descendente remoto comprovado pelas transações")
-	_expect(int(Dictionary(downloaded_profile.get("economy", {})).get("coins", 0)) == 587441, "PC deve aplicar o saldo gasto no Android")
+	_expect(String(result.get("status", "")) == "SYNC_CONFLICT", "revision remota menor com histórico divergente exige decisão explícita")
+	_expect(int(Dictionary(downloaded_profile.get("economy", {})).get("coins", 0)) == 686641, "cloud antigo não pode substituir silenciosamente o local mais novo")
 	_expect(fake_cloud.upload_count == 0, "PC antigo não pode sobrescrever o save Android mais novo")
 	sync_manager.free()
 	fake_cloud.free()

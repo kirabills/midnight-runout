@@ -22,6 +22,7 @@ static func adopt(cloud: Dictionary, local: Dictionary) -> Dictionary:
 
 static func upload(profile: Dictionary, existing_cloud: Dictionary) -> Dictionary:
 	var result := profile.duplicate(true)
+	Dictionary(result.get("metadata", {})).erase("isolated_transaction_ids")
 	if not enabled(profile):
 		result["settings"] = {}
 		result.game_state.erase("settings")
@@ -44,6 +45,7 @@ static func strip_consent(profile: Dictionary) -> void:
 
 static func comparable(profile: Dictionary, compare_preferences: bool) -> Dictionary:
 	var result := profile.duplicate(true)
+	Dictionary(result.get("metadata", {})).erase("isolated_transaction_ids")
 	if not compare_preferences:
 		result.erase("settings")
 		Dictionary(result.get("game_state", {})).erase("settings")

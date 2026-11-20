@@ -8,14 +8,16 @@ func _init(app_root: Control) -> void:
 	_app_root = app_root
 
 func finish(player_won: bool, pocketed_count: int) -> void:
-	_publish_event_activity(player_won, pocketed_count)
+	var league_match: bool = _app_root.get("current_mode") == &"career_match"
+	if not league_match and not bool(_app_root.get("career_match_active")):
+		_publish_event_activity(player_won, pocketed_count)
 	if bool(_app_root.get("challenge_training_active")):
 		_app_root.call("_finish_challenge_training", player_won)
 		return
 	if bool(_app_root.get("challenge_match_active")):
 		_app_root.call("_finish_challenge_match", player_won, pocketed_count)
 		return
-	if bool(_app_root.get("career_match_active")):
+	if league_match or bool(_app_root.get("career_match_active")):
 		_app_root.call("_finish_career_match", player_won, pocketed_count)
 		return
 	if bool(_app_root.get("tournament_match_active")):

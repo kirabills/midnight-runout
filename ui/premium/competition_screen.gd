@@ -2,7 +2,9 @@ class_name PremiumCompetitionScreen
 extends VBoxContainer
 
 const SHELL := preload("res://ui/premium/premium_shell.gd")
+const LEAGUE_SCREEN := preload("res://ui/premium/league_hub_screen.gd")
 const MOBILE_UI := preload("res://ui/core/mobile_ui_policy.gd")
+const TOUCH_SCROLL := preload("res://ui/touch_scroll_container.gd")
 
 func build(host: Control, section: StringName = &"leagues") -> void:
 	name = "PremiumCompetitionScreen"
@@ -10,15 +12,32 @@ func build(host: Control, section: StringName = &"leagues") -> void:
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	alignment = BoxContainer.ALIGNMENT_BEGIN
 	add_theme_constant_override("separation", 7)
-	add_child(SHELL.header(host, MOBILE_UI.is_compact(host.get_viewport_rect().size)))
+	var compact := MOBILE_UI.is_compact(host.get_viewport_rect().size)
+	var header := SHELL.header(host, compact)
+	if compact:
+		header.custom_minimum_size.y = 52
+		(header.get_child(0) as Control).custom_minimum_size = Vector2(40, 40)
+		header.get_child(2).hide()
+		header.get_child(3).hide()
+		var identity := header.get_child(1) as Control
+		identity.custom_minimum_size.x = 0
+		identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		(header.get_child(4) as Control).custom_minimum_size.x = 112
+	if compact:
+		var back := SHELL.button("", Callable(host, "show_main_menu"), false, 52)
+		back.name = "FixedBackButton"
+		back.icon = SHELL.ICONS.texture(&"house")
+		back.accessibility_name = "Voltar ao início"
+		back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		header.add_child(back)
+		header.move_child(back, 0)
+	add_child(header)
 	var tabs_data: Array[Dictionary] = [
 		{"id":&"leagues", "label":"LIGAS", "action":Callable(host, "show_competition_hub").bind(&"leagues")},
 		{"id":&"tournaments", "label":"TORNEIOS", "action":Callable(host, "show_competition_hub").bind(&"tournaments")},
 		{"id":&"events", "label":"EVENTOS", "action":Callable(host, "show_competition_hub").bind(&"events")},
-		{"id":&"ranking", "label":"RANKING", "action":Callable(host, "show_competition_hub").bind(&"ranking")},
-		{"id":&"calendar", "label":"CALENDÁRIO", "action":Callable(host, "show_competition_hub").bind(&"calendar")},
 	]
-	add_child(SHELL.tabs(host, tabs_data, section))
+	add_child(SHELL.tabs(host, tabs_data, section if section in [&"tournaments", &"events"] else &"leagues"))
 	var content := HBoxContainer.new()
 	content.name = "CompetitionContent"
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -28,196 +47,190 @@ func build(host: Control, section: StringName = &"leagues") -> void:
 	match section:
 		&"tournaments": _build_tournaments(host, content)
 		&"events": _build_events(host, content)
-		&"ranking": _build_ranking(host, content)
-		&"calendar": _build_calendar(host, content)
-		_: _build_leagues(host, content)
-	add_child(SHELL.bottom_navigation(host, &"competition"))
+		_: _build_league_section(host, content, section)
+	if not compact:
+		add_child(SHELL.bottom_navigation(host, &"competition"))
 	MOBILE_UI.enforce_touch_targets(self)
 
-func _build_leagues(host: Control, content: HBoxContainer) -> void:
-	if not CareerManager.has_career():
-		var welcome := SHELL.panel(SHELL.COLOR_GOLD, true)
-		welcome.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		welcome.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		content.add_child(welcome)
-		var box := VBoxContainer.new()
-		box.alignment = BoxContainer.ALIGNMENT_CENTER
-		box.add_theme_constant_override("separation", 13)
-		welcome.add_child(box)
-		box.add_child(SHELL.label("🏆", 48, SHELL.COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-		box.add_child(SHELL.label("SUA LIGA COMEÇA AQUI", 30, SHELL.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
-		var copy := SHELL.label("Dispute uma temporada individual contra jogadores controlados pelo jogo. Cada rodada simula os demais confrontos e atualiza classificação, promoção e rebaixamento.", 14, SHELL.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
-		copy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		box.add_child(copy)
-		box.add_child(SHELL.button("INICIAR NA LIGA", Callable(host, "_create_default_career"), true, 280))
-		return
-	var summary: Dictionary = CareerManager.summary()
-	var season: Dictionary = summary.get("season", {})
-	var division: Dictionary = summary.get("division", {})
-	var standings: Array[Dictionary] = CareerSeasonManager.standings(season)
-	var table_panel := SHELL.panel(SHELL.COLOR_GOLD, true)
-	table_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	table_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content.add_child(table_panel)
-	var table_box := VBoxContainer.new()
-	table_box.add_theme_constant_override("separation", 3)
-	table_panel.add_child(table_box)
-	table_box.add_child(SHELL.label(String(division.get("name", "Liga")).to_upper(), 21, SHELL.COLOR_TEXT))
-	table_box.add_child(SHELL.label("TEMPORADA %d  •  RODADA %d/%d" % [int(season.get("number", 1)), int(season.get("current_round", 1)), CareerSeasonManager.league_round_count()], 10, SHELL.COLOR_MUTED))
-	table_box.add_child(_table_header())
-	for index in range(mini(8, standings.size())):
-		table_box.add_child(_standing_row(standings[index]))
-	var side := VBoxContainer.new()
-	side.custom_minimum_size.x = 315
-	side.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	side.add_theme_constant_override("separation", 9)
-	content.add_child(side)
-	var next_card := SHELL.panel(SHELL.COLOR_GREEN, true)
-	next_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	side.add_child(next_card)
-	var next_box := VBoxContainer.new()
-	next_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	next_box.add_theme_constant_override("separation", 7)
-	next_card.add_child(next_box)
-	next_box.add_child(SHELL.label("PRÓXIMA RODADA", 13, SHELL.COLOR_GREEN, HORIZONTAL_ALIGNMENT_CENTER))
-	var next_match: Dictionary = summary.get("match", {})
-	if next_match.is_empty():
-		next_box.add_child(SHELL.label("TEMPORADA CONCLUÍDA", 22, SHELL.COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-		next_box.add_child(SHELL.button("VER RESULTADO", Callable(host, "show_career_hub"), true))
-	else:
-		next_box.add_child(SHELL.label("VOCÊ", 17, SHELL.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
-		next_box.add_child(SHELL.label("×", 20, SHELL.COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-		next_box.add_child(SHELL.label(String(next_match.get("opponent_name", "Adversário")).to_upper(), 20, SHELL.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
-		next_box.add_child(SHELL.label("%s  •  %s" % [String(next_match.get("stage", "Rodada")), String(next_match.get("venue", "CASA"))], 11, SHELL.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-		next_box.add_child(SHELL.button("VER CONFRONTO", Callable(host, "show_career_pre_match"), true))
-	var legend := SHELL.panel()
-	side.add_child(legend)
-	var legend_box := VBoxContainer.new()
-	legend.add_child(legend_box)
-	legend_box.add_child(SHELL.label("●  CLASSIFICAÇÃO", 11, SHELL.COLOR_GREEN))
-	legend_box.add_child(SHELL.label("●  PLAYOFFS", 11, SHELL.COLOR_GOLD))
-	legend_box.add_child(SHELL.label("●  REBAIXAMENTO", 11, SHELL.COLOR_DANGER))
-
-func _table_header() -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.custom_minimum_size.y = 30
-	row.add_child(_cell("POS.", 48, SHELL.COLOR_MUTED))
-	var player := _cell("JOGADOR", 0, SHELL.COLOR_MUTED)
-	player.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(player)
-	for title_text in ["PTS", "J", "V", "D", "SALDO"]:
-		row.add_child(_cell(title_text, 58, SHELL.COLOR_MUTED))
-	return row
-
-func _standing_row(data: Dictionary) -> PanelContainer:
-	var zone := String(data.get("zone", "neutral"))
-	var accent := SHELL.COLOR_GREEN if zone == "promotion" else (SHELL.COLOR_GOLD if zone == "playoff" else (SHELL.COLOR_DANGER if zone == "relegation" else SHELL.COLOR_LINE))
-	var row_panel := SHELL.panel(accent, bool(data.get("player", false)), 7)
-	row_panel.custom_minimum_size.y = 37
-	var row := HBoxContainer.new()
-	row_panel.add_child(row)
-	row.add_child(_cell(str(int(data.get("position", 0))), 48, accent))
-	var player_name := _cell(("★  " if bool(data.get("player", false)) else "") + String(data.get("name", "Jogador")), 0, SHELL.COLOR_TEXT)
-	player_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(player_name)
-	for value: int in [int(data.get("points", 0)), int(data.get("played", 0)), int(data.get("wins", 0)), int(data.get("losses", 0)), int(data.get("frame_difference", 0))]:
-		row.add_child(_cell(("+" if value > 0 else "") + str(value), 58, SHELL.COLOR_TEXT))
-	return row_panel
-
-func _cell(text_value: String, width: float, color: Color) -> Label:
-	var result := SHELL.label(text_value, 11, color, HORIZONTAL_ALIGNMENT_CENTER)
-	result.custom_minimum_size.x = width
-	return result
+func _build_league_section(host: Control, content: HBoxContainer, section: StringName) -> void:
+	var league := LEAGUE_SCREEN.new()
+	content.add_child(league)
+	league.build(host, section)
 
 func _build_tournaments(host: Control, content: HBoxContainer) -> void:
-	var hero := SHELL.panel(SHELL.COLOR_GOLD, true)
-	hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hero.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content.add_child(hero)
-	var box := VBoxContainer.new()
-	box.alignment = BoxContainer.ALIGNMENT_CENTER
-	box.add_theme_constant_override("separation", 11)
-	hero.add_child(box)
-	box.add_child(SHELL.label("TORNEIOS PROFISSIONAIS", 28, SHELL.COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	var compact := MOBILE_UI.is_compact(host.get_viewport_rect().size)
+	var scroll: ScrollContainer = TOUCH_SCROLL.new()
+	scroll.name = "TournamentLandingScroll"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.add_child(scroll)
+	var body := VBoxContainer.new()
+	body.name = "TournamentLandingContent"
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 10)
+	scroll.add_child(body)
+	_add_tournament_hero(body, compact)
 	if TournamentManager.has_tournament():
-		var state: Dictionary = TournamentManager.state
-		box.add_child(SHELL.label(String(state.get("mode_label", "Torneio")).to_upper(), 22, SHELL.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
-		box.add_child(SHELL.label("ETAPA ATUAL  •  %s" % TournamentManager.stage_label(String(state.get("current_stage", state.get("phase", "groups")))), 13, SHELL.COLOR_GREEN, HORIZONTAL_ALIGNMENT_CENTER))
-		box.add_child(SHELL.button("CONTINUAR TORNEIO", Callable(host, "show_tournament_hub"), true, 300))
+		_add_active_tournament(body, host, compact)
 	else:
-		box.add_child(SHELL.label("Escolha a regra, acompanhe o chaveamento e avance da fase de grupos até a final.", 14, SHELL.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-		box.add_child(SHELL.button("ESCOLHER TORNEIO", Callable(host, "show_tournament"), true, 300))
-	_add_competition_features(content, ["32 participantes", "Fase de grupos", "Mata-mata", "Premiação por progresso"])
+		body.add_child(SHELL.button("ESCOLHER MODALIDADE", Callable(host, "show_tournament"), true))
+		_add_tournament_modes(body, host, compact)
+
+func _add_tournament_hero(parent: VBoxContainer, compact: bool) -> void:
+	var active := TournamentManager.has_tournament()
+	var complete := active and String(TournamentManager.state.get("status", "")) == "completed"
+	var accent := SHELL.COLOR_GOLD if complete or not active else SHELL.COLOR_GREEN
+	var hero := SHELL.panel(accent, true, 18)
+	hero.name = "TournamentHero"
+	hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(hero)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	hero.add_child(row)
+	var crest := SHELL.panel(SHELL.COLOR_GOLD, true, 14)
+	crest.custom_minimum_size = Vector2(70, 70) if compact else Vector2(88, 88)
+	row.add_child(crest)
+	var crest_icon := TextureRect.new()
+	crest_icon.texture = SHELL.ICONS.texture(&"trophy")
+	crest_icon.custom_minimum_size = Vector2(42, 42)
+	crest_icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	crest_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	crest_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	crest_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	crest_icon.modulate = SHELL.COLOR_GOLD
+	crest.add_child(crest_icon)
+	var copy := VBoxContainer.new()
+	copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	copy.alignment = BoxContainer.ALIGNMENT_CENTER
+	copy.add_theme_constant_override("separation", 3)
+	row.add_child(copy)
+	var title := "TORNEIO CONCLUÍDO" if complete else ("SUA CAMPANHA" if active else "TAÇA MIDNIGHT RUNOUT")
+	copy.add_child(SHELL.label(title, 21 if compact else 28, accent))
+	var subtitle := "O CAMPEÃO FOI DEFINIDO" if complete else ("%s  •  %s" % [String(TournamentManager.state.get("mode_label", "TORNEIO")), TournamentManager.stage_label(String(TournamentManager.state.get("current_stage", TournamentManager.state.get("phase", "groups"))))] if active else "32 COMPETIDORES  •  UMA VAGA NO TOPO")
+	copy.add_child(SHELL.label(subtitle, 10 if compact else 13, SHELL.COLOR_TEXT if complete or not active else accent))
+	if active and not complete:
+		var matches: Array = TournamentManager.state.get("matches", [])
+		var finished_count := 0
+		for match_value: Variant in matches:
+			if String(Dictionary(match_value).get("status", "")) == TournamentManager.MATCH_FINISHED:
+				finished_count += 1
+		copy.add_child(SHELL.progress_bar(float(finished_count) / float(maxi(1, matches.size())), accent, 7))
+	else:
+		copy.add_child(SHELL.label("8 GRUPOS  •  16 CLASSIFICADOS  •  FINAL EM PARTIDA ÚNICA", 10 if compact else 12, SHELL.COLOR_MUTED))
+
+func _add_active_tournament(parent: VBoxContainer, host: Control, compact: bool) -> void:
+	var state: Dictionary = TournamentManager.state
+	var completed := String(state.get("status", "")) == "completed"
+	if compact:
+		parent.add_child(SHELL.button("VER RESULTADO" if completed else "CONTINUAR TORNEIO", Callable(host, "show_tournament_hub"), true))
+	var campaign := TournamentManager.player_campaign()
+	var stats := HBoxContainer.new()
+	stats.name = "TournamentCampaignStats"
+	stats.add_theme_constant_override("separation", 8)
+	parent.add_child(stats)
+	stats.add_child(SHELL.metric("PARTIDAS", str(int(campaign.get("played", 0))), "◉"))
+	stats.add_child(SHELL.metric("VITÓRIAS", str(int(campaign.get("wins", 0))), "✓"))
+	stats.add_child(SHELL.metric("DERROTAS", str(int(campaign.get("losses", 0))), "×"))
+	var fixture := TournamentManager.current_human_match()
+	if not fixture.is_empty():
+		var opponent := TournamentManager.opponent_for_match(fixture)
+		var match_card := SHELL.panel(SHELL.COLOR_GREEN, true, 14)
+		match_card.name = "TournamentNextMatch"
+		match_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		parent.add_child(match_card)
+		var match_box := VBoxContainer.new()
+		match_box.add_theme_constant_override("separation", 7)
+		match_card.add_child(match_box)
+		match_box.add_child(SHELL.label("PRÓXIMA PARTIDA  •  %s" % TournamentManager.stage_label(String(fixture.get("stage", "groups"))), 12, SHELL.COLOR_GOLD))
+		var versus := HBoxContainer.new()
+		versus.add_theme_constant_override("separation", 12)
+		match_box.add_child(versus)
+		versus.add_child(host.call("_portrait", int(opponent.get("portrait", 0)), Vector2(54, 54)))
+		var opponent_copy := VBoxContainer.new()
+		opponent_copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		opponent_copy.alignment = BoxContainer.ALIGNMENT_CENTER
+		versus.add_child(opponent_copy)
+		opponent_copy.add_child(SHELL.label("VOCÊ  ×  %s" % String(opponent.get("name", "RIVAL")).to_upper(), 17 if compact else 21, SHELL.COLOR_TEXT))
+		opponent_copy.add_child(SHELL.label("%s  •  IA %s" % [String(opponent.get("personality", "estratégica")).to_upper(), String(opponent.get("difficulty", "normal")).to_upper()], 10, SHELL.COLOR_MUTED))
+		match_box.add_child(SHELL.button("JOGAR PRÓXIMA PARTIDA", Callable(host, "_start_tournament_match").bind(String(fixture.get("match_id", ""))), true))
+	else:
+		var champion := TournamentManager.participant(String(state.get("champion_id", "")))
+		var finish_card := SHELL.panel(SHELL.COLOR_GOLD, true, 14)
+		parent.add_child(finish_card)
+		var finish_box := VBoxContainer.new()
+		finish_box.alignment = BoxContainer.ALIGNMENT_CENTER
+		finish_card.add_child(finish_box)
+		finish_box.add_child(SHELL.label("CAMPEÃO  •  %s" % String(champion.get("name", "A definir")).to_upper(), 22, SHELL.COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		finish_box.add_child(SHELL.label("%d vitórias  •  %d derrotas" % [int(campaign.get("wins", 0)), int(campaign.get("losses", 0))], 13, SHELL.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 8)
+	parent.add_child(actions)
+	if not compact:
+		actions.add_child(SHELL.button("VER RESULTADO" if completed else "CONTINUAR TORNEIO", Callable(host, "show_tournament_hub"), true))
+	if not Array(state.get("bracket_rounds", [])).is_empty():
+		actions.add_child(SHELL.button("VER CHAVE", Callable(host, "show_tournament_bracket"), false))
+
+func _add_tournament_modes(parent: VBoxContainer, host: Control, compact: bool) -> void:
+	var intro := SHELL.label("ESCOLHA O FORMATO. O SORTEIO, OS ADVERSÁRIOS E A CHAVE SÃO GERADOS PARA ESTA EDIÇÃO.", 12, SHELL.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	intro.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	parent.add_child(intro)
+	var grid := GridContainer.new()
+	grid.name = "TournamentModeCards"
+	grid.columns = 1 if compact else 3
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
+	parent.add_child(grid)
+	var modes: Array[Dictionary] = [
+		{"id":&"eight_ball", "title":"8 BALL", "subtitle":"CLÁSSICO", "description":"Posicionamento, controle de grupo e finalização da bola 8.", "icon":&"circle-dot", "accent":SHELL.COLOR_GOLD},
+		{"id":&"nine_ball", "title":"9 BALL", "subtitle":"PRECISÃO", "description":"Acertar a menor bola primeiro e fechar a sequência até a bola 9.", "icon":&"target", "accent":Color("#5fc7ff")},
+		{"id":&"mode_61", "title":"61", "subtitle":"CORRIDA DE PONTOS", "description":"Cada bola vale seu número. Vence quem alcançar 61 pontos primeiro.", "icon":&"zap", "accent":Color("#c18aff")},
+	]
+	for mode_data: Dictionary in modes:
+		var card := SHELL.panel(mode_data.accent, true, 14)
+		card.name = "TournamentMode_%s" % String(mode_data.id)
+		card.custom_minimum_size.y = 184 if compact else 230
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(card)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 6)
+		card.add_child(box)
+		var mode_icon := TextureRect.new()
+		mode_icon.texture = SHELL.ICONS.texture(mode_data.icon)
+		mode_icon.custom_minimum_size = Vector2(38, 38)
+		mode_icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		mode_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		mode_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		mode_icon.modulate = mode_data.accent
+		box.add_child(mode_icon)
+		box.add_child(SHELL.label(String(mode_data.title), 24 if compact else 28, mode_data.accent, HORIZONTAL_ALIGNMENT_CENTER))
+		box.add_child(SHELL.label(String(mode_data.subtitle), 10, SHELL.COLOR_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+		var description := SHELL.label(String(mode_data.description), 13, SHELL.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+		description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		description.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		description.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		box.add_child(description)
+	var structure := SHELL.panel(SHELL.COLOR_LINE, false, 12)
+	structure.name = "TournamentStructureSummary"
+	var structure_row := HBoxContainer.new()
+	structure_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	structure_row.add_theme_constant_override("separation", 10)
+	structure.add_child(structure_row)
+	for step in ["GRUPOS", "OITAVAS", "QUARTAS", "SEMI", "FINAL"]:
+		var step_copy := VBoxContainer.new()
+		step_copy.add_theme_constant_override("separation", 2)
+		structure_row.add_child(step_copy)
+		step_copy.add_child(SHELL.label("●", 10, SHELL.COLOR_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		step_copy.add_child(SHELL.label(step, 8, SHELL.COLOR_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	parent.add_child(structure)
 
 func _build_events(host: Control, content: HBoxContainer) -> void:
 	_add_action_card(content, "CIRCUITO INFINITO", "Rotas procedurais, riscos e recompensas permanentes.", "PARTICIPAR", Callable(host, "show_challenge_map"), SHELL.COLOR_GOLD)
 	_add_action_card(content, "MISSÕES E CONQUISTAS", "Objetivos ativos alimentados pelas suas partidas reais.", "VER MISSÕES", Callable(host, "show_missions"), SHELL.COLOR_GREEN)
 	_add_action_card(content, "ROLETA PREMIADA", "Giros diários e recompensas controladas pela economia do jogo.", "ABRIR ROLETA", Callable(host, "show_roulette"), Color("#b681ff"))
-
-func _build_ranking(host: Control, content: HBoxContainer) -> void:
-	if not CareerManager.has_career():
-		_build_leagues(host, content)
-		return
-	var panel_value := SHELL.panel(SHELL.COLOR_GOLD, true)
-	panel_value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel_value.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content.add_child(panel_value)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 4)
-	panel_value.add_child(box)
-	var ranking: Dictionary = CareerManager.state.get("ranking", {})
-	box.add_child(SHELL.label("RANKING INDIVIDUAL  •  SUA POSIÇÃO #%d  •  %d PONTOS" % [int(ranking.get("position", 0)), int(ranking.get("points", 0))], 18, SHELL.COLOR_GOLD))
-	var season: Dictionary = CareerManager.state.get("season", {})
-	var rows: Array[Dictionary] = CareerRankingManager.ranking_scope(season)
-	for index in range(mini(9, rows.size())):
-		var competitor: Dictionary = rows[index]
-		var is_player := String(competitor.get("id", "")) == CareerSeasonManager.PLAYER_ID
-		var row := SHELL.panel(SHELL.COLOR_GREEN if is_player else SHELL.COLOR_LINE, is_player, 7)
-		row.custom_minimum_size.y = 38
-		var row_box := HBoxContainer.new()
-		row.add_child(row_box)
-		row_box.add_child(_cell("#%d" % int(competitor.get("ranking_position", index + 1)), 60, SHELL.COLOR_GOLD if is_player else SHELL.COLOR_MUTED))
-		var name_label := _cell(String(competitor.get("name", "Jogador")), 0, SHELL.COLOR_TEXT)
-		name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		row_box.add_child(name_label)
-		row_box.add_child(_cell("%d PTS" % int(competitor.get("ranking_points", 0)), 100, SHELL.COLOR_TEXT))
-		row_box.add_child(_cell("%dV / %dD" % [int(competitor.get("wins", 0)), int(competitor.get("losses", 0))], 100, SHELL.COLOR_MUTED))
-		box.add_child(row)
-
-func _build_calendar(host: Control, content: HBoxContainer) -> void:
-	if not CareerManager.has_career():
-		_build_leagues(host, content)
-		return
-	var summary: Dictionary = CareerManager.summary()
-	var season: Dictionary = summary.get("season", {})
-	var current_round: int = int(season.get("current_round", 1))
-	var calendar_panel := SHELL.panel(SHELL.COLOR_GREEN, true)
-	calendar_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	calendar_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content.add_child(calendar_panel)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 7)
-	calendar_panel.add_child(box)
-	box.add_child(SHELL.label("CALENDÁRIO DA TEMPORADA", 23, SHELL.COLOR_TEXT))
-	for round_index in range(1, CareerSeasonManager.league_round_count() + 1):
-		var state_text := "CONCLUÍDA" if round_index < current_round else ("PRÓXIMA" if round_index == current_round else "AGENDADA")
-		var color := SHELL.COLOR_GREEN if round_index < current_round else (SHELL.COLOR_GOLD if round_index == current_round else SHELL.COLOR_MUTED)
-		var row := SHELL.panel(color, round_index == current_round, 7)
-		row.custom_minimum_size.y = 36
-		var row_box := HBoxContainer.new()
-		row.add_child(row_box)
-		row_box.add_child(SHELL.label("RODADA %02d" % round_index, 12, SHELL.COLOR_TEXT))
-		var spacer := Control.new()
-		spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row_box.add_child(spacer)
-		row_box.add_child(SHELL.label(state_text, 11, color, HORIZONTAL_ALIGNMENT_RIGHT))
-		box.add_child(row)
-		if round_index >= current_round + 6:
-			break
-	var next_match: Dictionary = summary.get("match", {})
-	if not next_match.is_empty():
-		_add_action_card(content, "PRÓXIMA PARTIDA", "Você × %s\n%s  •  %s" % [String(next_match.get("opponent_name", "Adversário")), String(next_match.get("stage", "Rodada")), String(next_match.get("venue", "CASA"))], "VER CONFRONTO", Callable(host, "show_career_pre_match"), SHELL.COLOR_GOLD)
 
 func _add_action_card(parent: HBoxContainer, title_text: String, body_text: String, action_text: String, action: Callable, accent: Color) -> void:
 	var card := SHELL.panel(accent, true)

@@ -1170,7 +1170,7 @@ func _test_touch_cue_shot() -> void:
 func _test_android_interaction_contracts() -> void:
 	_expect(int(ProjectSettings.get_setting("display/window/handheld/orientation", -1)) == 4, "Android must rotate between both landscape sides without allowing portrait")
 	_expect(String(ProjectSettings.get_setting("display/window/stretch/aspect", "")) == "expand", "Mobile aspect ratios must expand the viewport instead of drawing black bars")
-	var orientation_source := FileAccess.get_file_as_string("res://ui/app.gd")
+	var orientation_source := FileAccess.get_file_as_string("res://ui/core/mobile_orientation_controller.gd")
 	_expect(orientation_source.contains("DisplayServer.SCREEN_SENSOR_LANDSCAPE"), "Runtime orientation must remain restricted to sensor landscape")
 	var left_cutout := MobileUIPolicy.display_safe_margins(Vector2(1280, 720), Vector2(2400, 1080), Rect2(80, 0, 2320, 1080), false)
 	var right_cutout := MobileUIPolicy.display_safe_margins(Vector2(1280, 720), Vector2(2400, 1080), Rect2(0, 0, 2320, 1080), false)
@@ -1611,6 +1611,12 @@ func _test_edge_cue_and_ball_drawer() -> void:
 	audio_service._music_last_index = first_order[0]
 	audio_service._refill_music_order()
 	_expect(audio_service._music_order[0] != audio_service._music_last_index, "A new shuffle bag should not repeat the previous track immediately")
+	# Este serviço foi iniciado fora da árvore e não recebe _process/_exit_tree.
+	# Consuma o pedido assíncrono antes de liberar a instância de teste.
+	if not String(audio_service._music_pending_path).is_empty():
+		var pending_music: Resource = ResourceLoader.load_threaded_get(String(audio_service._music_pending_path))
+		_expect(pending_music is AudioStream, "The pending playlist request must finish with a valid audio stream")
+	audio_service.shutdown_music()
 	audio_service.free()
 	_expect(PoolSimulation.POCKET_RADIUS < 24.0, "Competition pockets should be narrower than the old arcade mouths")
 	_expect(PoolSimulation.CORNER_POCKET_RADIUS > PoolSimulation.POCKET_RADIUS, "Corner pockets should be slightly more forgiving than the unchanged middle pockets")

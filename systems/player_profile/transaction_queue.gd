@@ -40,6 +40,12 @@ func enqueue(operation: String, item_id: String, amount: int, source: String, pl
 func pending() -> Array[Dictionary]:
 	return _operations.duplicate(true)
 
+func pending_ids() -> Array[String]:
+	var result: Array[String] = []
+	for transaction: Dictionary in _operations:
+		result.append(String(transaction.get("transaction_id", "")))
+	return result
+
 func contains(transaction_id: String) -> bool:
 	for operation_data: Dictionary in _operations:
 		if String(operation_data.get("transaction_id", "")) == transaction_id:
@@ -63,18 +69,19 @@ func confirm(transaction_ids: Array[String]) -> bool:
 func replay_pending(profile: Dictionary) -> Dictionary:
 	var result := profile.duplicate(true)
 	var applied_ids: Array = result.metadata.get("applied_transaction_ids", [])
+	var isolated_ids: Array = result.metadata.get("isolated_transaction_ids", [])
 	var replayed: Array[String] = []
 	var blocked: Array[String] = []
 	for operation_data: Dictionary in _operations:
 		var transaction_id := String(operation_data.get("transaction_id", ""))
-		if applied_ids.has(transaction_id):
+		if applied_ids.has(transaction_id) or isolated_ids.has(transaction_id):
 			continue
 		if not _apply_transaction(result, operation_data):
 			blocked.append(transaction_id)
 			continue
 		applied_ids.append(transaction_id)
 		replayed.append(transaction_id)
-	result.metadata.applied_transaction_ids = applied_ids.slice(maxi(0, applied_ids.size() - 512))
+	result.metadata.applied_transaction_ids = PlayerProfile.retain_transaction_ids(applied_ids, pending_ids())
 	if not replayed.is_empty():
 		result.metadata.revision = int(result.metadata.get("revision", 0)) + 1
 		result.metadata.last_modified = int(Time.get_unix_time_from_system())
@@ -137,15 +144,10 @@ func _apply_transaction(profile: Dictionary, transaction: Dictionary) -> bool:
 func _load() -> void:
 	_operations.clear()
 	var parsed: Variant = null
-	for path_value: String in [_local_save.pending_operations_path, _local_save.pending_operations_path + ".backup"]:
-		if not FileAccess.file_exists(path_value):
-			continue
-		var file := FileAccess.open(path_value, FileAccess.READ)
-		if file == null:
-			continue
-		var parser := JSON.new()
-		if parser.parse(file.get_as_text()) == OK and parser.data is Dictionary:
-			parsed = parser.data
+	for path_value: String in [_local_save.pending_operations_path, _local_save.pending_operations_path + ".tmp", _local_save.pending_operations_path + ".backup"]:
+		var loaded := AtomicSaveFile.read(path_value, _valid_operations)
+		if not loaded.is_empty():
+			parsed = loaded
 			break
 	if not parsed is Dictionary or not parsed.get("operations") is Array:
 		return
@@ -163,38 +165,12 @@ func _load() -> void:
 		_operations.append(operation_data.duplicate(true))
 
 func _persist() -> bool:
-	if not _local_save.ensure_directory():
-		return false
-	var temporary_path := _local_save.pending_operations_path + ".tmp"
-	var backup_path := _local_save.pending_operations_path + ".backup"
-	var file := FileAccess.open(temporary_path, FileAccess.WRITE)
-	if file == null:
-		return false
-	file.store_string(JSON.stringify({"version":1, "operations":_operations}, "  "))
-	file.flush()
-	file.close()
-	var verify_file := FileAccess.open(temporary_path, FileAccess.READ)
-	if verify_file == null:
-		return false
-	var parser := JSON.new()
-	var verify_text := verify_file.get_as_text()
-	verify_file.close()
-	if parser.parse(verify_text) != OK or not parser.data is Dictionary:
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(temporary_path))
-		return false
-	if FileAccess.file_exists(_local_save.pending_operations_path):
-		if DirAccess.copy_absolute(ProjectSettings.globalize_path(_local_save.pending_operations_path), ProjectSettings.globalize_path(backup_path)) != OK:
-			DirAccess.remove_absolute(ProjectSettings.globalize_path(temporary_path))
-			return false
-		if DirAccess.remove_absolute(ProjectSettings.globalize_path(_local_save.pending_operations_path)) != OK:
-			DirAccess.remove_absolute(ProjectSettings.globalize_path(temporary_path))
-			return false
-	var rename_error := DirAccess.rename_absolute(ProjectSettings.globalize_path(temporary_path), ProjectSettings.globalize_path(_local_save.pending_operations_path))
-	if rename_error == OK:
-		return true
-	if FileAccess.file_exists(backup_path):
-		DirAccess.copy_absolute(ProjectSettings.globalize_path(backup_path), ProjectSettings.globalize_path(_local_save.pending_operations_path))
-	return false
+	return _local_save.ensure_directory() and AtomicSaveFile.write(
+		_local_save.pending_operations_path, {"version":1, "operations":_operations}, _valid_operations
+	)
+
+func _valid_operations(value: Dictionary) -> bool:
+	return value.get("operations") is Array
 
 func _uuid_v4() -> String:
 	var bytes := Crypto.new().generate_random_bytes(16)

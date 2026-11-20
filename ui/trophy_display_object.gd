@@ -1,12 +1,16 @@
 class_name TrophyDisplayObject
 extends Control
 
+const ICONS := preload("res://ui/core/app_icon_library.gd")
+
 var object_kind: StringName = &"medal"
+var icon_id: StringName = &"trophy"
 var unlocked := false
 var accent := Color("#d7a84a")
 
 func setup(entry: Dictionary) -> void:
 	object_kind = StringName(entry.get("kind", &"medal"))
+	icon_id = StringName(entry.get("icon", &"trophy"))
 	unlocked = bool(entry.get("unlocked", false))
 	accent = Color(String(entry.get("accent", "#d7a84a")))
 	custom_minimum_size = Vector2(112, 108)
@@ -43,7 +47,7 @@ func _draw_medal(center: Vector2, unit: float, fill: Color, edge: Color) -> void
 	draw_circle(center, 32.0 * unit, edge, true, -1.0, true)
 	draw_circle(center, 26.0 * unit, fill, true, -1.0, true)
 	draw_arc(center, 23.0 * unit, PI * 1.08, PI * 1.82, 24, Color(1, 1, 1, 0.38 if unlocked else 0.12), 2.2 * unit, true)
-	draw_colored_polygon(_star_points(center, 15.0 * unit, 7.0 * unit), Color("#fff4c2") if unlocked else Color("#777a87"))
+	_draw_catalog_icon(center, unit, Color("#fff4c2") if unlocked else Color("#777a87"))
 
 func _draw_trophy(center: Vector2, unit: float, fill: Color, edge: Color) -> void:
 	var cup_center := center + Vector2(0, -18) * unit
@@ -68,17 +72,16 @@ func _draw_trophy(center: Vector2, unit: float, fill: Color, edge: Color) -> voi
 		center + Vector2(-25, 39) * unit,
 	]), edge)
 	draw_line(cup_center + Vector2(-18, -15) * unit, cup_center + Vector2(7, -15) * unit, Color(1, 1, 1, 0.42 if unlocked else 0.12), 3.0 * unit, true)
+	_draw_catalog_icon(center + Vector2(0, -16) * unit, unit, Color("#fff4c2") if unlocked else Color("#777a87"))
+
+func _draw_catalog_icon(center: Vector2, unit: float, icon_tint: Color) -> void:
+	var icon_texture := ICONS.texture(icon_id)
+	if icon_texture != null:
+		var icon_size := 24.0 * unit
+		draw_texture_rect(icon_texture, Rect2(center - Vector2.ONE * icon_size * 0.5, Vector2.ONE * icon_size), false, icon_tint)
 
 func _draw_lock(lock_center: Vector2, unit: float) -> void:
 	draw_circle(lock_center, 14.0 * unit, Color("#161827"), true, -1.0, true)
 	draw_arc(lock_center + Vector2(0, -3) * unit, 6.0 * unit, PI, TAU, 14, Color("#c1c4d1"), 2.5 * unit, true)
 	draw_rect(Rect2(lock_center + Vector2(-8, -2) * unit, Vector2(16, 12) * unit), Color("#c1c4d1"), true)
 	draw_circle(lock_center + Vector2(0, 3) * unit, 2.0 * unit, Color("#303342"), true, -1.0, true)
-
-func _star_points(center: Vector2, outer_radius: float, inner_radius: float) -> PackedVector2Array:
-	var points := PackedVector2Array()
-	for point_index in range(10):
-		var radius := outer_radius if point_index % 2 == 0 else inner_radius
-		var angle := -PI * 0.5 + float(point_index) * PI / 5.0
-		points.append(center + Vector2.RIGHT.rotated(angle) * radius)
-	return points

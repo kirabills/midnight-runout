@@ -1,7 +1,7 @@
 class_name CareerConfig
 extends RefCounted
 
-const STATE_VERSION := 6
+const STATE_VERSION := 7
 const DIVISION_COUNT := 6
 const PLAYERS_PER_DIVISION := 12
 const DIRECT_PROMOTION_COUNT := 3
@@ -15,7 +15,7 @@ const MAX_HISTORY_SEASONS := 30
 const DUPLICATE_COSMETIC_COINS := 350
 
 const LEAGUE_RULES := {
-	"id":"league", "label":"Liga", "best_of":7, "frames_to_win":4,
+	"id":"league", "label":"Liga", "best_of":3, "frames_to_win":2,
 	"importance":1.0, "win_points":LEAGUE_WIN_POINTS, "loss_points":LEAGUE_LOSS_POINTS,
 }
 
